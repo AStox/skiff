@@ -240,10 +240,11 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const frameInfo = (wc, frame) => ({ tabId: wc.id, frameId: frameIdOf(frame), parentFrameId: frame.parent ? frameIdOf(frame.parent) : -1, url: frame.url, errorOccurred: false, documentId: frame.frameTreeNodeId })
   const frameByKey = (wc, frameId) => (frameId ? framesOf(wc).find((f) => f.frameTreeNodeId === frameId) : wc.mainFrame)
 
+  // A second insert of the same CSS replaces the first: that one went with the previous document (a tab's next page gets the same CSS, as uBlock Origin's cosmetic filters are per host) or still sits in this one.
   async function insertCSS(wc, details) {
     const frameId = details.frameId || 0
     const key = `${wc.id}:${frameId}:${details.code}`
-    if (css.has(key)) return null
+    await removeCSS(wc, details).catch(() => {})
     if (frameId === 0) {
       css.set(key, await wc.insertCSS(details.code, { cssOrigin: details.cssOrigin || 'author' }))
       return null
