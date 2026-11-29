@@ -104,6 +104,19 @@ test('an unpacked extension blocks, redirects, injects, reports tabs, shows its 
   })
 })
 
+// uBlock Origin inserts a host's cosmetic filters once per document with identical CSS each time; a second page of the same tab got none (Reddit's ads came back on every navigation after the first).
+test('CSS an extension inserts is inserted again when the tab loads another page that gets the same CSS', async ({ skiff }) => {
+  await skiff.rpc('extensions.add', { path: fixture })
+  await backgroundReady(skiff)
+  const hidden = (page) => page.evaluate(() => getComputedStyle(document.getElementById('hide-me')).display)
+  const first = await openFixture(skiff, 'one')
+  await expect.poll(() => hidden(first)).toBe('none')
+  await skiff.rpc('tabs.navigate', { id: (await activeTab(skiff)).id, url: `${skiff.origin}/ext/page?two` })
+  const second = await skiff.page('/ext/page?two')
+  await expect.poll(() => second.evaluate(() => document.readyState)).toBe('complete')
+  await expect.poll(() => hidden(second)).toBe('none')
+})
+
 // uBlock Origin registers a host's scriptlets on onBeforeNavigate: without the redirect target and the iframe, YouTube opened as youtube.com loads unfiltered.
 test('an extension hears onBeforeNavigate for a redirect target and an iframe', async ({ skiff }) => {
   const entry = await skiff.rpc('extensions.add', { path: fixture })
