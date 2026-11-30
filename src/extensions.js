@@ -239,7 +239,9 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
 
   const activated = (wc) => emit(wc.session, 'tabs.onActivated', { tabId: wc.id, windowId: WINDOW_ID })
-  const windowFocus = (focused) => { for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', focused ? WINDOW_ID : -1) }
+  // Focus handed from one Skiff window to another reports the new window's id from its own focus event; -1 means it left Skiff, which is known once it settles.
+  const focusLeft = () => setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', -1) }, 100)
+  const windowFocus = (focused) => { if (focused) for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', WINDOW_ID); else focusLeft() }
 
   const boundsOf = (b) => ({ top: b.y, left: b.x, width: b.width, height: b.height })
   const windowInfo = () => {
@@ -273,6 +275,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     wc.setWindowOpenHandler(({ url: opened }) => { if (/^https?:/.test(opened)) hooks.createTab({ url: opened, active: true }, { session: ses }); return { action: 'deny' } })
     for (const name of ['will-navigate', 'will-redirect']) wc.on(name, (e, href) => { if (!own(href)) e.preventDefault() })
     win.on('focus', () => emit(ses, 'windows.onFocusChanged', id))
+    win.on('blur', focusLeft)
     win.once('closed', () => { windows.delete(id); emit(ses, 'windows.onRemoved', id) })
     wc.loadURL(url.href).catch(() => {})
     if (props.focused === false) win.showInactive()

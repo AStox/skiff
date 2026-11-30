@@ -179,6 +179,24 @@ test.describe('Manifest V3', () => {
       await skiff.rpc('extensions.closePopup')
     })
 
+    await test.step('focus going to the approval window leaves the request pending; going back to Skiff rejects it', async () => {
+      const answer = ask('focus')
+      await approvalFor('focus')
+      expect(await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve('pending'), 1500))])).toBe('pending')
+      await skiff.onDesk((win) => win.focus())
+      expect(await answer).toEqual({ error: 'rejected' })
+      await expect.poll(() => approvals(skiff)).toEqual([])
+    })
+
+    await test.step('focus leaving Skiff for another app rejects it', async () => {
+      const answer = ask('away')
+      await approvalFor('away')
+      expect(await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve('pending'), 1500))])).toBe('pending')
+      await skiff.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.blur() })
+      expect(await answer).toEqual({ error: 'rejected' })
+      await expect.poll(() => approvals(skiff)).toEqual([])
+    })
+
     await test.step('closing the window by hand rejects the request', async () => {
       const answer = ask('sign')
       await approvalFor('sign')
@@ -206,6 +224,13 @@ test.describe('Manifest V3', () => {
       expect(await popup.evaluate(() => chrome.windows.create({ type: 'popup', url: 'http://127.0.0.1:1/' }).then(() => 'opened', () => 'refused'))).toBe('refused')
       expect(await windows()).toBe(before)
     })
+  })
+
+  test('a website\'s own service worker still registers, controls its page and answers a fetch, with no extension API', async ({ skiff }) => {
+    await skiff.rpc('extensions.add', { path: mv3 })
+    await skiff.rpc('tabs.create', { url: `${skiff.origin}/ext/web-sw` })
+    const page = await skiff.page('/ext/web-sw')
+    await expect.poll(() => dataset(page)).toMatchObject({ sw: 'from worker, chrome is undefined' })
   })
 
   test('a window opened without a popup type is still a tab for an extension that asks for one', async ({ skiff }) => {

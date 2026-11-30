@@ -1279,7 +1279,7 @@ function focusLeft() {
   setTimeout(() => {
     const focused = BrowserWindow.getFocusedWindow()
     const was = inFront
-    inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
+    inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || extensions.ownsWindow(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
     if (was && !inFront) pressOutside()
   }, 100)
 }

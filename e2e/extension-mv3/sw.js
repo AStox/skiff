@@ -13,6 +13,16 @@ chrome.windows.onRemoved.addListener((windowId) => {
   waiting({ error: 'rejected' })
 })
 
+// Rabby off Linux: an approval is rejected when focus goes to any window but its own, including -1, which a window's focus leaving Skiff reports.
+chrome.windows.onFocusChanged.addListener((focusedId) => {
+  for (const [windowId, waiting] of pending) {
+    if (focusedId === windowId) continue
+    pending.delete(windowId)
+    waiting({ error: 'rejected' })
+    chrome.windows.remove(windowId).catch(() => {})
+  }
+})
+
 async function ask(method) {
   const main = await chrome.windows.getLastFocused({ windowTypes: ['normal'] })
   const approval = await chrome.windows.create({ type: 'popup', url: `approve.html?method=${method}`, width: 360, height: 420, left: main.left + main.width - 360, top: main.top, focused: true })
