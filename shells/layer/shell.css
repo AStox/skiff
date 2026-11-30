@@ -165,17 +165,16 @@ html.earless #offer { display: none; }
 @keyframes offer-fade { to { opacity: 0; } }
 @media (prefers-reduced-motion: no-preference) { #offer.fresh { animation: offer-in 160ms ease-out; } }
 @keyframes offer-in { from { opacity: 0; transform: translateX(-6px); } }
-/* Resize handles fill the insets, 12px deep (the top one under the ear's row); corners are 22px squares at each corner of the band. */
-.rz { position: fixed; z-index: 1; touch-action: none; }
-.rz[data-edge='n'] { top: 18px; right: 22px; left: 22px; height: 12px; cursor: ns-resize; }
-.rz[data-edge='s'] { right: 22px; bottom: 0; left: 22px; height: 12px; cursor: ns-resize; }
-.rz[data-edge='e'] { top: 40px; right: 0; bottom: 22px; width: 12px; cursor: ew-resize; }
-.rz[data-edge='w'] { top: 40px; bottom: 22px; left: 0; width: 12px; cursor: ew-resize; }
-.rz[data-edge='nw'], .rz[data-edge='ne'], .rz[data-edge='sw'], .rz[data-edge='se'] { width: 22px; height: 22px; }
-.rz[data-edge='nw'] { top: 18px; left: 0; cursor: nwse-resize; }
-.rz[data-edge='ne'] { top: 18px; right: 0; cursor: nesw-resize; }
-.rz[data-edge='sw'] { bottom: 0; left: 0; cursor: nesw-resize; }
-.rz[data-edge='se'] { right: 0; bottom: 0; cursor: nwse-resize; }
+/* The resize zone is drawn as .rz pieces (frame.js): 12px edges, 22px corner squares, thin where another window's ear stands; the page covers its inside. */
+html.frame { --grip: rgb(127 127 127 / .3); }
+html.frame.active { --grip: color-mix(in srgb, var(--accent) 35%, transparent); }
+#grips { position: fixed; inset: 0; z-index: 1; clip-path: inset(18px 0 0 0 round 22px); }
+.rz { position: absolute; touch-action: none; background: var(--grip); }
+.rz:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); }
+.rz[data-edge='n'], .rz[data-edge='s'] { cursor: ns-resize; }
+.rz[data-edge='e'], .rz[data-edge='w'] { cursor: ew-resize; }
+.rz[data-edge='nw'], .rz[data-edge='se'] { cursor: nwse-resize; }
+.rz[data-edge='ne'], .rz[data-edge='sw'] { cursor: nesw-resize; }
 html[data-gesture='move'] * { cursor: grabbing !important; }
 html[data-gesture='n'] *, html[data-gesture='s'] * { cursor: ns-resize !important; }
 html[data-gesture='e'] *, html[data-gesture='w'] * { cursor: ew-resize !important; }
