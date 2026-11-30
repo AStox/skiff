@@ -712,7 +712,7 @@ function deskLayout() {
   const rects = S.arrange(state, state.settings.tabLayout)
   return tabs.map((t) => {
     const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
-    return { tab: t, bounds: toDip(r), radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
+    return { tab: t, bounds: toDip(r), tiled: Boolean(r.tiled), radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
   })
 }
 
@@ -792,7 +792,7 @@ function syncView() {
     const [width, height] = win.getContentSize()
     placed = [{ tab: covering.tab, bounds: { x: 0, y: 0, width, height }, radius: 0 }]
   }
-  const placedItems = placed.flatMap((p) => {
+  const parts = placed.map((p) => {
     const mode = controlMode(p.tab)
     return [
       ...(p.frame ? [{ tab: p.tab, view: frames.get(p.tab.id) || createFrame(p.tab.id), bounds: p.frame }] : []),
@@ -800,10 +800,17 @@ function syncView() {
       ...(mode ? [{ tab: p.tab, view: controls.get(p.tab.id) || createControl(p.tab.id), bounds: mode === 'lock' ? p.bounds : { ...p.bounds, height: Math.min(p.bounds.height, STRIP) }, radius: p.radius }] : [])
     ]
   })
-  // Tiled windows touch, so their frames go under every page: a frame's margin would otherwise cover its neighbour's page edge.
-  const tiled = deskMode && !['free', 'full', 'cascade'].includes(state.settings.tabLayout)
-  const under = (item) => tiled && item.view === frames.get(item.tab.id) && item.tab.id !== desk.preview?.id
-  const items = [...placedItems.filter(under), ...placedItems.filter((item) => !under(item))]
+  // Windows that share the area touch, so a run of them has its frames under all its pages: a frame's margin would otherwise cover its neighbour's page edge.
+  const items = []
+  for (let i = 0; i < parts.length; i++) {
+    let end = i
+    while (end < parts.length && placed[i].tiled && placed[end].tiled) end++
+    if (end === i) { items.push(...parts[i]); continue }
+    const run = parts.slice(i, end).flat()
+    const isFrame = (item) => item.view === frames.get(item.tab.id)
+    items.push(...run.filter(isFrame), ...run.filter((item) => !isFrame(item)))
+    i = end - 1
+  }
   const next = items.map((item) => item.view)
   if (switched && pageVisible && motion()) beginSlide(items, dir)
   else if (switched || !pageVisible) endSlide()

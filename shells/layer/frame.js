@@ -42,7 +42,7 @@ function render() {
   // A window wears its own space's colour, whichever space is active.
   paintSpace(state, tab.spaceId)
   document.documentElement.classList.toggle('active', Boolean(w?.active))
-  document.documentElement.classList.toggle('tiled', !['free', 'full', 'cascade'].includes(state.settings.tabLayout))
+  document.documentElement.classList.toggle('tiled', Boolean(tab.desk?.tiled))
   const title = earTitle(tab)
   const host = earHost(tab)
   const key = JSON.stringify([title, tab.favicon, tab.url, tab.agent, tab.agentState])
