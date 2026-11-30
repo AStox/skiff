@@ -186,6 +186,36 @@ test('tab identity stays pinned through navigation and restart without changing 
   expect((await skiff.state()).tabs.find((tab) => tab.id === compatible.id).browserIdentity).toBe(null)
 })
 
+test('a native tab or popup sent to Google\'s not-supported page reloads as compatible', async ({ skiff }) => {
+  test.setTimeout(120_000)
+  await skiff.rpc('settings.set', { browserIdentity: { 'persist:main': 'native' } })
+  await skiff.restart()
+  const home = (await skiff.state()).spaces[0]
+  const tabOf = async (id) => (await skiff.state()).tabs.find((tab) => tab.id === id)
+  const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/identity/other`, spaceId: home.id })
+  const otherPage = await skiff.page('/identity/other')
+  await expect(otherPage.locator('h1')).toHaveText('Local fixture page')
+  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+
+  const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/google/tab`, spaceId: home.id })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const page = await skiff.page('/google/tab')
+  await expect(page.locator('h1')).toHaveText('Local fixture page')
+  expect(await page.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
+  expect(await tabOf(tab.id)).toMatchObject({ url: `${skiff.origin}/google/tab`, browserIdentity: 'compatible' })
+  expect(Object.hasOwn(await tabOf(other.id), 'browserIdentity')).toBe(false)
+
+  await skiff.rpc('tabs.activate', { id: other.id })
+  const opened = otherPage.context().waitForEvent('page')
+  await otherPage.evaluate((url) => { window.open(url, 'google-popup', 'width=500,height=600') }, `${skiff.origin}/google/popup`)
+  const popup = await opened
+  await expect(popup.locator('h1')).toHaveText('Local fixture page')
+  expect(popup.url()).toBe(`${skiff.origin}/google/popup`)
+  expect(await popup.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
+  expect(await popup.evaluate(() => Boolean(window.opener))).toBe(true)
+  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+})
+
 test('space drag in both directions, keyboard order and restart preserve identity', async ({ skiff }) => {
   const [a, b, c] = await seedSpaces(skiff)
   const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/reading`, spaceId: b })

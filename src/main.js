@@ -80,6 +80,8 @@ const { CODES } = S
 let state
 let browserIdentity
 const identityForTab = (tab) => tab.browserIdentity || browserIdentity[tab.sessionPartition || 'persist:main'] || 'compatible'
+// Google answers a native identity with this redirect for flows that have no legacy page (sign-in for its own desktop apps).
+const googleNotSupported = (e) => { try { const url = new URL(e.url); return e.isMainFrame && url.hostname === 'myaccount.google.com' && url.pathname === '/not-supported' } catch { return false } }
 let win = null
 let windowReady = Promise.resolve()
 let deskMode = false
@@ -600,10 +602,27 @@ function createView(tab) {
     return { action: 'deny' }
   }
   wc.setWindowOpenHandler(openWindow)
-  wc.on('did-create-window', (child) => {
+  let started = tab.url
+  wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) started = e.url })
+  wc.on('will-redirect', (e) => {
+    const current = S.findTab(state, id)
+    if (views.get(id) !== view || !current || !googleNotSupported(e) || identityForTab(current) !== 'native') return
+    e.preventDefault()
+    call('tabs.navigate', { id, url: started, browserIdentity: 'compatible' }).catch(console.error)
+  })
+  wc.on('did-create-window', (child, details) => {
     popupWindows.add(child)
     child.once('closed', () => popupWindows.delete(child))
-    child.webContents.setWindowOpenHandler(openWindow)
+    const popup = child.webContents
+    popup.setWindowOpenHandler(openWindow)
+    let popupStarted = details.url
+    popup.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) popupStarted = e.url })
+    popup.on('will-redirect', (e) => {
+      if (!googleNotSupported(e) || popup.getUserAgent() !== nativeUserAgent) return
+      e.preventDefault()
+      popup.setUserAgent(compatibleUserAgent)
+      popup.loadURL(popupStarted).catch(() => {})
+    })
   })
   // A page that closes itself (window.close()) takes its webContents with it; the tab closes as it does when the user closes it.
   wc.once('destroyed', () => {
