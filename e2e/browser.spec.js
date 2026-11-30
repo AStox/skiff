@@ -197,21 +197,37 @@ test('a native tab or popup sent to Google\'s not-supported page reloads as comp
   await expect(otherPage.locator('h1')).toHaveText('Local fixture page')
   expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
 
+  const at = (url) => async () => skiff.app.context().pages().find((p) => p.url() === url)
+  const pageAt = async (url) => { await expect.poll(at(url)).toBeTruthy(); return at(url)() }
+  const legacy = `${skiff.origin}/google/tab/chooser?legacy=1`
+  const chooser = `${skiff.origin}/google/tab/chooser`
+
   const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/google/tab`, spaceId: home.id })
   await skiff.rpc('tabs.activate', { id: tab.id })
-  const page = await skiff.page('/google/tab')
-  await expect(page.locator('h1')).toHaveText('Local fixture page')
+  const first = await pageAt(legacy)
+  expect(await first.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  await first.click('#pick')
+  const page = await pageAt(chooser)
   expect(await page.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
-  expect(await tabOf(tab.id)).toMatchObject({ url: `${skiff.origin}/google/tab`, browserIdentity: 'compatible' })
+  await expect.poll(async () => (await tabOf(tab.id)).browserIdentity).toBe('compatible')
+  await page.click('#pick')
+  await expect((await pageAt(`${skiff.origin}/google/tab/consent`)).locator('h1')).toHaveText('Consent')
   expect(Object.hasOwn(await tabOf(other.id), 'browserIdentity')).toBe(false)
 
   await skiff.rpc('tabs.activate', { id: other.id })
   const opened = otherPage.context().waitForEvent('page')
   await otherPage.evaluate((url) => { window.open(url, 'google-popup', 'width=500,height=600') }, `${skiff.origin}/google/popup`)
   const popup = await opened
-  await expect(popup.locator('h1')).toHaveText('Local fixture page')
-  expect(popup.url()).toBe(`${skiff.origin}/google/popup`)
+  await expect.poll(() => popup.url()).toBe(`${skiff.origin}/google/popup/chooser`)
+  // The popup's first request goes out as compatible here although getUserAgent reports native; pin that identity and enter again.
+  await skiff.app.evaluate(({ webContents }, [url, entry]) => { const wc = webContents.getAllWebContents().find((w) => w.getURL() === url); wc.setUserAgent(wc.getUserAgent()); wc.loadURL(entry) }, [popup.url(), `${skiff.origin}/google/popup`])
+  await expect.poll(() => popup.url()).toBe(`${skiff.origin}/google/popup/chooser?legacy=1`)
+  expect(await popup.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  await popup.click('#pick')
+  await expect.poll(() => popup.url()).toBe(`${skiff.origin}/google/popup/chooser`)
   expect(await popup.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
+  await popup.click('#pick')
+  await expect(popup.locator('h1')).toHaveText('Consent')
   expect(await popup.evaluate(() => Boolean(window.opener))).toBe(true)
   expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
 })
