@@ -104,6 +104,33 @@ test('an unpacked extension blocks, redirects, injects, reports tabs, shows its 
   })
 })
 
+test('the open card has one button per extension with a popup, drawing its icon and opening its popup, and drops it when the extension is removed', async ({ skiff }) => {
+  await openFixture(skiff, 'card')
+  const card = await skiff.card()
+  const buttons = card.locator('.palette-nav [data-extension-id]')
+  await expect(buttons).toHaveCount(0)
+
+  const entry = await skiff.rpc('extensions.add', { path: fixture })
+  expect(entry.icon).toMatch(/^data:image\/png;base64,/)
+  const button = card.locator('.palette-nav').getByRole('button', { name: expected.name })
+  await expect(button).toHaveCount(1)
+  await expect(button).toHaveAttribute('title', expected.name)
+  await expect.poll(() => button.locator('img').evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+  const reload = await card.locator('#reload').boundingBox()
+  const mine = await button.boundingBox()
+  expect(mine.x).toBeGreaterThan(reload.x + reload.width)
+  expect(Math.abs(mine.y + mine.height / 2 - reload.y - reload.height / 2)).toBeLessThan(1)
+
+  await button.click()
+  const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
+  await expect(popup.locator('#events')).toBeVisible()
+  await popup.waitForTimeout(600)
+  expect(await skiff.onDesk((win) => win.contentView.children.some((view) => /\/popup\.html/.test(view.webContents?.getURL() || '')))).toBe(true)
+
+  await skiff.rpc('extensions.remove', { id: entry.id })
+  await expect(buttons).toHaveCount(0)
+})
+
 // uBlock Origin inserts a host's cosmetic filters once per document with identical CSS each time; a second page of the same tab got none (Reddit's ads came back on every navigation after the first).
 test('CSS an extension inserts is inserted again when the tab loads another page that gets the same CSS', async ({ skiff }) => {
   await skiff.rpc('extensions.add', { path: fixture })

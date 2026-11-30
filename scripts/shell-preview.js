@@ -16,7 +16,11 @@ const { chromium } = require('playwright')
 const S = require('../src/state')
 const settingsCatalog = require('../src/settings-catalog')
 
-const EXTENSIONS = [{ id: 'cjpalhdlnbpafiamejdnhcphjbkeiagm', name: 'uBlock Origin', version: '1.62.0', description: '', path: '', popup: 'popup.html', options: 'options.html', builtin: true, state: 'ready', error: '' }]
+const toolbarIcon = (body) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">${body}</svg>`)}`
+const EXTENSIONS = [
+  { id: 'cjpalhdlnbpafiamejdnhcphjbkeiagm', name: 'uBlock Origin', version: '1.62.0', description: '', path: '', icon: toolbarIcon('<path d="M16 2 4 7v8c0 7.5 5 13 12 15 7-2 12-7.5 12-15V7z" fill="#800000"/><path d="M11 11v6a5 5 0 0 0 10 0v-6" fill="none" stroke="#fff" stroke-width="3"/>'), popup: 'popup.html', options: 'options.html', builtin: true, state: 'ready', error: '' },
+  { id: 'acmacodkjbdgmoleebolmdjonilkdbch', name: 'Rabby Wallet', version: '0.94.18', description: '', path: '', icon: toolbarIcon('<circle cx="16" cy="16" r="14" fill="#7084ff"/><path d="M9 17c2-6 9-9 14-5-3 1-4 3-4 5 0 3 3 4 3 4-5 3-12 1-13-4z" fill="#fff"/>'), popup: 'popup.html', options: 'options.html', builtin: false, state: 'ready', error: '' }
+]
 // What the host reports for each quick action; PREVIEW_UPDATE=1 has an update waiting.
 const SETTINGS_ACTIONS = {
   defaultBrowser: { status: () => ({ text: '', available: true }) },
