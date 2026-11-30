@@ -75,16 +75,16 @@ test('two ordinary spaces share the desk: both attached, a click on the other sp
   expect(state.tabs.filter((t) => t.desk?.hidden)).toEqual([])
 })
 
-test('a tab layout arranges the windows of both spaces together', async ({ skiff }) => {
-  await twoSpaces(skiff)
-  await skiff.rpc('settings.set', { tabLayout: 'split' })
-  await expect.poll(async () => (await views(skiff)).length).toBe(2)
-  await expect.poll(async () => {
-    const [x, y] = await views(skiff)
-    return [x.width > 400, y.width > 400, x.x + x.width <= y.x || y.x + y.width <= x.x, x.y === y.y]
-  }).toEqual([true, true, true, true])
+test('the full tab layout arranges the windows of both spaces together', async ({ skiff }) => {
+  const { home, a } = await twoSpaces(skiff)
+  await skiff.rpc('settings.set', { tabLayout: 'full' })
+  const bounds = async () => Object.fromEntries((await views(skiff)).map(({ path, x, y, width, height }) => [path, [x, y, width, height]]))
+  await expect.poll(async () => { const v = await bounds(); return v['/a'] && v['/b'] && JSON.stringify(v['/a']) === JSON.stringify(v['/b']) && v['/a'][2] > RECTS.a.width }).toBe(true)
+  // A tab opened from Home's window splits it; Dev's window keeps the whole area.
+  await skiff.rpc('tabs.create', { url: `${skiff.origin}/c`, spaceId: home, parentId: a })
+  await expect.poll(async () => { const v = await bounds(); return v['/c'] && v['/a'][0] + v['/a'][2] + 1 === v['/c'][0] && v['/b'][2] > v['/a'][2] * 1.9 }).toBe(true)
   await skiff.rpc('settings.set', { tabLayout: 'free' })
-  await expect.poll(async () => JSON.stringify((await views(skiff)).map(({ path, x, y, width, height }) => [path, x, y, width, height]).sort())).toBe(JSON.stringify([['/a', ...Object.values(RECTS.a)], ['/b', ...Object.values(RECTS.b)]]))
+  await expect.poll(async () => JSON.stringify((await views(skiff)).filter((v) => v.path !== '/c').map(({ path, x, y, width, height }) => [path, x, y, width, height]).sort())).toBe(JSON.stringify([['/a', ...Object.values(RECTS.a)], ['/b', ...Object.values(RECTS.b)]]))
 })
 
 test('exposé lists the windows of both spaces and marks each with its space', async ({ skiff }) => {

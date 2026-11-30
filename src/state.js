@@ -1096,8 +1096,21 @@ function deskRect(p) {
   return Object.values(rect).every(Number.isFinite) && rect.width >= 240 && rect.height >= 160 ? rect : null
 }
 
+// In Full a split group (its root and every shown window under it) rises together, keeping its own order with the raised window on top.
+function splitGroup(s, tab) {
+  const shown = shownTabs(s, tab.spaceId).filter((t) => t.desk)
+  const rootOf = (t) => {
+    for (let parent = shown.find((p) => p.id === t.parentId); parent; parent = shown.find((p) => p.id === t.parentId)) t = parent
+    return t
+  }
+  const root = rootOf(tab)
+  return shown.filter((t) => rootOf(t) === root)
+}
+
 function front(s, tab) {
-  tab.desk.z = Math.max(0, ...deskTabs(s, tab.spaceId).filter((t) => t !== tab).map((t) => t.desk.z)) + 1
+  const rest = s.settings.tabLayout === 'full' ? splitGroup(s, tab).filter((t) => t !== tab).sort(byZ) : []
+  let z = Math.max(0, ...deskTabs(s, tab.spaceId).filter((t) => t !== tab && !rest.includes(t)).map((t) => t.desk.z))
+  for (const t of [...rest, tab]) t.desk.z = ++z
 }
 
 // A window opened in the background goes directly beneath the active one, never above it.
@@ -1173,62 +1186,35 @@ function tileDesk(s, p) {
 
 // Arranged windows sit 1px apart: their frames paint that pixel as a solid seam (html.tiled in shell.css).
 const SEAM = 1
-const gridOf = (a, n, byColumn = true) => Array.from({ length: n }, (_, i) => {
-  const size = ((byColumn ? a.w : a.h) - (n - 1) * SEAM) / n
-  return byColumn ? { ...a, x: a.x + i * (size + SEAM), w: size } : { ...a, y: a.y + i * (size + SEAM), h: size }
-})
-
-// One cell per window in the desk area inside its margin; a window's frame inset is taken from the top of its cell afterwards.
-const ARRANGEMENTS = {
-  full: (n, a) => Array(n).fill(a),
-  sections: (n, a) => {
-    const sections = gridOf(a, 2, false).flatMap((row) => gridOf(row, 4))
-    return Array.from({ length: n }, (_, i) => sections[i % sections.length])
-  },
-  split: (n, a) => gridOf(a, n),
-  grid: (n, a) => {
-    const columns = Math.ceil(Math.sqrt(n))
-    const rows = Math.ceil(n / columns)
-    return gridOf(a, rows, false).flatMap((row, i) => gridOf(row, i < rows - 1 ? columns : n - columns * (rows - 1)))
-  },
-  'main-stack': (n, a) => {
-    if (n === 1) return [a]
-    const w = (a.w - SEAM) * 0.6
-    return [{ ...a, w }, ...gridOf({ ...a, x: a.x + w + SEAM, w: a.w - w - SEAM }, n - 1, false)]
-  },
-  spiral: (n, a) => {
-    const cells = []
-    for (let i = 0; i < n - 1; i++) {
-      const across = i % 2 === 0
-      const size = ((across ? a.w : a.h) - SEAM) / 2
-      cells.push(across ? { ...a, w: size } : { ...a, h: size })
-      a = across ? { ...a, x: a.x + size + SEAM, w: size } : { ...a, y: a.y + size + SEAM, h: size }
-    }
-    return [...cells, a]
-  },
-  cascade: (n, a) => {
-    const w = a.w * 0.7
-    const h = a.h * 0.7
-    const steps = Math.floor(Math.min(a.w - w, a.h - h) / OFFSET) + 1
-    return Array.from({ length: n }, (_, i) => ({ x: a.x + OFFSET * (i % steps), y: a.y + OFFSET * (i % steps), w, h }))
-  }
-}
 
 // Rect of every shown window of the active space by tab id, as the desk draws it in this layout mode; free is each window's own rect.
-// Window order is tab order, so what is on top is still the stacking (z) order.
+// Full: a window with no shown parent takes the whole desk area inside its margin; each child halves its parent's cell along the longer side, the parent keeping the first half.
+// A window's frame inset is taken from the top of its cell. `tiled` marks a window that shares the area, so its frame goes under every page.
 function arrange(s, mode) {
   const shown = new Set(shownTabs(s))
   const tabs = s.tabs.filter((t) => shown.has(t) && t.desk)
   const rects = Object.fromEntries(tabs.map((t) => [t.id, { x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height }]))
-  if (!Object.hasOwn(ARRANGEMENTS, mode) || !s.deskSize || !tabs.length) return rects
+  if (mode !== 'full' || !s.deskSize || !tabs.length) return rects
   const { width: W, height: H, top: T } = deskOf(s)
-  const active = tabs.find((t) => s.activeTabBySpace[s.activeSpaceId] === t.id)
-  const order = mode === 'main-stack' && active ? [active, ...tabs.filter((t) => t !== active)] : tabs
-  const cells = ARRANGEMENTS[mode](order.length, { x: MARGIN, y: MARGIN, w: W - 2 * MARGIN, h: H - 2 * MARGIN })
-  order.forEach((t, i) => {
-    const { x, y, w, h } = cells[i]
-    rects[t.id] = { x: Math.round(x), y: Math.round(y) + T, width: Math.round(x + w) - Math.round(x), height: Math.round(y + h) - Math.round(y) - T }
-  })
+  const area = { x: MARGIN, y: MARGIN, w: Math.round(W - 2 * MARGIN), h: Math.round(H - 2 * MARGIN) }
+  const fits = (c) => c.w >= 240 && c.h - T >= 160
+  const place = (tab, cell) => {
+    for (const child of tabs.filter((t) => t.parentId === tab.id)) {
+      const across = cell.w >= cell.h
+      const half = Math.floor(((across ? cell.w : cell.h) - SEAM) / 2)
+      const [first, second] = across
+        ? [{ ...cell, w: half }, { ...cell, x: cell.x + half + SEAM, w: cell.w - half - SEAM }]
+        : [{ ...cell, h: half }, { ...cell, y: cell.y + half + SEAM, h: cell.h - half - SEAM }]
+      // ponytail: a cell too small to halve is shared like browser tabs; a smaller minimum or a third axis would pack more windows
+      if (fits(first) && fits(second)) {
+        cell = first
+        place(child, second)
+      } else place(child, cell)
+    }
+    rects[tab.id] = { x: cell.x, y: cell.y + T, width: cell.w, height: cell.h - T, ...((cell.w !== area.w || cell.h !== area.h) && { tiled: true }) }
+  }
+  const ids = new Set(tabs.map((t) => t.id))
+  for (const tab of tabs.filter((t) => !ids.has(t.parentId))) place(tab, area)
   return rects
 }
 

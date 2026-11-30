@@ -5,13 +5,25 @@ const { execFileSync } = require('node:child_process')
 
 test.use({ fixtureOptions: { componentConsent: 1 } })
 
-const MODES = ['free', 'full', 'sections', 'split', 'grid', 'main-stack', 'spiral', 'cascade']
-const views = (skiff) => skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html')).contentView.children.filter((view) => view.webContents?.getURL().startsWith('http')).map((view) => ({ path: new URL(view.webContents.getURL()).pathname, ...view.getBounds() })))
+// Every attached view of the desk window, back to front: pages, frames (their tab id) and the rest.
+const children = (skiff) => skiff.onDesk((win) => win.contentView.children.map((view) => {
+  const url = view.webContents?.getURL() ?? ''
+  const kind = url.startsWith('http') ? 'page' : url.includes('frame.html') ? 'frame' : 'other'
+  return { kind, name: kind === 'page' ? new URL(url).pathname : kind === 'frame' ? new URL(url).searchParams.get('tab') : '', ...view.getBounds() }
+}))
+const views = async (skiff) => (await children(skiff)).filter((c) => c.kind === 'page').map(({ name, ...bounds }) => ({ path: name, ...bounds }))
+const byPath = async (skiff) => Object.fromEntries((await views(skiff)).map(({ path, x, y, width, height }) => [path, { x, y, width, height }]))
+// The desk area inside its 8px margin, below the frame top.
+const areaOf = async (skiff) => {
+  const { deskSize, deskTop } = await skiff.state()
+  return { x: 8, y: 8 + deskTop, width: Math.round(deskSize.width - 16), height: Math.round(deskSize.height - 16) - deskTop, top: deskTop }
+}
+const frameOf = (skiff, id) => skiff.app.context().pages().find((p) => p.url().endsWith(`/frame.html?tab=${id}`))
 const rectOf = (t) => ({ x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height })
 const tabs = async (skiff) => (await skiff.state()).tabs.filter((t) => t.desk && !t.desk.hidden)
 
-// SKIFF_LAYOUT_SHOTS=<dir> also saves a composited X11 frame of each mode there.
-async function grab(skiff, mode) {
+// SKIFF_LAYOUT_SHOTS=<dir> also saves a composited X11 frame of each step there.
+async function grab(skiff, mode, scheme = 'light') {
   const dir = process.env.SKIFF_LAYOUT_SHOTS
   if (!dir || !process.env.DISPLAY) return
   // Without a compositor the full-desk transparent floats grab as opaque black, so they are hidden for the grab.
@@ -19,73 +31,125 @@ async function grab(skiff, mode) {
     for (const w of BrowserWindow.getAllWindows().filter((x) => !x.webContents.getURL().endsWith('/index.html'))) hide ? w.hide() : w.showInactive()
   }, hide)
   const bounds = await skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html')).getContentBounds())
+  for (const page of skiff.app.context().pages().filter((p) => /\/(index|frame)\.html/.test(p.url()))) await page.emulateMedia({ colorScheme: scheme })
+  // The X pointer rests mid-screen and would light a resize edge; park it over a page.
+  execFileSync('python3', [`${__dirname}/native-pointer.py`, JSON.stringify({ x: bounds.x + 200, y: bounds.y + 600 })], { timeout: 10000 })
   await floats(true)
   await new Promise((resolve) => setTimeout(resolve, 800))
   fs.mkdirSync(dir, { recursive: true })
   execFileSync('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-f', 'x11grab', '-video_size', `${bounds.width}x${bounds.height}`, '-i', `${process.env.DISPLAY}+${bounds.x},${bounds.y}`, '-frames:v', '1', '-threads', '1', '-y', `${dir}/${mode}.png`], { timeout: 10000 })
   await floats(false)
+  for (const page of skiff.app.context().pages().filter((p) => /\/(index|frame)\.html/.test(p.url()))) await page.emulateMedia({ colorScheme: 'light' })
 }
 
-test('the Tab layout setting arranges the shown windows without touching their own rects, and free brings them back', async ({ skiff }) => {
+test('the Tab layout setting is free or full, full arranges without touching own rects, and free brings them back', async ({ skiff }) => {
   const created = []
-  for (const name of ['one', 'two', 'three', 'four']) created.push(await skiff.rpc('tabs.create', { url: `${skiff.origin}/agent/${name}` }))
-  await expect.poll(async () => (await views(skiff)).length).toBe(4)
+  for (const name of ['one', 'two', 'three']) created.push(await skiff.rpc('tabs.create', { url: `${skiff.origin}/${name}` }))
+  await expect.poll(async () => (await views(skiff)).length).toBe(3)
   const own = Object.fromEntries((await tabs(skiff)).map((t) => [t.id, rectOf(t)]))
-  const state = await skiff.state()
-  const { width, height } = state.deskSize
   const catalog = await skiff.rpc('settings.catalog', { quickPanel: true, owner: 'core' })
-  expect(catalog.find((entry) => entry.id === 'tabLayout')).toMatchObject({ value: 'free', title: 'Tab layout (experimental)', enum: MODES })
+  expect(catalog.find((entry) => entry.id === 'tabLayout')).toMatchObject({ value: 'free', title: 'Tab layout', enum: ['free', 'full'] })
+  for (const gone of ['sections', 'split', 'grid', 'main-stack', 'spiral', 'cascade']) await expect(skiff.rpc('settings.set', { tabLayout: gone })).rejects.toThrow()
 
-  for (const mode of MODES) {
-    await skiff.rpc('settings.set', { tabLayout: mode })
-    await expect.poll(async () => JSON.stringify((await views(skiff)).map((v) => [v.path, v.x, v.y, v.width, v.height]).sort()) === JSON.stringify((await tabs(skiff)).map((t) => [new URL(t.url).pathname, ...Object.values(rectOf(t))]).sort())).toBe(true)
-    const shown = await tabs(skiff)
-    const byPath = Object.fromEntries((await views(skiff)).map((v) => [v.path, v]))
-    for (const t of shown) {
-      const bounds = byPath[new URL(t.url).pathname]
-      expect(bounds, `${mode} view of ${t.url}`).toMatchObject(rectOf(t))
-      if (mode === 'free') expect(rectOf(t)).toEqual(own[t.id])
-    }
-    if (mode !== 'free') {
-      for (const a of shown) for (const b of shown) {
-        if (a === b || ['full', 'cascade'].includes(mode)) continue
-        const r = rectOf(a)
-        const o = rectOf(b)
-        expect(r.x < o.x + o.width && o.x < r.x + r.width && r.y < o.y + o.height && o.y < r.y + r.height, `${mode} overlap`).toBe(false)
-      }
-      for (const t of shown) expect(rectOf(t).x + rectOf(t).width).toBeLessThanOrEqual(width)
-      expect(height).toBeGreaterThan(0)
-    }
-    await grab(skiff, mode)
-  }
+  await expect.poll(async () => JSON.stringify((await views(skiff)).map((v) => v.path).sort())).toBe(JSON.stringify(['/one', '/three', '/two']))
+  for (const t of await tabs(skiff)) expect((await byPath(skiff))[new URL(t.url).pathname]).toEqual(own[t.id])
+  await grab(skiff, '00-free')
 
+  await skiff.rpc('settings.set', { tabLayout: 'full' })
+  const area = await areaOf(skiff)
+  const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
+  await expect.poll(async () => Object.values(await byPath(skiff))).toEqual([whole, whole, whole])
+  expect((await tabs(skiff)).map(rectOf)).toEqual([whole, whole, whole])
+  // Unrelated windows are not split, so each keeps its frame above the page below it and no tiled ring.
+  for (const t of created) await expect.poll(() => frameOf(skiff, t.id)?.evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
+  await grab(skiff, '01-full-two-tabs')
+
+  // A drag in Full snaps back, and the saved rect is untouched.
+  await skiff.rpc('desk.place', { id: created[0].id, x: 300, y: 300, width: 400, height: 300 })
+  await expect.poll(async () => Object.values(await byPath(skiff))).toEqual([whole, whole, whole])
   await skiff.rpc('settings.set', { tabLayout: 'free' })
   await expect.poll(async () => JSON.stringify((await tabs(skiff)).map(rectOf))).toBe(JSON.stringify(created.map((t) => own[t.id])))
-  await grab(skiff, 'free-restored')
+})
 
-  // Opening, hiding and closing a window re-arranges at once: n columns 1px apart (the seam) fill the desk width inside its margins.
-  const columns = (n) => async () => {
-    const list = (await views(skiff)).sort((a, b) => a.x - b.x)
-    return list.length === n && list.every((v, i) => !i || v.x === list[i - 1].x + list[i - 1].width + 1) && list.reduce((sum, v) => sum + v.width, 0) + (n - 1) + 2 * 8 === width
+test('in the full layout a tab opened from a page splits that page, a tab made another way takes the whole area, and a split group rises together', async ({ skiff }) => {
+  test.setTimeout(90_000)
+  await skiff.rpc('settings.set', { tabLayout: 'full' })
+  const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/other` })
+  const one = await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })
+  const area = await areaOf(skiff)
+  const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
+  await expect.poll(() => byPath(skiff)).toMatchObject({ '/other': whole, '/one': whole })
+  const tabOf = async (path) => (await skiff.state()).tabs.find((t) => t.url.endsWith(path))
+  const rightOf = (a, b) => b.x === a.x + a.width + 1 && b.y === a.y && b.height === a.height
+  const below = (a, b) => b.x === a.x && b.width === a.width && b.y === a.y + a.height + area.top + 1
+
+  // A link in the page opens a tab beside it: side by side, 1px apart, filling the area.
+  await (await skiff.page('/one')).locator('a[target=_blank]').click()
+  await expect.poll(async () => { const b = await byPath(skiff); return b['/next/one'] && rightOf(b['/one'], b['/next/one']) }).toBe(true)
+  let b = await byPath(skiff)
+  expect(b['/one']).toMatchObject({ x: area.x, y: area.y, height: area.height })
+  expect(b['/next/one'].x + b['/next/one'].width).toBe(area.x + area.width)
+  expect(b['/one'].width + 1 + b['/next/one'].width).toBe(area.width)
+  expect(b['/other']).toEqual(whole)
+  expect((await tabOf('/next/one')).parentId).toBe(one.id)
+  await grab(skiff, '02-one-link')
+
+  // A link in the new tab splits that tab's cell, across its longer side.
+  await (await skiff.page('/next/one')).locator('a[target=_blank]').click()
+  await expect.poll(async () => { const c = await byPath(skiff); return c['/next/next/one'] && below(c['/next/one'], c['/next/next/one']) }).toBe(true)
+  b = await byPath(skiff)
+  expect(b['/one']).toMatchObject({ x: area.x, y: area.y, height: area.height })
+  expect(b['/next/one']).toMatchObject({ x: b['/one'].x + b['/one'].width + 1, y: area.y })
+  expect(b['/next/next/one'].y + b['/next/next/one'].height).toBe(area.y + area.height)
+  await grab(skiff, '03-link-from-child')
+
+  // A tab made another way covers the whole area, over everything.
+  const fresh = await skiff.rpc('tabs.create', { url: `${skiff.origin}/fresh` })
+  await expect.poll(async () => (await byPath(skiff))['/fresh']).toEqual(whole)
+  expect((await tabOf('/fresh')).parentId).toBeUndefined()
+  expect((await byPath(skiff))['/one']).toEqual(b['/one'])
+
+  // Activating a split window brings its whole group above the unrelated tab, the raised window on top.
+  const child = await tabOf('/next/one')
+  await skiff.rpc('tabs.activate', { id: child.id })
+  await expect.poll(async () => (await views(skiff)).map((v) => v.path)).toEqual(['/other', '/fresh', '/one', '/next/next/one', '/next/one'])
+  await grab(skiff, '04-group-in-front-of-tab')
+  await grab(skiff, '05-group-in-front-of-tab-dark', 'dark')
+
+  // The group's frames lie under its pages and above the unrelated tab; the unrelated tab's frame stays right under its page.
+  const list = await children(skiff)
+  const at = (kind, name) => list.findIndex((c) => c.kind === kind && c.name === name)
+  const grouped = [one.id, child.id, (await tabOf('/next/next/one')).id]
+  const groupPaths = ['/one', '/next/one', '/next/next/one']
+  for (const id of grouped) for (const path of groupPaths) expect(at('frame', id)).toBeLessThan(at('page', path))
+  for (const id of grouped) expect(at('frame', id)).toBeGreaterThan(at('page', '/fresh'))
+  expect(at('frame', fresh.id)).toBe(at('page', '/fresh') - 1)
+  expect(at('frame', other.id)).toBe(at('page', '/other') - 1)
+  for (const id of grouped) await expect.poll(() => frameOf(skiff, id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(true)
+  await expect.poll(() => frameOf(skiff, fresh.id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
+
+  // Every window of the group, and the one behind it, has an ear that no page covers.
+  const reachable = async (id) => {
+    const ear = await frameOf(skiff, id).locator('#ear').evaluate((el) => {
+      const r = el.getBoundingClientRect()
+      return el.closest('html').classList.contains('earless') ? null : { x: r.left + r.width / 2, y: r.top + r.height / 2 }
+    })
+    if (!ear) return false
+    const all = await children(skiff)
+    const frame = all.findIndex((c) => c.kind === 'frame' && c.name === id)
+    const point = { x: all[frame].x + ear.x, y: all[frame].y + ear.y }
+    return !all.slice(frame + 1).some((c) => c.kind === 'page' && point.x >= c.x && point.x < c.x + c.width && point.y >= c.y && point.y < c.y + c.height)
   }
-  await skiff.rpc('settings.set', { tabLayout: 'split' })
-  await expect.poll(columns(4)).toBe(true)
-  // Touching windows keep every frame under every page, so no frame margin covers a neighbour's page edge.
-  const kinds = await skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html')).contentView.children.map((view) => view.webContents?.getURL() ?? '').map((url) => url.startsWith('http') ? 'page' : url.includes('frame.html') ? 'frame' : 'other').filter((kind) => kind !== 'other'))
-  expect(kinds).toEqual([...Array(4).fill('frame'), ...Array(4).fill('page')])
-  const fifth = await skiff.rpc('tabs.create', { url: `${skiff.origin}/agent/five` })
-  await expect.poll(columns(5)).toBe(true)
-  await skiff.rpc('desk.hide', { id: fifth.id })
-  await expect.poll(columns(4)).toBe(true)
-  await skiff.rpc('desk.show', { id: fifth.id })
-  await expect.poll(columns(5)).toBe(true)
-  await skiff.rpc('tabs.close', { id: fifth.id })
-  await expect.poll(columns(4)).toBe(true)
+  for (const id of [...grouped, fresh.id]) await expect.poll(() => reachable(id), `ear of ${id}`).toBe(true)
 
-  // Dragging a window in a non-Free layout snaps it back; the saved rect is untouched.
-  await skiff.rpc('desk.place', { id: created[0].id, x: 300, y: 300, width: 400, height: 300 })
-  await skiff.rpc('settings.set', { tabLayout: 'free' })
-  await expect.poll(async () => rectOf((await tabs(skiff)).find((t) => t.id === created[0].id))).toEqual(own[created[0].id])
+  // Closing a child gives its half back.
+  const grandchild = await tabOf('/next/next/one')
+  await skiff.rpc('tabs.close', { id: grandchild.id })
+  await expect.poll(async () => { const c = await byPath(skiff); return c['/next/next/one'] === undefined && rightOf(c['/one'], c['/next/one']) }).toBe(true)
+  expect((await byPath(skiff))['/next/one'].height).toBe(area.height)
+  await skiff.rpc('tabs.close', { id: child.id })
+  await expect.poll(async () => (await byPath(skiff))['/one']).toEqual(whole)
+  await expect.poll(() => frameOf(skiff, one.id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
 })
 
 test('in the full layout, raising a window leaves every ear where it was; windows that are not aligned still bring the raised ear first', async ({ skiff }) => {
