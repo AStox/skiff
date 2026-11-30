@@ -32,6 +32,7 @@ skiff tabs.create '{"url":"https://example.com","agent":"<you>"}'   # returns th
 skiff tabs.snapshot '{"tabId":"<id>","agent":"<you>"}'              # the page again, whole
 skiff tabs.click '{"tabId":"<id>","agent":"<you>","ref":"e12"}'
 skiff tabs.type '{"tabId":"<id>","agent":"<you>","ref":"e3","text":"select 1","clear":true}'
+skiff tabs.upload '{"tabId":"<id>","agent":"<you>","ref":"e5","files":["/abs/path/photo.jpg"]}'   # ref: a file input, or the button that opens the page's file chooser
 skiff tabs.press '{"tabId":"<id>","agent":"<you>","key":"Enter"}'
 skiff tabs.scroll '{"tabId":"<id>","agent":"<you>","dy":600}'
 skiff tabs.wait '{"tabId":"<id>","agent":"<you>","text":"Results"}'
@@ -42,7 +43,7 @@ skiff tabs.steps '{"tabId":"<id>","agent":"<you>","steps":[{"do":"type","ref":"e
 skiff agent.finish '{"tabId":"<id>","agent":"<you>","summary":"Ran the query; 3 rows"}'
 ```
 
-Opening a tab and navigating (with `agent`) wait for the page to load and answer with its outline, so you do not need a snapshot first. Every `click`, `type`, `press` and `scroll` waits for the page to settle and answers with the page as it is now: `url`, `title`, `refs`, and either `changed` or `text`.
+Opening a tab and navigating (with `agent`) wait for the page to load and answer with its outline, so you do not need a snapshot first. Every `click`, `type`, `upload`, `press` and `scroll` waits for the page to settle and answers with the page as it is now: `url`, `title`, `refs`, and either `changed` or `text`.
 
 - `changed` lists what differs from the last outline you were given, one line each: `+ <line>` came, `- <line>` went, `~ <line>` is a ref whose line changed (shown as it is now). `Nothing on the page changed.` means just that.
 - `text` is the whole outline. You get it when there is no earlier outline of this page, when the action led to a new page, or when the difference would be longer than the outline.
@@ -53,9 +54,11 @@ A ref stays valid for as long as its element is on the page, also after later ac
 
 You can drive only tabs you opened or were handed; any other tab fails with `forbidden`.
 
+To attach a file, use `tabs.upload` with the ref of the file input or of the button that opens the page's chooser (a hidden input is not in the outline, its button is) and absolute paths on the machine Skiff runs on. Never click through a native file dialog or load an extension for it: no native dialog opens, and several files need an input with `multiple`.
+
 ## Chain steps in one call
 
-Every call costs you a round trip, so send several steps in one `tabs.steps` call (1 to 20) when you already know what the next steps are. A step is `{"do": ...}` with `do` one of `snapshot`, `click`, `type`, `press`, `scroll`, `wait`, `screenshot`, `read`, `navigate`, plus the params that command takes, but no `tabId` or `agent`.
+Every call costs you a round trip, so send several steps in one `tabs.steps` call (1 to 20) when you already know what the next steps are. A step is `{"do": ...}` with `do` one of `snapshot`, `click`, `type`, `upload`, `press`, `scroll`, `wait`, `screenshot`, `read`, `navigate`, plus the params that command takes, but no `tabId` or `agent`.
 
 - Chain steps whenever the next step does not depend on what the page shows. An action step that is the last step answers with the page like the single command; one followed by another step answers briefly (as with `"look": false`), and `"look": true` on it asks for the page anyway. A `snapshot` step is always the whole outline.
 - The chain stops at the first failure and the call still succeeds. Check `failed` (`step`, `do`, `code`, `message`) and `notRun` first; `results` holds the steps that ran.

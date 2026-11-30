@@ -1560,7 +1560,7 @@ async function fillPassword() {
 
 const toolNames = {
   'tabs.list': 'browser_list_tabs', 'tabs.read': 'browser_read_page', 'tabs.create': 'browser_open_tab', 'tabs.navigate': 'browser_navigate', 'tabs.activate': 'browser_activate_tab', 'tabs.close': 'browser_close_tab',
-  'tabs.snapshot': 'browser_snapshot', 'tabs.click': 'browser_click', 'tabs.type': 'browser_type', 'tabs.press': 'browser_press', 'tabs.scroll': 'browser_scroll', 'tabs.screenshot': 'browser_screenshot', 'tabs.wait': 'browser_wait', 'tabs.steps': 'browser_steps',
+  'tabs.snapshot': 'browser_snapshot', 'tabs.click': 'browser_click', 'tabs.type': 'browser_type', 'tabs.upload': 'browser_upload', 'tabs.press': 'browser_press', 'tabs.scroll': 'browser_scroll', 'tabs.screenshot': 'browser_screenshot', 'tabs.wait': 'browser_wait', 'tabs.steps': 'browser_steps',
   'agent.requestTab': 'browser_request_tab', 'agent.finish': 'browser_finish'
 }
 const def = (name, params, description, run) => registry.register('core', { name, description, params, inputSchema: schemaFor(name), tool: toolNames[name] ? { name: toolNames[name] } : false, run })
@@ -2057,18 +2057,19 @@ const looks = 'answers with the page once it settles: url, title, refs and chang
 command('tabs.snapshot', 'An agent reads the page as an outline: its buttons, links, fields and other controls, each with a short ref like e12 for tabs.click and tabs.type, its headings, and what the page says back (status, alert, log). A ref stays valid while its element is on the page. Only a tab the agent opened or was handed', tabProps, ['agent'], drive((id) => agentBrowser.snapshot(id)))
 command('tabs.click', `An agent clicks a ref from tabs.snapshot, or x and y in the page viewport (CSS pixels), with real mouse events sent to that page only; ${looks}`, { ...tabProps, ref: string, x: number, y: number, look: boolean }, ['agent'], drive((id, p) => agentBrowser.click(id, p)))
 command('tabs.type', `An agent types text whole into a ref from tabs.snapshot (focused first) or into the focused element; clear replaces what was there; ${looks}`, { ...tabProps, ref: string, text: string, clear: boolean, look: boolean }, ['agent', 'text'], drive((id, p) => agentBrowser.type(id, p)))
+command('tabs.upload', `An agent puts files from this machine into a page: ref is an <input type=file> from tabs.snapshot, or the button or other control that opens the page's file chooser (it is clicked, and no native dialog opens); files are 1 to 20 absolute paths, and several need an input with multiple; ${looks}`, { ...tabProps, ref: string, files: { type: 'array', minItems: 1, maxItems: 20, items: string }, look: boolean }, ['agent', 'ref', 'files'], drive((id, p) => agentBrowser.upload(id, p)))
 command('tabs.press', `An agent presses a key or shortcut such as Enter, Tab, ArrowDown or Meta+Enter in the page; ${looks}`, { ...tabProps, key: string, look: boolean }, ['agent', 'key'], drive((id, p) => agentBrowser.press(id, p)))
 command('tabs.scroll', `An agent scrolls the page by dx and dy CSS pixels at x and y (default the middle) or over a ref, and returns the scroll position; ${looks}`, { ...tabProps, ref: string, x: number, y: number, dx: number, dy: number, look: boolean }, ['agent'], drive((id, p) => agentBrowser.scroll(id, p)))
 command('tabs.screenshot', 'An agent takes a JPEG of the page viewport, at most 1280 pixels wide, as {mime, width, height, data} with base64 data', tabProps, ['agent'], drive((id) => agentBrowser.screenshot(id)))
 command('tabs.wait', 'An agent waits until the page text contains text or its address contains url, for at most timeout ms (10000 by default, 60000 at most)', { ...tabProps, text: string, url: string, timeout: number }, ['agent'], drive((id, p) => agentBrowser.wait(id, p)))
 
 // tabs.steps runs these commands in order on one tab. Each goes through call(), the path the command takes alone, so it passes the same checks.
-const STEPS = { snapshot: 'tabs.snapshot', click: 'tabs.click', type: 'tabs.type', press: 'tabs.press', scroll: 'tabs.scroll', wait: 'tabs.wait', screenshot: 'tabs.screenshot', read: 'tabs.read', navigate: 'tabs.navigate' }
-const ACTS = new Set(['click', 'press', 'type', 'navigate'])
+const STEPS = { snapshot: 'tabs.snapshot', click: 'tabs.click', type: 'tabs.type', upload: 'tabs.upload', press: 'tabs.press', scroll: 'tabs.scroll', wait: 'tabs.wait', screenshot: 'tabs.screenshot', read: 'tabs.read', navigate: 'tabs.navigate' }
+const ACTS = new Set(['click', 'press', 'type', 'upload', 'navigate'])
 const LOOKS = new Set(['snapshot', 'read', 'screenshot'])
 // An action step answers with the page only as the last step, unless it says look itself.
-const ANSWERS = new Set(['click', 'type', 'press', 'scroll', 'navigate'])
-command('tabs.steps', 'An agent runs up to 20 steps on a tab in one call, each {do, ...params} where do is snapshot, click, type, press, scroll, wait, screenshot, read or navigate. Stops at the first failure and returns what ran. A click, type, press, scroll or navigate step answers with the page only as the last step, unless it sets look', { ...tabProps, steps: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { do: { enum: Object.keys(STEPS) } }, required: ['do'] } } }, ['agent', 'steps'], async (p, context) => {
+const ANSWERS = new Set(['click', 'type', 'upload', 'press', 'scroll', 'navigate'])
+command('tabs.steps', 'An agent runs up to 20 steps on a tab in one call, each {do, ...params} where do is snapshot, click, type, upload, press, scroll, wait, screenshot, read or navigate. Stops at the first failure and returns what ran. A click, type, upload, press, scroll or navigate step answers with the page only as the last step, unless it sets look', { ...tabProps, steps: { type: 'array', minItems: 1, maxItems: 20, items: { type: 'object', properties: { do: { enum: Object.keys(STEPS) } }, required: ['do'] } } }, ['agent', 'steps'], async (p, context) => {
   const tabId = S.getTab(state, p.tabId ?? p.id).id
   const plan = p.steps.map(({ do: name, ...rest }, i) => {
     for (const key of ['id', 'tabId', 'agent']) if (key in rest) throw S.err('bad_params', `steps[${i}] takes the tab and agent from the call, not ${key}`)

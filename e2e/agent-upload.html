@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent upload</title>
+<style>body{margin:0;padding:60px 32px;font:16px system-ui;background:#fff;color:#111}label,button{display:block;margin:14px 0}button{padding:8px 16px;font:inherit}p{white-space:pre;margin:4px 0}</style>
+</head>
+<body>
+<h1>Attachments</h1>
+<label>Photo <input id="one" type="file"></label>
+<label>Photos <input id="many" type="file" multiple></label>
+<button id="attach" type="button">Attach</button>
+<input id="hidden" type="file" style="display:none">
+<button id="idle" type="button">Nothing here</button>
+<div id="got"></div>
+<script>
+// Each chosen file shows as visible text: its name and what it holds.
+for (const input of document.querySelectorAll('input[type=file]')) {
+  input.addEventListener('change', async () => {
+    const lines = await Promise.all([...input.files].map(async (file) => `${input.id}: ${file.name} = ${await file.text()}`))
+    const p = document.createElement('p')
+    p.textContent = lines.join('\n')
+    document.getElementById('got').append(p)
+  })
+}
+document.getElementById('attach').addEventListener('click', () => document.getElementById('hidden').click())
+</script>
+</body>
+</html>

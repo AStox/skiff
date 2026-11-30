@@ -1,4 +1,6 @@
 'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
 const S = require('./state')
 
 // Drives one tab through its own DevTools channel (webContents.debugger): never the OS keyboard, mouse or focus.
@@ -11,6 +13,8 @@ const SHOT_QUALITY = 60
 const CALL_MS = 15000
 const WAIT_MS = 10000
 const WAIT_MAX_MS = 60000
+const MAX_FILES = 20
+const CHOOSER_MS = 5000
 const LOAD_MS = 15000
 // Settling after an action: a grace for a navigation to start, then the DOM must be quiet for QUIET_MS, for at most QUIET_MAX_MS.
 // ponytail: a page that never stops changing (a ticker, a script-driven animation) costs QUIET_MAX_MS on every action; raise QUIET_MS or skip the watch per site if that matters.
@@ -425,6 +429,60 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     return answer(id, { typed: [...text].length }, look)
   }
 
+  // The paths are checked before the page is touched.
+  function checkFiles(files) {
+    if (!Array.isArray(files) || files.length < 1 || files.length > MAX_FILES || !files.every((f) => typeof f === 'string')) throw bad(`files must be 1 to ${MAX_FILES} absolute paths`)
+    for (const file of files) {
+      if (!path.isAbsolute(file)) throw bad(`${file} is not an absolute path`)
+      let stat
+      try { stat = fs.statSync(file) } catch { throw bad(`${file} does not exist`) }
+      if (!stat.isFile()) throw bad(`${file} is not a regular file`)
+    }
+  }
+
+  // Puts the files into an <input type=file> (ref) or, for any other control, into the chooser its click opens.
+  async function upload(id, { ref, files, look }) {
+    checkFiles(files)
+    const c = await channel(id)
+    const backendNodeId = node(c, ref)
+    let described
+    try { described = (await send(c, 'DOM.describeNode', { backendNodeId })).node } catch { throw staleRef(ref) }
+    const attrs = described.attributes || []
+    const attr = (name) => { const i = attrs.findIndex((a, n) => n % 2 === 0 && a === name); return i < 0 ? undefined : attrs[i + 1] }
+    const setFiles = (target) => send(c, 'DOM.setFileInputFiles', { files, backendNodeId: target })
+    const single = bad('That file input takes one file; it has no multiple attribute')
+    if (described.nodeName === 'INPUT' && attr('type')?.toLowerCase() === 'file') {
+      if (files.length > 1 && attr('multiple') === undefined) throw single
+      try {
+        const point = await locate(c, ref)
+        await draw.glide(id, point)
+        draw.highlight(id, { x: point.left, y: point.top, width: point.width, height: point.height })
+      } catch { /* a hidden input has no box to show */ }
+      await setFiles(backendNodeId)
+    } else {
+      const wc = c.wc
+      let listener, timer
+      const opened = new Promise((resolve) => {
+        listener = (_e, method, params) => { if (method === 'Page.fileChooserOpened') resolve(params) }
+        wc.debugger.on('message', listener)
+      })
+      try {
+        await send(c, 'Page.enable')
+        await send(c, 'Page.setInterceptFileChooserDialog', { enabled: true })
+        await click(id, { ref, look: false })
+        const late = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(bad(`Clicking ${ref} opened no file chooser within ${CHOOSER_MS / 1000} s: use the ref of a file input, or of the control that opens one`)), CHOOSER_MS) })
+        const chooser = await Promise.race([opened, late])
+        if (files.length > 1 && chooser.mode !== 'selectMultiple') throw single
+        await setFiles(chooser.backendNodeId)
+      } finally {
+        clearTimeout(timer)
+        wc.debugger.off('message', listener)
+        if (!wc.isDestroyed() && wc.debugger.isAttached()) await send(c, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {})
+      }
+    }
+    return answer(id, { uploaded: files.map((f) => path.basename(f)) }, look)
+  }
+
   async function press(id, { key, look }) {
     const c = await channel(id)
     await chord(id, c, parseKey(key))
@@ -475,7 +533,7 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     }
   }
 
-  return { snapshot, click, type, press, scroll, screenshot, wait, settle, landing, release, sent }
+  return { snapshot, click, type, upload, press, scroll, screenshot, wait, settle, landing, release, sent }
 }
 
 module.exports = { createAgentBrowser, parseKey, outline, compare, newRefs }

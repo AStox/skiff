@@ -1,5 +1,7 @@
 'use strict'
+const fs = require('node:fs')
 const net = require('node:net')
+const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { test, expect } = require('./fixtures')
@@ -119,7 +121,7 @@ test('an agent drives only a tab it opened or was handed, for the owner CLI and 
   }
   const listed = (await mcp('tools/list', {})).result.tools
   const names = listed.map((t) => t.name)
-  for (const tool of ['browser_snapshot', 'browser_click', 'browser_type', 'browser_press', 'browser_scroll', 'browser_screenshot', 'browser_wait', 'browser_request_tab', 'browser_finish']) expect(names).toContain(tool)
+  for (const tool of ['browser_snapshot', 'browser_click', 'browser_type', 'browser_upload', 'browser_press', 'browser_scroll', 'browser_screenshot', 'browser_wait', 'browser_request_tab', 'browser_finish']) expect(names).toContain(tool)
   expect(listed.find((t) => t.name === 'browser_click').inputSchema.properties.agent).toBeUndefined()
   const opened = JSON.parse((await mcp('tools/call', { name: 'browser_open_tab', arguments: { url: href(skiff, FORM) } })).result.content[0].text)
   expect(opened).toMatchObject({ agent: 'Scoped', agentState: 'working' })
@@ -653,4 +655,112 @@ test('a scoped grant\'s browser_open_tab and browser_navigate answer with the pa
   expect(plain.id).toBe(user.id)
   expect(plain.text).toBeUndefined()
   expect(plain.agent).toBeUndefined()
+})
+
+const UPLOAD = '/agent-upload'
+// The titled top-level windows on the X display: a native file dialog is one.
+const xTitles = () => new Set([...execFileSync('xwininfo', ['-root', '-children']).toString().matchAll(/^\s+0x[0-9a-f]+ "([^"]+)"/gm)].map((m) => m[1]))
+const shown = (skiff) => inPage(skiff, UPLOAD, 'document.getElementById("got").innerText')
+const uploadTab = (skiff) => skiff.rpc('tabs.create', { url: href(skiff, UPLOAD), agent: 'bb' })
+// Files to upload, in a folder that goes away with the test.
+const withFiles = async (contents, run) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-upload-'))
+  try {
+    const paths = Object.entries(contents).map(([name, text]) => { fs.writeFileSync(path.join(dir, name), text); return path.join(dir, name) })
+    await run(paths, dir)
+  } finally { fs.rmSync(dir, { recursive: true, force: true }) }
+}
+
+test('tabs.upload puts a file into a visible file input by its ref', async ({ skiff }) => {
+  await withFiles({ 'photo.txt': 'bytes of the photo' }, async ([file]) => {
+    const tab = await uploadTab(skiff)
+    const reply = await agent(skiff, 'tabs.upload', tab.id, { ref: refs(tab.text).Photo, files: [file] })
+    expect(reply.uploaded).toEqual(['photo.txt'])
+    expect(reply.url).toBe(href(skiff, UPLOAD))
+    await expect.poll(() => shown(skiff)).toBe('one: photo.txt = bytes of the photo')
+    expect(reply.changed ?? reply.text).toBeTruthy()
+  })
+})
+
+test('tabs.upload clicks the control that opens the chooser of a hidden input, opens no native dialog, and leaves the tab\'s own chooser working', async ({ skiff }) => {
+  await withFiles({ 'a.txt': 'first file' }, async ([a]) => {
+    const tab = await uploadTab(skiff)
+    expect(Object.keys(refs(tab.text))).not.toContain('hidden')
+    const base = xTitles()
+    const fresh = () => [...xTitles()].filter((t) => !base.has(t))
+    const reply = await agent(skiff, 'tabs.upload', tab.id, { ref: refs(tab.text).Attach, files: [a] })
+    expect(reply.uploaded).toEqual(['a.txt'])
+    await expect.poll(() => shown(skiff)).toBe('hidden: a.txt = first file')
+    expect(fresh()).toEqual([])
+
+    // A person's click on the same button opens the native dialog: the call turned interception off again.
+    await skiff.app.evaluate(async ({ webContents }, url) => {
+      const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)
+      const r = JSON.parse(await wc.executeJavaScript('JSON.stringify(document.getElementById("attach").getBoundingClientRect())'))
+      const at = { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + r.height / 2), button: 'left', clickCount: 1 }
+      wc.sendInputEvent({ type: 'mouseDown', ...at })
+      wc.sendInputEvent({ type: 'mouseUp', ...at })
+    }, href(skiff, UPLOAD))
+    await expect.poll(fresh, { timeout: 8000 }).toContain('Open File')
+  })
+})
+
+test('tabs.upload sets two files on a multiple input and refuses two on a single one', async ({ skiff }) => {
+  await withFiles({ 'a.txt': 'first file', 'b.txt': 'second file' }, async (files) => {
+    const tab = await uploadTab(skiff)
+    const first = refs(tab.text)
+    const one = await failure(agent(skiff, 'tabs.upload', tab.id, { ref: first.Photo, files }))
+    expect(one).toMatch(/\[bad_params\].*one file/)
+    expect(await shown(skiff)).toBe('')
+    await agent(skiff, 'tabs.upload', tab.id, { ref: first.Photos, files })
+    await expect.poll(() => shown(skiff)).toBe('many: a.txt = first file\nmany: b.txt = second file')
+  })
+})
+
+test('tabs.upload refuses a bad path before it touches the page', async ({ skiff }) => {
+  await withFiles({ 'a.txt': 'first file' }, async ([a], dir) => {
+    const tab = await uploadTab(skiff)
+    const ref = refs(tab.text).Attach
+    const missing = path.join(dir, 'missing.txt')
+    for (const [files, text] of [[[a, missing], missing], [['relative.txt'], 'relative.txt'], [[dir], dir]]) {
+      const message = await failure(agent(skiff, 'tabs.upload', tab.id, { ref, files }))
+      expect(message).toContain('[bad_params]')
+      expect(message).toContain(text)
+    }
+    for (const files of [[], Array(21).fill(a)]) expect(await failure(agent(skiff, 'tabs.upload', tab.id, { ref, files }))).toContain('[bad_params]')
+    expect(await shown(skiff)).toBe('')
+    expect((await agent(skiff, 'tabs.snapshot', tab.id)).text).toContain('button "Attach"')
+  })
+})
+
+test('tabs.upload on a control that opens no chooser fails with bad_params, and the next upload still works', async ({ skiff }) => {
+  await withFiles({ 'a.txt': 'first file' }, async ([a]) => {
+    const tab = await uploadTab(skiff)
+    const first = refs(tab.text)
+    expect(await failure(agent(skiff, 'tabs.upload', tab.id, { ref: first['Nothing here'], files: [a] }))).toMatch(/\[bad_params\].*no file chooser/)
+    await agent(skiff, 'tabs.upload', tab.id, { ref: first.Attach, files: [a] })
+    await expect.poll(() => shown(skiff)).toBe('hidden: a.txt = first file')
+  })
+})
+
+test('upload is a step of tabs.steps, and a bad path stops the chain', async ({ skiff }) => {
+  await withFiles({ 'a.txt': 'first file' }, async ([a], dir) => {
+    const tab = await uploadTab(skiff)
+    const first = refs(tab.text)
+    const reply = await steps(skiff, tab.id, [
+      { do: 'upload', ref: first.Photo, files: [a] },
+      { do: 'upload', ref: first.Attach, files: [a] },
+      { do: 'wait', text: 'hidden: a.txt = first file' }
+    ])
+    expect(reply.failed).toBeUndefined()
+    expect(reply.results.map((r) => r.do)).toEqual(['upload', 'upload', 'wait'])
+    expect(reply.results[0]).toEqual({ do: 'upload', uploaded: ['a.txt'] })
+    expect(await shown(skiff)).toContain('one: a.txt = first file')
+
+    const missing = path.join(dir, 'missing.txt')
+    const stopped = await steps(skiff, tab.id, [{ do: 'upload', ref: first.Photo, files: [missing] }, { do: 'snapshot' }])
+    expect(stopped.failed).toMatchObject({ step: 1, do: 'upload', code: 'bad_params' })
+    expect(stopped.failed.message).toContain(missing)
+    expect(stopped.notRun).toEqual(['snapshot'])
+  })
 })
