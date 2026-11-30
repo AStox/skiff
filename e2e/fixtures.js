@@ -78,7 +78,7 @@ const test = base.extend({
         const [, name, step] = google
         const legacy = new URL(request.url, 'http://x').searchParams.has('legacy')
         if (!step) {
-          response.writeHead(302, { Location: `/google/${name}/chooser${/Electron\//.test(request.headers['user-agent']) ? '?legacy=1' : ''}` })
+          response.writeHead(302, { Location: `/google/${name}/chooser${/Skiff\//.test(request.headers['user-agent']) ? '?legacy=1' : ''}` })
           return response.end()
         }
         if (step === '/chooser') {
