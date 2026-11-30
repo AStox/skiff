@@ -10,6 +10,7 @@ const path = require('node:path')
 const { execFile } = require('node:child_process')
 const { app, net, webContents, webFrameMain, ipcMain, screen, BrowserWindow, Notification, WebContentsView } = require('electron')
 const log = require('./log').scope('extensions')
+const { iconOf } = require('./extension-icon')
 
 const err = (code, message) => Object.assign(new Error(message), { code })
 const WINDOW_ID = 1
@@ -57,7 +58,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     const action = m.browser_action || m.action || {}
     const b = builtinOf(ext.name)
     const live = statusOf(ext.path)
-    return { id: ext.id, name: ext.name, version: ext.version, description: m.description || '', path: ext.path, popup: action.default_popup || '', options: m.options_ui?.page || m.options_page || '', builtin: Boolean(b), state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b ? b.state : 'ready', error: live === 'failed' ? 'The background page keeps crashing' : b ? b.error : '' }
+    return { id: ext.id, name: ext.name, version: ext.version, description: m.description || '', path: ext.path, icon: iconOf(ext.path, m), popup: action.default_popup || '', options: m.options_ui?.page || m.options_page || '', builtin: Boolean(b), state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b ? b.state : 'ready', error: live === 'failed' ? 'The background page keeps crashing' : b ? b.error : '' }
   }
   const mainSession = () => [...sessions].find(([, partition]) => partition === 'persist:main')?.[0] || [...sessions.keys()][0]
   const partitionOf = (ses) => sessions.get(ses) || ''
@@ -442,7 +443,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     // While the main session has a crashed built-in unloaded (being reloaded, or given up on) the row stands in for it.
     const placeholder = (b) => {
       const live = statusOf(path.join(dir, slug(b.name)))
-      return { id: '', name: b.name, version: '', description: '', path: '', popup: '', options: '', builtin: true, state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b.state, error: live === 'failed' ? 'The background page keeps crashing' : b.error }
+      return { id: '', name: b.name, version: '', description: '', path: '', icon: '', popup: '', options: '', builtin: true, state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b.state, error: live === 'failed' ? 'The background page keeps crashing' : b.error }
     }
     return [...builtins.map((b) => loaded.find((e) => e.name === b.name) || placeholder(b)), ...loaded.filter((e) => !e.builtin)]
   }

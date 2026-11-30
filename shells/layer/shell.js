@@ -3,7 +3,7 @@
 const SWATCHES = ['#4f6bed', '#7c5ce0', '#d6336c', '#c2700e', '#2f9e5b', '#5f6b7a']
 const relative = new Intl.RelativeTimeFormat(undefined, { style: 'narrow' })
 
-const ui = { archive: false, settings: false, page: 'space', expanded: '', renaming: false, filter: 'all', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], agents: [], agentForm: null, agentError: '', warmed: '' }
+const ui = { archive: false, settings: false, page: 'space', expanded: '', renaming: false, filter: 'all', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
 const drawn = {}
 const importDialog = $('arc-import')
 let importer = null
@@ -729,6 +729,13 @@ function openPopup(id) {
   call('extensions.popup', { id, bounds: { x, y, ...POPUP_SIZE } })
 }
 
+function extensionButton(entry) {
+  const letter = h('span', { class: 'extension-letter', 'aria-hidden': 'true' }, (entry.name[0] || '?').toUpperCase())
+  const img = entry.icon && h('img', { class: 'extension-icon', src: entry.icon, alt: '', draggable: 'false' })
+  if (img) img.decode().then(() => draws(img), () => false).then((shown) => shown || img.replaceWith(letter))
+  return h('button', { class: 'icon-btn', type: 'button', title: entry.name, 'aria-label': entry.name, 'data-extension-id': entry.id, onclick: () => openPopup(entry.id) }, img || letter)
+}
+
 const STATE_WORDS = { installing: 'Installing…', updating: 'Updating…', restarting: 'Restarting…', failed: 'Failed' }
 
 function extensionRow(entry, index) {
@@ -751,6 +758,7 @@ function extensionRow(entry, index) {
 function refreshExtensions() {
   return skiff.call('extensions.list').then((list) => {
     ui.extensions = Array.isArray(list) ? list : []
+    ui.extensionsRev++
     renderPanel()
   }).catch(() => {})
 }
@@ -1388,6 +1396,7 @@ function renderPanel() {
   $('back').disabled = !tab?.canGoBack
   $('forward').disabled = !tab?.canGoForward
   $('reload').disabled = !tab
+  section('extension-buttons', ui.extensionsRev, () => ui.extensions.filter((e) => e.id && e.popup).map(extensionButton))
   if (space.incognito && ui.page === 'space') ui.page = 'browsing'
   $('archive-toggle').setAttribute('aria-pressed', String(ui.archive))
   $('archive-count').textContent = state.archive.length ? String(state.archive.length) : ''
@@ -1600,7 +1609,8 @@ importDialog.addEventListener('cancel', (event) => {
   event.preventDefault()
   closeImport()
 })
-skiff.on('extensions-changed', () => { if (ui.settings) refreshExtensions() })
+skiff.on('extensions-changed', refreshExtensions)
+refreshExtensions()
 skiff.on('ai-agents', (next) => {
   ui.agents = next || []
   if (ui.settings) renderPanel()

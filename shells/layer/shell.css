@@ -543,6 +543,9 @@ html.tablist:not(.above) #tablist { --oy: -20px; }
 .palette-nav { flex: none; display: flex; align-items: center; gap: 2px; margin-left: auto; color: var(--soft); }
 .palette-nav .icon-btn { width: 26px; height: 26px; min-width: 26px; min-height: 26px; color: var(--soft); }
 .palette-nav .icon { width: 16px; height: 16px; }
+.extension-buttons { display: contents; }
+.palette-nav .extension-icon { width: 16px; height: 16px; object-fit: contain; }
+.extension-letter { font-size: 12px; font-weight: 600; line-height: 1; }
 .palette-nav .icon-btn:disabled { opacity: .4; }
 .palette-field:has(#palette-input:not(:placeholder-shown)) .palette-nav, .palette-field:has(#palette-site:not([hidden])) .palette-nav, .palette-field:has(#palette-ask:not([hidden])) .palette-nav { display: none; }
 
