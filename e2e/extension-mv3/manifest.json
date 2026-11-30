@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Skiff MV3 test extension",
+  "version": "1.0",
+  "description": "Exercises what a Manifest V3 wallet needs: a service worker, a main world script registered by it, an action popup and an approval window the worker opens.",
+  "permissions": ["scripting", "tabs"],
+  "host_permissions": ["http://*/*"],
+  "background": { "service_worker": "sw.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Skiff MV3 test" },
+  "content_scripts": [{ "matches": ["http://*/*"], "js": ["relay.js"], "run_at": "document_start" }]
+}

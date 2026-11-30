@@ -116,6 +116,7 @@ const test = base.extend({
         if (route === '/ext/hop') { response.statusCode = 302; response.setHeader('Location', '/ext/page?hopped'); return response.end() }
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'")
+        if (route === '/ext/mv3') return response.end('<!doctype html><title>MV3 fixture</title><script>document.documentElement.dataset.atStart = window.skiffMv3 ? window.skiffMv3.at : "missing"</script><h1>MV3 fixture</h1>')
         if (route === '/ext/frame') return response.end('<!doctype html><p id="in-frame">frame</p>')
         return response.end('<!doctype html><html lang="en"><head><title>Extension fixture</title></head><body><h1>Extension fixture</h1><div id="hide-me">hide me</div><iframe src="/ext/frame"></iframe><script src="/ext/ok.js"></script><script src="/ext/blocked.js" onerror="document.documentElement.dataset.blocked=\'error\'" onload="document.documentElement.dataset.blocked=\'loaded\'"></script><script src="/ext/redirect-me.js" onerror="document.documentElement.dataset.redirect=\'error\'"></script></body></html>')
       }
