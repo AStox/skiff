@@ -32,8 +32,8 @@ const { createHttpAuth } = require('./http-auth')
 
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
-const nativeUserAgent = app.userAgentFallback
-app.userAgentFallback = nativeUserAgent.replace(new RegExp(` (Electron|${app.getName()})/\\S+`, 'gi'), '')
+const nativeUserAgent = app.userAgentFallback.replace(/ Electron\/\S+/, '')
+app.userAgentFallback = nativeUserAgent.replace(new RegExp(` ${app.getName()}/\\S+`, 'gi'), '')
 const compatibleUserAgent = app.userAgentFallback
 
 const dataDir = app.getPath('userData')

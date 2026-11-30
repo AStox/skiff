@@ -6,6 +6,7 @@ const crypto = require('node:crypto')
 const { execFileSync } = require('node:child_process')
 
 const ids = (state) => state.spaces.map((space) => space.id)
+const nativeUa = /^(?!.*Electron\/).* Skiff\/\S+/
 const dot = (card, id) => card.locator(`.dot[data-space-id="${id}"]`)
 async function seedSpaces(skiff) {
   const first = (await skiff.state()).spaces[0]
@@ -67,9 +68,8 @@ test('browser identity modes apply per persistent profile only after restart', a
 
   await skiff.restart()
   const native = await identify(opted)
-  expect(native.userAgent).toMatch(/ Skiff\/\S+/)
-  expect(native.userAgent).toMatch(/ Electron\/\S+/)
-  expect(native.userAgent.replace(/ (Skiff|Electron)\/\S+/g, '')).toBe(baseline.userAgent)
+  expect(native.userAgent).toMatch(nativeUa)
+  expect(native.userAgent.replace(/ Skiff\/\S+/, '')).toBe(baseline.userAgent)
   expect(native.hints).toEqual(baseline.hints)
   expect(native.wire.clientHints).toBe(baseline.wire.clientHints)
   expect(native.wire.platform).toBe(baseline.wire.platform)
@@ -125,7 +125,7 @@ test('tab identity stays pinned through navigation and restart without changing 
   }
   const native = await skiff.rpc('tabs.create', { url: `${skiff.origin}/identity/native`, spaceId: home.id })
   const nativePage = await inspect(native, '/identity/native')
-  expect(nativePage.userAgent).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  expect(nativePage.userAgent).toMatch(nativeUa)
   await nativePage.page.evaluate(() => { document.cookie = 'shared-profile=main; Path=/' })
 
   const compatible = await skiff.rpc('tabs.create', { url: `${skiff.origin}/identity/before`, spaceId: home.id })
@@ -195,7 +195,7 @@ test('a native tab or popup sent to Google\'s not-supported page reloads as comp
   const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/identity/other`, spaceId: home.id })
   const otherPage = await skiff.page('/identity/other')
   await expect(otherPage.locator('h1')).toHaveText('Local fixture page')
-  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(nativeUa)
 
   const at = (url) => async () => skiff.app.context().pages().find((p) => p.url() === url)
   const pageAt = async (url) => { await expect.poll(at(url)).toBeTruthy(); return at(url)() }
@@ -205,7 +205,7 @@ test('a native tab or popup sent to Google\'s not-supported page reloads as comp
   const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/google/tab`, spaceId: home.id })
   await skiff.rpc('tabs.activate', { id: tab.id })
   const first = await pageAt(legacy)
-  expect(await first.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  expect(await first.evaluate(() => navigator.userAgent)).toMatch(nativeUa)
   await first.click('#pick')
   const page = await pageAt(chooser)
   expect(await page.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
@@ -222,14 +222,14 @@ test('a native tab or popup sent to Google\'s not-supported page reloads as comp
   // The popup's first request goes out as compatible here although getUserAgent reports native; pin that identity and enter again.
   await skiff.app.evaluate(({ webContents }, [url, entry]) => { const wc = webContents.getAllWebContents().find((w) => w.getURL() === url); wc.setUserAgent(wc.getUserAgent()); wc.loadURL(entry) }, [popup.url(), `${skiff.origin}/google/popup`])
   await expect.poll(() => popup.url()).toBe(`${skiff.origin}/google/popup/chooser?legacy=1`)
-  expect(await popup.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  expect(await popup.evaluate(() => navigator.userAgent)).toMatch(nativeUa)
   await popup.click('#pick')
   await expect.poll(() => popup.url()).toBe(`${skiff.origin}/google/popup/chooser`)
   expect(await popup.evaluate(() => navigator.userAgent)).not.toMatch(/ (Skiff|Electron)\//)
   await popup.click('#pick')
   await expect(popup.locator('h1')).toHaveText('Consent')
   expect(await popup.evaluate(() => Boolean(window.opener))).toBe(true)
-  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(/ Skiff\/\S+.* Electron\/\S+/)
+  expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(nativeUa)
 })
 
 test('space drag in both directions, keyboard order and restart preserve identity', async ({ skiff }) => {
