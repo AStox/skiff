@@ -1714,7 +1714,7 @@ test.describe('layer frame sizing', () => {
     // Each edge band, and 22px squares at all four corners, the top ones included.
     for (const [x, y, edge, cursor] of [
       [fw / 2, fh - 6, 's', 'ns-resize'], [fw - 6, fh / 2, 'e', 'ew-resize'], [6, fh / 2, 'w', 'ew-resize'], [fw / 2, inset.top - 6, 'n', 'ns-resize'],
-      [fw - 6, fh - 6, 'se', 'nwse-resize'], [fw - 20, fh - 6, 'se', 'nwse-resize'], [6, fh - 20, 'sw', 'nesw-resize'],
+      [fw - 8, fh - 8, 'se', 'nwse-resize'], [fw - 20, fh - 6, 'se', 'nwse-resize'], [6, fh - 20, 'sw', 'nesw-resize'],
       [6, inset.top + 8, 'nw', 'nwse-resize'], [20, inset.top - 6, 'nw', 'nwse-resize'], [fw - 6, inset.top - 4, 'ne', 'nesw-resize']
     ]) {
       await frame.mouse.move(x, y)
@@ -1734,10 +1734,47 @@ test.describe('layer frame sizing', () => {
     await frame.mouse.move(fw / 2, fh - 6)
     await expect.poll(() => lit3(fw / 2, inset.top + rect.height, 0, 1)).toBe(true)
     expect(await lit3(inset.left - 3, fh / 2, 1, 0)).toBe(false)
-    expect((await pixel(inset.left - 3, fh / 2))[3]).toBeLessThan(100)
+    expect((await pixel(inset.left - 3, fh / 2))[3]).toBeLessThan(150)
     // Off the bands nothing is lit.
     await frame.mouse.move(fw / 2, fh / 2)
     await expect.poll(lit).toBe('')
+  })
+
+  test('the drawn resize band gives way to a tab standing on it, and a press there selects the tab', async ({ skiff }) => {
+    const { one, frame, inset, place, rectOfTab } = await frameSetup(skiff)
+    const two = (await skiff.rpc('tabs.create', { url: skiff.origin + '/two' })).id
+    await skiff.page('/two')
+    const behind = await shellPage(skiff, `/frame.html?tab=${two}`)
+    const rect = { x: 300, y: 200, width: 600, height: 400 }
+    await skiff.rpc('desk.place', { id: two, ...rect })
+    await place(rect)
+    await skiff.rpc('tabs.activate', { id: one })
+    const active = async () => { const st = await skiff.state(); return st.activeTabBySpace[st.activeSpaceId] }
+    await expect.poll(active).toBe(one)
+    // Its place as the frame sets it, not mid-glide.
+    const earBox = () => behind.evaluate(() => { const s = document.getElementById('ear').style; return { x: parseFloat(s.left), width: parseFloat(s.width) } })
+    await expect.poll(async () => (await earBox()).width).toBeGreaterThan(0)
+    const ear = await earBox()
+    const earX = ear.x + ear.width / 2
+    const farX = rect.width + inset.left - 100
+    const pieces = () => frame.evaluate(() => [...document.querySelectorAll('.rz')].map((el) => { const r = el.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } }))
+    const reported = () => frame.evaluate(() => JSON.parse(sentHit))
+    const inside = (list, x, y) => list.some((r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height)
+    const high = inset.top - 8
+    const low = inset.top - 2
+    // The lower half of the other tab is in no piece and no reported hit rect; the strip against the page under it is, and so is a full 12px piece away from both tabs.
+    await expect.poll(async () => inside(await pieces(), earX, high)).toBe(false)
+    expect(inside(await reported(), earX, high)).toBe(false)
+    expect(inside(await pieces(), earX, low)).toBe(true)
+    expect(inside(await reported(), earX, low)).toBe(true)
+    expect((await pieces()).some((r) => r.x <= farX && farX < r.x + r.width && r.y <= inset.top - 12 && r.y + r.height >= inset.top)).toBe(true)
+    // It is drawn, in a colour.
+    expect(await frame.evaluate(() => getComputedStyle(document.querySelector('.rz')).backgroundColor)).not.toMatch(/rgba\(0, 0, 0, 0\)|transparent/)
+    // A real press and release on the tab selects it and leaves the front window as it was.
+    const at = [rect.x - inset.left + earX, rect.y - inset.top + high]
+    await atDesk(skiff, frame.url(), [['mouseDown', ...at], ['mouseUp', ...at]])
+    await expect.poll(active).toBe(two)
+    expect(await rectOfTab()).toEqual(rect)
   })
 
   test('dragging the ear to the bottom edge tiles the bottom half, and the top middle opens the layout strip', async ({ skiff }) => {

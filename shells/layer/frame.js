@@ -82,6 +82,7 @@ function placeEar() {
   const s = slots[id]
   ear = s && { dx: s.x - r.x, width: s.width, room: s.room }
   root.classList.toggle('earless', !ear)
+  drawGrips(wins.flatMap((w, i) => i === me || !slots[w.id] ? [] : [{ x: Math.round(slots[w.id].x - r.x + IN.left), y: Math.round(w.rect.y - EAR_HEIGHT - r.y + IN.top), width: Math.round(slots[w.id].width), height: EAR_HEIGHT }]))
   if (!ear) return
   const el = $('ear')
   Object.assign(el.style, { left: `${IN.left + ear.dx}px`, width: `${ear.width}px` })
@@ -93,6 +94,73 @@ function placeEar() {
   placeOffer()
   reportHit()
 }
+
+/* ---------- the resize zone: edges 12px deep and 22px corner squares, drawn, giving way to other windows' ears ---------- */
+
+const BAND = 12
+const SQUARE = 22
+const BAND_TOP = 18
+// What stays of an edge zone against the page where an ear stands over it.
+const THIN = 4
+let notches = []
+let gripKey = ''
+
+const meet = (a, b) => {
+  const x = Math.max(a.x, b.x)
+  const y = Math.max(a.y, b.y)
+  return { x, y, width: Math.min(a.x + a.width, b.x + b.width) - x, height: Math.min(a.y + a.height, b.y + b.height) - y }
+}
+
+// a without b: up to four rectangles, cut across a's long side first so an edge stays whole away from b; a itself when they do not overlap.
+function cut(a, b) {
+  const o = meet(a, b)
+  if (o.width <= 0 || o.height <= 0) return [a]
+  const ox = o.x + o.width
+  const oy = o.y + o.height
+  const ax = a.x + a.width
+  const ay = a.y + a.height
+  return (a.height > a.width
+    ? [{ ...a, height: o.y - a.y }, { ...a, y: oy, height: ay - oy }, { ...a, y: o.y, width: o.x - a.x, height: o.height }, { ...a, x: ox, y: o.y, width: ax - ox, height: o.height }]
+    : [{ ...a, width: o.x - a.x }, { ...a, x: ox, width: ax - ox }, { ...a, x: o.x, width: o.width, height: o.y - a.y }, { ...a, x: o.x, y: oy, width: o.width, height: ay - oy }]
+  ).filter((p) => p.width > 0 && p.height > 0)
+}
+
+function pieces() {
+  const W = innerWidth
+  const H = innerHeight
+  // limit: the part of an ear that may cut the zone; none for a corner, which gives way whole.
+  const zone = (edge, x, y, width, height, limit) => ({ edge, x, y, width, height, limit })
+  return [
+    zone('n', SQUARE, BAND_TOP, W - 2 * SQUARE, BAND, { x: 0, y: 0, width: W, height: IN.top - THIN }),
+    zone('s', SQUARE, H - BAND, W - 2 * SQUARE, BAND, { x: 0, y: H - IN.bottom + THIN, width: W, height: H }),
+    zone('e', W - BAND, 40, BAND, H - 40 - SQUARE, { x: W - IN.right + THIN, y: 0, width: W, height: H }),
+    zone('w', 0, 40, BAND, H - 40 - SQUARE, { x: 0, y: 0, width: IN.left - THIN, height: H }),
+    zone('nw', 0, BAND_TOP, SQUARE, SQUARE),
+    zone('ne', W - SQUARE, BAND_TOP, SQUARE, SQUARE),
+    zone('sw', 0, H - SQUARE, SQUARE, SQUARE),
+    zone('se', W - SQUARE, H - SQUARE, SQUARE, SQUARE)
+  ].flatMap((z) => notches.reduce((rest, n) => rest.flatMap((p) => cut(p, z.limit ? meet(n, z.limit) : n)), [z]))
+}
+
+// next: where other windows' ears stand, in this view's pixels.
+function drawGrips(next = notches) {
+  notches = next
+  const list = pieces()
+  const key = JSON.stringify(list.map((p) => [p.edge, p.x, p.y, p.width, p.height]))
+  if (key === gripKey) return
+  gripKey = key
+  $('grips').replaceChildren(...list.map((p) => {
+    const el = document.createElement('div')
+    el.className = 'rz'
+    el.dataset.edge = p.edge
+    Object.assign(el.style, { left: `${p.x}px`, top: `${p.y}px`, width: `${p.width}px`, height: `${p.height}px` })
+    return el
+  }))
+  relight()
+  reportHit()
+}
+drawGrips()
+addEventListener('resize', () => drawGrips())
 
 function reportHit() {
   const hit = [...document.querySelectorAll('#ear, #offer, .rz')].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height).map(({ x, y, width, height }) => ({ x, y, width, height }))
@@ -298,6 +366,7 @@ function begin(kind, screen, at) {
   })
   root.dataset.gesture = kind
   if (kind !== 'move') root.dataset.lit = kind
+  else drawGrips([])
   call('ui.setDesk', { capture: true })
   return true
 }
@@ -485,18 +554,17 @@ async function toggleFill() {
   call('desk.place', { id, ...within(back) })
 }
 
-const grab = (el, kind) => {
-  el.addEventListener('pointerdown', (e) => { if (!e.target.closest('button')) start(e, kind) })
+// The kind is what `pick` names for the press, or nothing.
+const grab = (el, pick) => {
+  el.addEventListener('pointerdown', (e) => { const kind = pick(e); if (kind) start(e, kind) })
   el.addEventListener('pointermove', step)
   el.addEventListener('pointerup', finish)
   el.addEventListener('pointercancel', finish)
 }
-grab($('ear'), 'move')
-for (const rz of document.querySelectorAll('.rz')) {
-  grab(rz, rz.dataset.edge)
-  rz.addEventListener('pointerenter', relight)
-  rz.addEventListener('pointerleave', relight)
-}
+grab($('ear'), (e) => !e.target.closest('button') && 'move')
+grab($('grips'), (e) => e.target.closest('.rz')?.dataset.edge)
+$('grips').addEventListener('pointerover', relight)
+$('grips').addEventListener('pointerout', relight)
 // A two finger swipe on the ear switches spaces, or opens exposé upwards, as on the Buoy; with ctrlKey it is a pinch.
 const swipe = spaceSwiper(true)
 function earSwipe(e) {
