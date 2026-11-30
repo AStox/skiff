@@ -72,6 +72,10 @@ const test = base.extend({
         response.writeHead(302, { Location: '/identity/target' })
         return response.end()
       }
+      if (route.startsWith('/google/') && /Electron\//.test(request.headers['user-agent'])) {
+        response.writeHead(302, { Location: 'https://myaccount.google.com/not-supported' })
+        return response.end()
+      }
       if (route.startsWith('/basic-auth')) {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         if (request.headers.authorization === 'Basic ' + Buffer.from('ada:lovelace').toString('base64')) return response.end('<!doctype html><title>Secret page</title><h1 id="ok">Welcome Ada</h1>')
