@@ -546,6 +546,14 @@ test('agent settings default to none, migrate the old single command and the old
   assert.deepEqual(S.load({ settings: { shortcuts: mine } }).settings.shortcuts['CmdOrCtrl+J'], { method: 'tabs.reload' })
 })
 
+test('the saved Cmd+Shift+N incognito.open binding becomes the toggle; a custom binding stays', () => {
+  assert.deepEqual(S.load().settings.shortcuts['CmdOrCtrl+Shift+N'], { method: 'incognito.toggle' })
+  const old = { 'CmdOrCtrl+Shift+N': { method: 'incognito.open' } }
+  assert.deepEqual(S.load({ settings: { shortcuts: old } }).settings.shortcuts['CmdOrCtrl+Shift+N'], { method: 'incognito.toggle' })
+  const mine = { 'CmdOrCtrl+Shift+N': { method: 'tabs.reload' } }
+  assert.deepEqual(S.load({ settings: { shortcuts: mine } }).settings.shortcuts['CmdOrCtrl+Shift+N'], { method: 'tabs.reload' })
+})
+
 test('agent settings are validated, trimmed and merged into the current ones', () => {
   const s = S.load()
   S.setSettings(s, { ai: { agents: [{ name: ' omp ', command: '  omp acp  ', extra: 1 }, { name: 'Gemini', command: 'gemini --acp' }] } })

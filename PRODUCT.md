@@ -29,7 +29,7 @@ A small browser host owns sessions, native page views and persistence. Stock and
 - Trails can be nested and collapsed. Persisted folders can be nested or empty.
 - Pinning and favoriting by drag, with a preview of the exact result before you let go. No pin or star buttons.
 - Any tab or window can move to another space: drag it onto a space dot, or right-click the page and pick Move to Space (`tabs.move`). It takes that space's profile, so a Dev tab moved to Work reloads signed in as Work; a link peek moved to a space becomes a real tab there. Spaces on one profile keep the live page.
-- One incognito space (Cmd+Shift+N). Its tabs, cookies and site data live in memory and are gone when it closes. Nothing in it is saved or archived.
+- One incognito space. Cmd+Shift+N or a command bar row opens it, and the same key or row closes it. Its tabs, cookies and site data live in memory and are gone when it closes. Nothing in it is saved or archived.
 - Site icons are saved as local files. Opening a page saves its icon. Imported tabs use the icons Arc saved. Startup and import ask a site once for an icon no one has yet, without credentials.
 - Web pages never get the command API.
 - uBlock Origin is built in: installed from its GitHub release at first launch, updated in place while Skiff runs, its dashboard one click away in Settings. Other unpacked Chrome extensions load from the profile, but Electron lacks part of Chrome's API, so they may not work; uBlock Origin Lite cannot.

@@ -1581,7 +1581,7 @@ def('state.get', '', 'The full current state', snapshot)
 def('spaces.create', '{name, color?}', 'Create a space; color is #rrggbb', mutate(S.createSpace))
 def('spaces.update', '{id, name?, color?}', 'Rename or recolor a space; color overrides its imported Arc background', mutate(S.updateSpace))
 def('spaces.move', '{id, index}', 'Move a space to a zero-based position; integer index is clamped to the space list', mutate(S.moveSpace))
-def('spaces.remove', '{id}', "Remove a space and archive its tabs; the last normal space is refused; removing the incognito space drops its tabs and wipes everything sites stored in its session (cookies, cache, site storage); only the blocker's own data stays", async (p) => {
+const removeSpace = async (p) => {
   const space = state.spaces.find((x) => x.id === p.id)
   const closing = space?.incognito ? [...views.values()].map((view) => view.webContents).filter((wc) => !wc.isDestroyed() && wc.session === session.fromPartition(space.sessionPartition)) : []
   if (space?.incognito) browserData.forgetPartition(space.sessionPartition)
@@ -1593,7 +1593,8 @@ def('spaces.remove', '{id}', "Remove a space and archive its tabs; the last norm
     await wipeIncognito()
   }
   return null
-})
+}
+def('spaces.remove', '{id}', "Remove a space and archive its tabs; the last normal space is refused; removing the incognito space drops its tabs and wipes everything sites stored in its session (cookies, cache, site storage); only the blocker's own data stays", removeSpace)
 const switchSpace = mutate(S.activateSpace)
 def('spaces.activate', '{id}', 'Switch to a space: it becomes the active one and its active tab comes forward; no window moves, and a foreground set of windows ends', (p) => {
   desk.only = null
@@ -1606,12 +1607,14 @@ def('spaces.cycle', '{delta}', 'Switch to the next (1) or previous (-1) space, w
   changed()
   return result
 })
-def('incognito.open', '', 'Open the temporary incognito space, creating it if needed, and focus the address bar; nothing in it is saved', () => {
+const openIncognito = () => {
   const space = S.openIncognito(state)
   changed()
   call('ui.emit', { name: 'focus-address' }).catch(console.error)
   return space
-})
+}
+def('incognito.open', '', 'Open the temporary incognito space, creating it if needed, and focus the address bar; nothing in it is saved', openIncognito)
+def('incognito.toggle', '', 'Leave incognito if in it, else enter it', () => (S.isIncognito(state, state.activeSpaceId) ? removeSpace({ id: state.activeSpaceId }) : openIncognito()))
 
 def('tabs.create', '{url, spaceId?, parentId?, activate?, agent?, intent?}', "Open a tab using the selected search behavior; agent names an agent that opens it as its own tab: an ordinary tab of the space (never activated; saved and archived like any tab, but after a restart it is idle) that only that agent may drive with the browser tools, and the call waits for the first page to load and answers with it: text and refs (the outline), url and title, or loadFailed with the error. A scoped grant always opens its own agent tabs. intent: true marks the tab as opened by searching the typed url text from the command bar, so a shell offers tabs.reroute for a short while (kept in memory, never saved, dropped when the tab navigates)", async (p, context) => {
   // Scoped agents supply explicit HTTP URLs; replaceable search must not acquire their browser authority.

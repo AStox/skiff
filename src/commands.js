@@ -231,6 +231,7 @@ const schemas = {
   'spaces.activate': shape({ id }, ['id']),
   'spaces.cycle': shape({ delta: integer }, ['delta']),
   'incognito.open': shape(),
+  'incognito.toggle': shape(),
   'tabs.create': shape({ url: string, spaceId: id, parentId: id, activate: boolean, agent: { type: 'string', minLength: 1, maxLength: 40 }, intent: boolean }, ['url']),
   'tabs.reroute': shape({ id }, ['id']),
   'tabs.close': shape({ id }),
