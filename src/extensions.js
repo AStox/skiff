@@ -1,14 +1,14 @@
 'use strict'
 // Unpacked Chrome extensions, loaded into every persistent session from <data>/extensions.
-// Electron implements webRequest, storage, content scripts and messaging itself; the APIs it lacks
-// (tab and navigation events, windows, browserAction, privacy) are shimmed by preload-extension.js
-// over IPC, with this module as the other end.
+// Electron implements webRequest, storage, content scripts, messaging and service workers itself; the APIs it lacks
+// (tab and navigation events, windows, notifications, browserAction, privacy) are shimmed by preload-extension.js
+// over IPC, in extension pages and service workers, with this module as the other end.
 const fs = require('node:fs')
 const crypto = require('node:crypto')
 const os = require('node:os')
 const path = require('node:path')
 const { execFile } = require('node:child_process')
-const { app, net, webContents, webFrameMain, ipcMain, WebContentsView } = require('electron')
+const { app, net, webContents, webFrameMain, ipcMain, screen, BrowserWindow, Notification, WebContentsView } = require('electron')
 const log = require('./log').scope('extensions')
 
 const err = (code, message) => Object.assign(new Error(message), { code })
@@ -36,12 +36,22 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const css = new Map()
   let popup = null
   let popupOwner = null
+  const windows = new Map()
+  let nextWindowId = WINDOW_ID + 1
   let timer = null
   let updating = null
   const builtins = builtin.map((b) => ({ name: b.name, release: b.release, state: 'installing', error: '' }))
   const builtinOf = (name) => builtins.find((b) => b.name === name)
   const folders = () => fs.existsSync(dir) ? fs.readdirSync(dir).filter((name) => !name.startsWith('.')).map((name) => path.join(dir, name)).filter((folder) => fs.existsSync(path.join(folder, 'manifest.json'))).sort() : []
   const manifestOf = (folder) => JSON.parse(fs.readFileSync(path.join(folder, 'manifest.json'), 'utf8'))
+  function nameOf(folder, manifest) {
+    const key = /^__MSG_(.+)__$/.exec(manifest.name)?.[1]
+    if (!key) return manifest.name
+    try {
+      const messages = JSON.parse(fs.readFileSync(path.join(folder, '_locales', manifest.default_locale || 'en', 'messages.json'), 'utf8'))
+      return Object.entries(messages).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1].message || manifest.name
+    } catch { return manifest.name }
+  }
   const info = (ext) => {
     const m = ext.manifest
     const action = m.browser_action || m.action || {}
@@ -110,6 +120,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     if (!partition.startsWith('persist:') || sessions.has(ses)) return ready(ses)
     sessions.set(ses, partition)
     ses.registerPreloadScript({ type: 'frame', filePath: preload })
+    ses.registerPreloadScript({ type: 'service-worker', filePath: preload })
+    serve(ses)
     log.debug('attach session', { partition })
     const done = (async () => { const t = Date.now(); const found = folders(); for (const folder of found) await load(ses, folder); log.info('extensions ready', { partition, folders: found.length, loaded: ses.extensions.getAllExtensions().length, ms: Date.now() - t }) })()
     hold(ses, done)
@@ -133,6 +145,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     const crashes = [...inst.crashes.filter((t) => now - t < CRASH_WINDOW), now]
     console.error(`${ext.name} background page in ${partitionOf(ses)} is gone (${reason})`)
     ses.extensions.removeExtension(ext.id)
+    closeWindowsOf(ses, ext.id)
     if (popupOwner === ext.path) closePopup()
     if (crashes.length > CRASH_LIMIT) {
       forget(ses, ext.path)
@@ -148,8 +161,13 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   })
 
   const extensionPages = (ses) => webContents.getAllWebContents().filter((wc) => !wc.isDestroyed() && wc.session === ses && wc.getURL().startsWith('chrome-extension://'))
+  // An extension's service worker only hears an event while it runs; one Chromium stopped has none of its listeners.
+  const extensionWorkers = (ses) => Object.keys(ses.serviceWorkers.getAllRunning()).map((versionId) => ses.serviceWorkers.getWorkerFromVersionID(Number(versionId))).filter((worker) => worker?.scriptURL.startsWith('chrome-extension://'))
+  function send(target, name, args) {
+    try { target.send('skiff:extension-event', name, ...args) } catch { /* the page or worker is going away */ }
+  }
   function emit(ses, name, ...args) {
-    for (const wc of extensionPages(ses)) wc.send('skiff:extension-event', name, ...args)
+    for (const target of [...extensionPages(ses), ...extensionWorkers(ses)]) send(target, name, args)
   }
   // Sessions whose background pages missed an ack deadline: frames there stop waiting until one answers again, so a busy or hung extension costs one wait, not one per frame.
   const slow = new Set()
@@ -159,7 +177,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   function emitAcked(ses, name, details) {
     const all = extensionPages(ses)
     const pages = all.filter((wc) => wc.getType() === 'backgroundPage')
-    for (const wc of all) if (!pages.includes(wc)) wc.send('skiff:extension-event', name, details)
+    for (const target of [...all.filter((wc) => !pages.includes(wc)), ...extensionWorkers(ses)]) send(target, name, [details])
     if (!pages.length) return Promise.resolve()
     return new Promise((resolve) => {
       const token = ++ackSeq
@@ -221,9 +239,70 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
 
   const activated = (wc) => emit(wc.session, 'tabs.onActivated', { tabId: wc.id, windowId: WINDOW_ID })
-  const windowFocus = (focused) => { for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', focused ? WINDOW_ID : -1) }
+  // Focus handed from one Skiff window to another reports the new window's id from its own focus event; -1 means it left Skiff, which is known once it settles.
+  const focusLeft = () => setTimeout(() => { if (!BrowserWindow.getFocusedWindow()) for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', -1) }, 100)
+  const windowFocus = (focused) => { if (focused) for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', WINDOW_ID); else focusLeft() }
 
-  const windowInfo = () => ({ id: WINDOW_ID, focused: hooks.windowFocused(), incognito: false, type: 'normal', state: 'normal', alwaysOnTop: false, top: 0, left: 0, width: hooks.windowSize()[0], height: hooks.windowSize()[1] })
+  const boundsOf = (b) => ({ top: b.y, left: b.x, width: b.width, height: b.height })
+  const windowInfo = () => {
+    const win = hooks.window()
+    return { id: WINDOW_ID, focused: Boolean(win?.isFocused()), incognito: false, type: 'normal', state: win?.isFullScreen() ? 'fullscreen' : 'normal', alwaysOnTop: false, ...boundsOf(win?.getBounds() || { x: 0, y: 0, width: 0, height: 0 }) }
+  }
+  const popupInfo = (id, entry) => ({ id, focused: entry.win.isFocused(), incognito: false, type: 'popup', state: 'normal', alwaysOnTop: false, ...boundsOf(entry.win.getBounds()) })
+  const popupsOf = (ses) => [...windows].filter(([, entry]) => entry.ses === ses)
+
+  // A popup window shows only the extension's own pages; closing it by hand reports windows.onRemoved as removing it does.
+  function openPopupWindow(ses, ext, props) {
+    const target = [].concat(props.url || [])[0]
+    const url = target === undefined ? null : new URL(target, ext.url)
+    if (!url || url.protocol !== 'chrome-extension:' || url.host !== new URL(ext.url).host) throw err('bad_params', 'A popup window opens one page of the extension itself')
+    const parent = hooks.window()
+    const near = parent?.getBounds()
+    const width = Math.round(props.width || 400)
+    const height = Math.round(props.height || 600)
+    const left = props.left ?? (near ? near.x + near.width - width - 16 : undefined)
+    const top = props.top ?? (near ? near.y + 40 : undefined)
+    const win = new BrowserWindow({
+      parent: parent || undefined, show: false, title: ext.name, width, height, autoHideMenuBar: true, minimizable: false, maximizable: false, fullscreenable: false,
+      ...(left === undefined ? {} : { x: Math.round(left), y: Math.round(top) }),
+      webPreferences: { partition: partitionOf(ses), sandbox: true, contextIsolation: false, nodeIntegration: false }
+    })
+    const id = nextWindowId++
+    const entry = { win, ses, extensionId: ext.id }
+    windows.set(id, entry)
+    const wc = win.webContents
+    const own = (href) => { try { const u = new URL(href); return u.protocol === 'chrome-extension:' && u.host === url.host } catch { return false } }
+    wc.setWindowOpenHandler(({ url: opened }) => { if (/^https?:/.test(opened)) hooks.createTab({ url: opened, active: true }, { session: ses }); return { action: 'deny' } })
+    for (const name of ['will-navigate', 'will-redirect']) wc.on(name, (e, href) => { if (!own(href)) e.preventDefault() })
+    win.on('focus', () => emit(ses, 'windows.onFocusChanged', id))
+    win.on('blur', focusLeft)
+    win.once('closed', () => { windows.delete(id); emit(ses, 'windows.onRemoved', id) })
+    wc.loadURL(url.href).catch(() => {})
+    if (props.focused === false) win.showInactive()
+    else { win.show(); win.focus() }
+    return popupInfo(id, entry)
+  }
+  function updateWindow(ses, id, info = {}) {
+    const entry = windows.get(id)
+    if (!entry || entry.ses !== ses) return id === WINDOW_ID ? windowInfo() : null
+    const b = entry.win.getBounds()
+    entry.win.setBounds({ x: Math.round(info.left ?? b.x), y: Math.round(info.top ?? b.y), width: Math.round(info.width ?? b.width), height: Math.round(info.height ?? b.height) })
+    if (info.focused) entry.win.focus()
+    return popupInfo(id, entry)
+  }
+  function closeWindowsOf(ses, extensionId) {
+    for (const [, entry] of popupsOf(ses)) if (entry.extensionId === extensionId && !entry.win.isDestroyed()) entry.win.destroy()
+  }
+  function notify(ses, args) {
+    const [named, given] = args
+    const [id, options] = typeof named === 'string' ? [named, given] : [String(Date.now()), named]
+    if (Notification.isSupported()) {
+      const notification = new Notification({ title: String(options?.title ?? ''), body: String(options?.message ?? '') })
+      notification.on('click', () => emit(ses, 'notifications.onClicked', id))
+      notification.show()
+    }
+    return id
+  }
   function matchesUrl(patterns, url) {
     return [].concat(patterns).some((pattern) => {
       if (pattern === '<all_urls>') return /^(https?|file|ftp|chrome-extension):/.test(url)
@@ -298,21 +377,25 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     st.waiting.set(key, [...(st.waiting.get(key) || []), wake])
   })
 
-  // The shim's IPC endpoint: only pages of a loaded extension may call it.
-  ipcMain.handle('skiff:extension', (event, method, args) => {
-    const from = event.senderFrame?.url || ''
+  // The shim's IPC endpoint: only pages and the service worker of a loaded extension may call it.
+  const handle = (event, method, args) => {
+    const from = (event.serviceWorker ? event.serviceWorker.scriptURL : event.senderFrame?.url) || ''
+    const ses = event.serviceWorker ? event.session : event.sender.session
     const id = from.startsWith('chrome-extension://') ? from.slice(19).split('/')[0] : ''
-    if (!id || !event.sender.session.extensions.getExtension(id)) throw err('forbidden', 'Not an extension page')
+    const ext = id ? ses.extensions.getExtension(id) : null
+    if (!ext) throw err('forbidden', 'Not an extension page')
     // Unknown tab ids answer null, as Chrome answers with lastError; extensions ask about their own pages too.
-    const wcOf = (tabId) => { const wc = webContents.fromId(tabId); return wc && wc.session === event.sender.session && hooks.liveTabs().includes(wc) ? wc : null }
+    const wcOf = (tabId) => { const wc = webContents.fromId(tabId); return wc && wc.session === ses && hooks.liveTabs().includes(wc) ? wc : null }
+    // A relative address is the extension's own page, as in Chrome.
+    const addressed = (props) => (typeof props?.url === 'string' ? { ...props, url: new URL(props.url, ext.url).href } : props)
     const withTab = (tabId, fn) => { const wc = wcOf(tabId); return wc ? fn(wc) : null }
     switch (method) {
       case 'tabs.get': return withTab(args[0], (wc) => hooks.tabInfo(wc.id))
-      case 'tabs.query': return queryTabs(args[0], event.sender.session)
-      case 'tabs.create': return hooks.createTab(args[0] || {}, event.sender)
+      case 'tabs.query': return queryTabs(args[0], ses)
+      case 'tabs.create': return hooks.createTab(addressed(args[0]) || {}, { session: ses })
       case 'tabs.remove': { for (const tabId of [].concat(args[0])) withTab(tabId, (wc) => hooks.closeTab(wc.id)); return null }
       case 'tabs.update': {
-        const [tabId, props] = typeof args[0] === 'number' ? args : [queryTabs({ active: true }, event.sender.session)[0]?.id, args[0]]
+        const [tabId, props] = typeof args[0] === 'number' ? [args[0], addressed(args[1])] : [queryTabs({ active: true }, ses)[0]?.id, addressed(args[0])]
         return withTab(tabId, (wc) => {
           if (props?.url) hooks.navigateTab(wc.id, props.url)
           if (props?.active) hooks.activateTab(wc.id)
@@ -323,13 +406,34 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       case 'tabs.removeCSS': return withTab(args[0], (wc) => removeCSS(wc, args[1] || {}))
       case 'webNavigation.getFrame': return withTab(args[0]?.tabId, (wc) => { const frame = frameByKey(wc, args[0].frameId || 0); return frame ? frameInfo(wc, frame) : null })
       case 'webNavigation.getAllFrames': return withTab(args[0]?.tabId, (wc) => framesOf(wc).map((frame) => frameInfo(wc, frame)))
-      case 'windows.get': case 'windows.getCurrent': case 'windows.getLastFocused': case 'windows.update': return windowInfo()
-      case 'windows.getAll': return [windowInfo()]
-      case 'windows.create': { if (args[0]?.url) hooks.createTab({ url: args[0].url, active: true }, event.sender); return windowInfo() }
+      case 'windows.get': { const entry = windows.get(args[0]); return entry?.ses === ses ? popupInfo(args[0], entry) : windowInfo() }
+      case 'windows.getCurrent': { const own = popupsOf(ses).find(([, entry]) => entry.win.webContents === event.sender); return own ? popupInfo(own[0], own[1]) : windowInfo() }
+      case 'windows.getLastFocused': { const focused = popupsOf(ses).find(([, entry]) => entry.win.isFocused()); return focused && (!args[0]?.windowTypes || args[0].windowTypes.includes('popup')) ? popupInfo(focused[0], focused[1]) : windowInfo() }
+      case 'windows.getAll': return [windowInfo(), ...popupsOf(ses).map(([wid, entry]) => popupInfo(wid, entry))]
+      case 'windows.update': return updateWindow(ses, args[0], args[1])
+      case 'windows.remove': { const entry = windows.get(args[0]); if (entry?.ses === ses) entry.win.close(); return null }
+      case 'windows.create': {
+        if (args[0]?.type === 'popup') return openPopupWindow(ses, ext, args[0])
+        if (args[0]?.url) hooks.createTab({ url: addressed(args[0]).url, active: true }, { session: ses })
+        return windowInfo()
+      }
+      case 'notifications.create': return notify(ses, args)
       case 'browserAction.getBadgeText': return ''
       default: return null
     }
-  })
+  }
+  ipcMain.handle('skiff:extension', handle)
+  // A service worker's calls reach its own ServiceWorkerMain, not ipcMain; the handler goes on each worker as it starts.
+  function serve(ses) {
+    const attach = ({ versionId }) => {
+      const worker = ses.serviceWorkers.getWorkerFromVersionID(versionId)
+      if (!worker) return
+      worker.ipc.removeHandler('skiff:extension')
+      worker.ipc.handle('skiff:extension', handle)
+    }
+    ses.serviceWorkers.on('running-status-changed', attach)
+    for (const versionId of Object.keys(ses.serviceWorkers.getAllRunning())) attach({ versionId: Number(versionId) })
+  }
 
   // Built-ins come first, as a placeholder while one is not installed yet.
   function list() {
@@ -380,18 +484,19 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       } else unpacked = findManifest(source)
       const manifest = manifestOf(unpacked)
       if (typeof manifest.name !== 'string' || !manifest.name) throw err('bad_params', 'The manifest has no name')
-      const target = path.join(dir, slug(manifest.name))
-      const previous = path.join(dir, `.${slug(manifest.name)}.previous`)
+      const name = nameOf(unpacked, manifest)
+      const target = path.join(dir, slug(name))
+      const previous = path.join(dir, `.${slug(name)}.previous`)
       unload(target)
       fs.mkdirSync(dir, { recursive: true })
       fs.rmSync(previous, { recursive: true, force: true })
       if (fs.existsSync(target)) fs.renameSync(target, previous)
-      if (fs.existsSync(previous)) log.info('replacing extension', { name: manifest.name, version: manifest.version })
+      if (fs.existsSync(previous)) log.info('replacing extension', { name, version: manifest.version })
       fs.cpSync(unpacked, target, { recursive: true })
       const loadAll = async () => { const results = await Promise.all([...sessions.keys()].map((ses) => load(ses, target))); return results.find(Boolean) || null }
       const loaded = await loadAll()
       if (!loaded) {
-        log.error('add failed, restoring previous', { name: manifest.name, hadPrevious: fs.existsSync(previous) })
+        log.error('add failed, restoring previous', { name, hadPrevious: fs.existsSync(previous) })
         fs.rmSync(target, { recursive: true, force: true })
         if (fs.existsSync(previous)) {
           fs.renameSync(previous, target)
@@ -417,7 +522,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   function unload(folder) {
     for (const ses of sessions.keys()) {
       const loaded = ses.extensions.getAllExtensions().find((x) => x.path === folder)
-      if (loaded) ses.extensions.removeExtension(loaded.id)
+      if (loaded) { ses.extensions.removeExtension(loaded.id); closeWindowsOf(ses, loaded.id) }
       forget(ses, folder)
     }
     if (popupOwner === folder) closePopup()
@@ -610,7 +715,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     return info(ext)
   }
 
-  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, watchTab, activated, windowFocus, popupView: () => popup, tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
+  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, watchTab, activated, windowFocus, popupView: () => popup, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
 }
 
 module.exports = { createExtensions }

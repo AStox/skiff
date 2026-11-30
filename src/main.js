@@ -152,8 +152,7 @@ const extensions = createExtensions({
   hooks: {
     liveTabs: () => [...views.values()].filter((view) => !chatViews.has(view)).map((view) => view.webContents).filter((wc) => !wc.isDestroyed()),
     activeTabWebContents: () => (attached && !chatViews.has(attached) ? attached.webContents : null),
-    windowFocused: () => Boolean(win?.isFocused()),
-    windowSize: () => (win ? win.getContentSize() : [0, 0]),
+    window: () => win,
     tabInfo(wcId) {
       const id = tabOfContents(wcId)
       const tab = id ? S.findTab(state, id) : null
@@ -1280,7 +1279,7 @@ function focusLeft() {
   setTimeout(() => {
     const focused = BrowserWindow.getFocusedWindow()
     const was = inFront
-    inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
+    inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || extensions.ownsWindow(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
     if (was && !inFront) pressOutside()
   }, 100)
 }
@@ -1898,7 +1897,7 @@ def('ui.hideOverlay', '{name?}', "Remove an overlay page, 'main' by default, clo
 })
 
 def('extensions.list', '', 'Extensions, built-in ones first: id, name, version, description, path, popup page, options page, builtin, state (installing, updating, restarting while a crashed background page is reloaded in some session, ready or failed) and error; a built-in that is not installed yet is listed with an empty id', () => extensions.list())
-def('extensions.add', '{path}', 'Copy an unpacked extension folder or a zip of one into the profile and load it in every space, incognito included; an extension with the same name is replaced and keeps its storage', (p) => extensions.add(p.path))
+def('extensions.add', '{path}', 'Copy an unpacked extension folder or a zip of one into the profile and load it in every space, incognito included; Manifest V3 service workers run; an extension with the same name (a __MSG_ name is read from its default locale) is replaced and keeps its storage', (p) => extensions.add(p.path))
 def('extensions.download', '{url}', 'Download a zip of an unpacked extension over https and add it; a GitHub latest-release API URL picks its Chromium zip asset', (p) => extensions.download(p.url))
 def('extensions.update', '', 'Install missing built-in extensions and update installed ones whose release page names a newer version, now; the same check runs at startup and every six hours', () => extensions.update())
 def('extensions.remove', '{id}', 'Unload an extension everywhere and delete its folder; built-in ones cannot be removed', (p) => extensions.remove(p.id))

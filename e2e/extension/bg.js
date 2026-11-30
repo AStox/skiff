@@ -36,6 +36,10 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
     installs.then((count) => chrome.tabs.query({ active: true, currentWindow: true }, (active) => reply({ events, active, installs: count })))
     return true
   }
+  if (message.what === 'openWindow') {
+    chrome.windows.create({ url: chrome.runtime.getURL('options.html') }, () => reply({ ok: true }))
+    return true
+  }
   if (message.what === 'openOptions') {
     chrome.tabs.create({ url: chrome.runtime.getURL('options.html'), active: true })
     reply({ ok: true })

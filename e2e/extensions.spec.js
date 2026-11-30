@@ -133,6 +133,120 @@ test('an extension hears onBeforeNavigate for a redirect target and an iframe', 
   expect(events.find((e) => e.what === 'before' && e.url === `${skiff.origin}/ext/frame`).frameId).toBeGreaterThan(0)
 })
 
+// Rabby's shape: a Manifest V3 worker that registers a main world script, a page that asks it, and an approval window it opens and removes.
+test.describe('Manifest V3', () => {
+  const mv3 = path.join(__dirname, 'extension-mv3')
+  const approvals = (skiff) => skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((w) => /\/approve\.html/.test(w.webContents.getURL())).map((w) => ({ ...w.getBounds(), focused: w.isFocused(), child: Boolean(w.getParentWindow()) })))
+  const closeApproval = (skiff) => skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => /\/approve\.html/.test(w.webContents.getURL())).close())
+  const workerRunning = (skiff) => skiff.app.evaluate(({ session }) => Object.values(session.fromPartition('persist:main').serviceWorkers.getAllRunning()).some((w) => w.scriptUrl.endsWith('/sw.js')))
+  const workerStatuses = (skiff) => skiff.app.evaluate(() => global.__workerStatuses)
+
+  test('its worker, main world script, popup and approval window work, and the worker keeps working after Chromium stops it', async ({ skiff }) => {
+    await skiff.app.evaluate(({ session }) => {
+      global.__workerStatuses = []
+      session.fromPartition('persist:main').serviceWorkers.on('running-status-changed', (details) => global.__workerStatuses.push(details.runningStatus))
+    })
+    const entry = await skiff.rpc('extensions.add', { path: mv3 })
+    expect(entry).toMatchObject({ name: 'Skiff MV3 test extension', popup: 'popup.html', state: 'ready', error: '' })
+    await expect.poll(() => workerRunning(skiff)).toBe(true)
+
+    await skiff.rpc('tabs.create', { url: `${skiff.origin}/ext/mv3` })
+    const page = await skiff.page('/ext/mv3')
+    await test.step('the script the worker registered runs before the page\'s own', async () => {
+      await expect.poll(() => dataset(page)).toMatchObject({ atStart: 'loading' })
+    })
+
+    const ask = (method) => page.evaluate((method) => window.skiffMv3.request(method), method)
+    const approvalFor = async (method) => {
+      const window = await pageMatching(skiff, new RegExp(`/approve\\.html\\?method=${method}$`))
+      await expect(window.locator('#method')).toHaveText(method)
+      return window
+    }
+
+    await test.step('an approval window opens at the top right of Skiff, takes focus and closes when the worker removes it', async () => {
+      const answer = ask('connect')
+      const window = await approvalFor('connect')
+      const main = await skiff.onDesk((win) => win.getBounds())
+      expect(await approvals(skiff)).toEqual([{ x: main.x + main.width - 360, y: main.y, width: 360, height: 420, focused: true, child: true }])
+      await window.locator('#approve').click()
+      expect(await answer).toEqual({ result: 'approved:connect' })
+      await expect.poll(() => approvals(skiff)).toEqual([])
+    })
+
+    await test.step('the action popup shows what the worker heard of tabs', async () => {
+      await skiff.rpc('extensions.popup', { id: entry.id, bounds: { x: 300, y: 20, width: 400, height: 500 } })
+      await expect((await pageMatching(skiff, /\/popup\.html(\?|$)/)).locator('#events')).toContainText(`${skiff.origin}/ext/mv3`)
+      await skiff.rpc('extensions.closePopup')
+    })
+
+    await test.step('focus going to the approval window leaves the request pending; going back to Skiff rejects it', async () => {
+      const answer = ask('focus')
+      await approvalFor('focus')
+      expect(await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve('pending'), 1500))])).toBe('pending')
+      await skiff.onDesk((win) => win.focus())
+      expect(await answer).toEqual({ error: 'rejected' })
+      await expect.poll(() => approvals(skiff)).toEqual([])
+    })
+
+    await test.step('focus leaving Skiff for another app rejects it', async () => {
+      const answer = ask('away')
+      await approvalFor('away')
+      expect(await Promise.race([answer, new Promise((resolve) => setTimeout(() => resolve('pending'), 1500))])).toBe('pending')
+      await skiff.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.blur() })
+      expect(await answer).toEqual({ error: 'rejected' })
+      await expect.poll(() => approvals(skiff)).toEqual([])
+    })
+
+    await test.step('closing the window by hand rejects the request', async () => {
+      const answer = ask('sign')
+      await approvalFor('sign')
+      await closeApproval(skiff)
+      expect(await answer).toEqual({ error: 'rejected' })
+      expect(await approvals(skiff)).toEqual([])
+    })
+
+    await test.step('a stopped worker starts again when the page asks, and the window still opens', async () => {
+      const cdp = await skiff.app.context().newCDPSession(page)
+      await cdp.send('ServiceWorker.enable')
+      await cdp.send('ServiceWorker.stopAllWorkers')
+      await expect.poll(() => workerStatuses(skiff)).toContain('stopped')
+      const answer = ask('again')
+      await (await approvalFor('again')).locator('#approve').click()
+      expect(await answer).toEqual({ result: 'approved:again' })
+      expect((await workerStatuses(skiff)).lastIndexOf('running')).toBeGreaterThan((await workerStatuses(skiff)).indexOf('stopped'))
+    })
+
+    await test.step('a popup window only ever shows the extension\'s own pages', async () => {
+      await skiff.rpc('extensions.popup', { id: entry.id, bounds: { x: 300, y: 20, width: 400, height: 500 } })
+      const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
+      const windows = () => skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+      const before = await windows()
+      expect(await popup.evaluate(() => chrome.windows.create({ type: 'popup', url: 'http://127.0.0.1:1/' }).then(() => 'opened', () => 'refused'))).toBe('refused')
+      expect(await windows()).toBe(before)
+    })
+  })
+
+  test('a website\'s own service worker still registers, controls its page and answers a fetch, with no extension API', async ({ skiff }) => {
+    await skiff.rpc('extensions.add', { path: mv3 })
+    await skiff.rpc('tabs.create', { url: `${skiff.origin}/ext/web-sw` })
+    const page = await skiff.page('/ext/web-sw')
+    await expect.poll(() => dataset(page)).toMatchObject({ sw: 'from worker, chrome is undefined' })
+  })
+
+  test('a window opened without a popup type is still a tab for an extension that asks for one', async ({ skiff }) => {
+    const entry = await skiff.rpc('extensions.add', { path: fixture })
+    await backgroundReady(skiff)
+    await openFixture(skiff, 'window')
+    await skiff.rpc('extensions.popup', { id: entry.id, bounds: { x: 300, y: 20, width: 400, height: 500 } })
+    const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
+    const windows = () => skiff.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)
+    const before = await windows()
+    await popup.evaluate(() => chrome.runtime.sendMessage({ what: 'openWindow' }))
+    await expect.poll(async () => (await activeTab(skiff))?.url).toBe(`chrome-extension://${entry.id}/options.html`)
+    expect(await windows()).toBe(before)
+  })
+})
+
 test('extension commands reject bad input with the usual codes', async ({ skiff }) => {
   expect(await callCode(skiff, 'extensions.add', { path: path.join(skiff.root, 'missing') })).toBe('not_found')
   expect(await callCode(skiff, 'extensions.add', { path: skiff.home })).toBe('bad_params')
