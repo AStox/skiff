@@ -12,7 +12,7 @@ const SHORTCUTS = {
   'CmdOrCtrl+,': { method: 'ui.emit', params: { name: 'toggle-settings' } },
   'CmdOrCtrl+W': { method: 'tabs.close' },
   'CmdOrCtrl+Shift+T': { method: 'archive.restore' },
-  'CmdOrCtrl+Shift+N': { method: 'incognito.open' },
+  'CmdOrCtrl+Shift+N': { method: 'incognito.toggle' },
   'CmdOrCtrl+Shift+C': { method: 'tabs.copyUrl' },
   'CmdOrCtrl+Shift+U': { method: 'ui.emit', params: { name: 'extension-popup' } },
   'CmdOrCtrl+R': { method: 'tabs.reload' },
@@ -194,6 +194,7 @@ function load(raw = {}) {
   if (!settingsCatalog.get('tabLayout').enum.includes(s.settings.tabLayout)) s.settings.tabLayout = 'free'
   const j = s.settings.shortcuts['CmdOrCtrl+J']
   if (j?.method === 'ui.emit' && j.params?.name === 'toggle-ai') s.settings.shortcuts['CmdOrCtrl+J'] = SHORTCUTS['CmdOrCtrl+J']
+  if (s.settings.shortcuts['CmdOrCtrl+Shift+N']?.method === 'incognito.open' && !s.settings.shortcuts['CmdOrCtrl+Shift+N'].params) s.settings.shortcuts['CmdOrCtrl+Shift+N'] = SHORTCUTS['CmdOrCtrl+Shift+N']
   if (!s.spaces.length) s.spaces.push({ id: newId('s'), name: 'Home', color: COLORS[0] })
   for (const space of s.spaces) {
     if (space.background !== undefined) space.background = background(space.background) || null

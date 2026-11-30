@@ -78,6 +78,8 @@ function paletteRows() {
     const site = siteOf(completion)
     rows.push({ label: completion, note: site && `Tab to search ${site.name}`, hint, icon: 'globe', site, complete: true, pick: () => openUrl(completion) })
   }
+  const privateLabel = incognito ? 'Close Incognito' : 'Open Incognito'
+  if (q.length > 1 && (privateLabel.toLowerCase().includes(q) || 'private'.startsWith(q))) rows.push({ label: privateLabel, hint: 'Space', icon: 'incognito', pick: async () => (await skiff.call('incognito.toggle')) && STAY })
   for (const t of tabs) {
     if ((palette.mode === 'edit' && t === activeTab()) || !`${t.title} ${t.url}`.toLowerCase().includes(q)) continue
     rows.push({ label: t.title || t.url, host: hostOf(t.url), note: state.spaces.find((s) => s.id === t.spaceId)?.name, hint: 'Switch to tab', tab: t, pick: () => skiff.call('tabs.activate', { id: t.id }) })
