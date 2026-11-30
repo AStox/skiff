@@ -72,9 +72,25 @@ const test = base.extend({
         response.writeHead(302, { Location: '/identity/target' })
         return response.end()
       }
-      if (route.startsWith('/google/') && /Electron\//.test(request.headers['user-agent'])) {
-        response.writeHead(302, { Location: 'https://myaccount.google.com/not-supported' })
-        return response.end()
+      // Entry, chooser and consent, as Google's flow runs: the legacy choice rides in the query, and consent with it ends on the not-supported page.
+      const google = route.match(/^\/google\/([^/]+)(\/chooser|\/consent)?$/)
+      if (google) {
+        const [, name, step] = google
+        const legacy = new URL(request.url, 'http://x').searchParams.has('legacy')
+        if (!step) {
+          response.writeHead(302, { Location: `/google/${name}/chooser${/Electron\//.test(request.headers['user-agent']) ? '?legacy=1' : ''}` })
+          return response.end()
+        }
+        if (step === '/chooser') {
+          response.setHeader('Content-Type', 'text/html; charset=utf-8')
+          return response.end(`<!doctype html><title>Chooser</title><h1>Chooser</h1><a id="pick" href="/google/${name}/consent${legacy ? '?legacy=1' : ''}">Pick</a>`)
+        }
+        if (legacy) {
+          response.writeHead(302, { Location: 'https://myaccount.google.com/not-supported' })
+          return response.end()
+        }
+        response.setHeader('Content-Type', 'text/html; charset=utf-8')
+        return response.end('<!doctype html><title>Consent</title><h1>Consent</h1>')
       }
       if (route.startsWith('/basic-auth')) {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')

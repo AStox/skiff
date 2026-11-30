@@ -82,6 +82,9 @@ let browserIdentity
 const identityForTab = (tab) => tab.browserIdentity || browserIdentity[tab.sessionPartition || 'persist:main'] || 'compatible'
 // Google answers a native identity with this redirect for flows that have no legacy page (sign-in for its own desktop apps).
 const googleNotSupported = (e) => { try { const url = new URL(e.url); return e.isMainFrame && url.hostname === 'myaccount.google.com' && url.pathname === '/not-supported' } catch { return false } }
+// Google's later pages carry the legacy choice in their addresses, so a retry restarts where the page entered the site: the entry changes only when the origin does.
+const originOf = (u) => { try { return new URL(u).origin } catch { return null } }
+const entryAfter = (entry, from, to) => { const o = originOf(from); return o && o === originOf(to) ? entry : to }
 let win = null
 let windowReady = Promise.resolve()
 let deskMode = false
@@ -602,26 +605,26 @@ function createView(tab) {
     return { action: 'deny' }
   }
   wc.setWindowOpenHandler(openWindow)
-  let started = tab.url
-  wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) started = e.url })
+  let entry = tab.url
+  wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) entry = entryAfter(entry, wc.getURL(), e.url) })
   wc.on('will-redirect', (e) => {
     const current = S.findTab(state, id)
     if (views.get(id) !== view || !current || !googleNotSupported(e) || identityForTab(current) !== 'native') return
     e.preventDefault()
-    call('tabs.navigate', { id, url: started, browserIdentity: 'compatible' }).catch(console.error)
+    call('tabs.navigate', { id, url: entry, browserIdentity: 'compatible' }).catch(console.error)
   })
   wc.on('did-create-window', (child, details) => {
     popupWindows.add(child)
     child.once('closed', () => popupWindows.delete(child))
     const popup = child.webContents
     popup.setWindowOpenHandler(openWindow)
-    let popupStarted = details.url
-    popup.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) popupStarted = e.url })
+    let popupEntry = details.url
+    popup.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) popupEntry = entryAfter(popupEntry, popup.getURL(), e.url) })
     popup.on('will-redirect', (e) => {
       if (!googleNotSupported(e) || popup.getUserAgent() !== nativeUserAgent) return
       e.preventDefault()
       popup.setUserAgent(compatibleUserAgent)
-      popup.loadURL(popupStarted).catch(() => {})
+      popup.loadURL(popupEntry).catch(() => {})
     })
   })
   // A page that closes itself (window.close()) takes its webContents with it; the tab closes as it does when the user closes it.
