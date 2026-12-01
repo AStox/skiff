@@ -415,7 +415,7 @@ const BUOY_THICKNESS = 30
 // Room around an overlay's card for its shadow.
 const SHADOW = 32
 const TABLIST_WIDTH = 300
-const POPUP_SIZE = { width: 440, height: 560 }
+const POPUP_SIZE = { width: 440, height: 600 }
 
 // The Buoy's place as it last said while being dragged or resized; the stored one until then.
 let buoyPlace = null

@@ -314,7 +314,7 @@ test.describe('the panel', () => {
     await expect.poll(async () => (await bodyBox(card)).height).toBe(120)
     await viewOnBody(skiff, card)
     await popup.evaluate(() => { document.body.style.height = '2000px' })
-    await expect.poll(async () => (await bodyBox(card)).height).toBe(560)
+    await expect.poll(async () => (await bodyBox(card)).height).toBe(600)
     await viewOnBody(skiff, card)
   })
 
