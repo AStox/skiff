@@ -438,9 +438,12 @@ skiff.on('desk-guides', (data) => {
   renderPill()
 })
 skiff.on('state', (next) => {
+  const moved = open && state && state.activeSpaceId !== next.activeSpaceId
+  const was = moved && (activeTab()?.url || '')
   state = next
   renderPill()
   if (open) renderPanel()
+  if (moved) redrawPalette(was)
 })
 skiff.call('state.get').then((first) => {
   state ||= first
