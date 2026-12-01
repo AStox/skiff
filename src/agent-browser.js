@@ -18,8 +18,8 @@ const CHOOSER_MS = 5000
 const LOAD_MS = 15000
 // Settling after an action: a grace for a navigation to start, then the DOM must be quiet for QUIET_MS, for at most QUIET_MAX_MS.
 // ponytail: a page that never stops changing (a ticker, a script-driven animation) costs QUIET_MAX_MS on every action; raise QUIET_MS or skip the watch per site if that matters.
-const SETTLE_GRACE_MS = 50
-const QUIET_MS = 150
+const SETTLE_GRACE_MS = 30
+const QUIET_MS = 100
 const QUIET_MAX_MS = 1500
 
 const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio', 'switch', 'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'slider', 'spinbutton', 'option', 'listbox', 'treeitem', 'PopUpButton', 'DisclosureTriangle'])

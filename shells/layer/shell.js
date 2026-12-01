@@ -941,6 +941,61 @@ function settingsAgentRow(a, index, chosen, entry) {
       h('div', { class: 'set-actions' }, h('button', { class: 'set-btn danger', type: 'button', 'aria-label': `Remove ${a.name}`, onclick: () => removeAgent(a.name) }, 'Remove'))))
 }
 
+// The fast browser driver: the agent, account, model and effort that carry out an agent's tabs.do. Skiff's picks unless set; the lists come once its agent has started.
+function refreshDriver(warm) {
+  return skiff.call(warm ? 'driver.warm' : 'driver.status').then((next) => {
+    ui.driver = next
+    renderPanel()
+  }).catch(() => {})
+}
+
+async function saveDriver(patch) {
+  try {
+    await skiff.call('settings.set', { driver: patch })
+    ui.agentError = ''
+  } catch (error) {
+    ui.agentError = error.message || 'That could not be saved. Try again.'
+  }
+  renderPanel()
+  refreshDriver(true)
+}
+
+function driverRow() {
+  const d = ui.driver
+  const open = ui.expanded === 'driver'
+  const chosen = state.settings.driver || {}
+  const pickDriver = (kind, list, current, label) => {
+    const select = h('select', { id: `driver-${kind}`, class: 'set-select', disabled: !list?.length },
+      list?.length ? list.map((o) => h('option', { value: o.value, selected: o.value === current }, o.name || o.value)) : h('option', {}, d?.status === 'error' ? 'Unavailable' : 'Loading...'))
+    select.addEventListener('change', () => saveDriver({ [kind]: select.value }))
+    return setRow(`driver-${kind}`, label, menu(select))
+  }
+  const agents = state.settings.ai.agents.map((a) => ({ value: a.name, name: a.name }))
+  // Until its agent has started, the row says whose picks it runs on: Skiff's, or the ones set here.
+  const picked = [chosen.model, chosen.effort].filter(Boolean).join(' · ')
+  const summary = d?.status === 'error' ? 'Unavailable' : [modelName(d?.models, d?.model), modelName(d?.efforts, d?.effort)].filter(Boolean).join(' · ') || picked || 'Recommended'
+  return h('li', { class: 'agent', id: 'driver-row' },
+    h('div', { class: 'set', onclick: (event) => { if (!event.target.closest('button')) toggleDriver() } },
+      h('button', { class: 'set-main', id: 'driver-main', type: 'button', 'aria-expanded': String(open), 'aria-controls': 'driver-detail', onclick: toggleDriver },
+        h('span', { class: 'agent-dot', 'data-status': d?.status || 'idle', role: 'img', 'aria-label': AGENT_STATUS[d?.status] || 'Not started' }),
+        h('span', { class: 'set-name' }, 'Fast browser driver')),
+      h('span', { class: 'set-val', id: 'driver-summary' }, summary), chevron(open)),
+    open && h('div', { class: 'set-detail', id: 'driver-detail' },
+      h('p', { class: 'hint' }, 'Agents can hand Skiff a short task in their tab, and this carries it out step by step, about a second a step, on your own sign-in. A small model without thinking is fastest: Haiku 5.5 with thinking off is recommended.'),
+      agents.length > 1 && pickDriver('agent', agents, chosen.agent || defaultAgent(), 'Agent'),
+      d?.accounts?.length > 1 && pickDriver('account', d.accounts, d.account, 'Account'),
+      agents.length && pickDriver('model', d?.models, d?.model, 'Model'),
+      agents.length && pickDriver('effort', d?.efforts, d?.effort, 'Effort'),
+      d?.status === 'error' && d.error && h('p', { class: 'hint error' }, d.error.split('\n')[0]),
+      Object.keys(chosen).length > 0 && h('div', { class: 'set-actions' }, h('button', { class: 'set-btn', id: 'driver-reset', type: 'button', onclick: () => saveDriver({ agent: '', account: '', model: '', effort: '' }) }, 'Use recommended'))))
+}
+
+// Opening the row starts the driver's agent, so its lists can be shown.
+function toggleDriver() {
+  expand('driver')
+  if (ui.expanded === 'driver') refreshDriver(true)
+}
+
 function agentsPage() {
   const form = ui.agentForm ||= { preset: AGENT_PRESETS[0][1], name: uniqueAgentName(AGENT_PRESETS[0][0]), command: AGENT_PRESETS[0][1], auto: true, teach: true }
   const chosen = defaultAgent()
@@ -952,6 +1007,7 @@ function agentsPage() {
       h('li', { class: 'agent-add' },
         h('button', { class: 'set plus', id: 'agent-add-toggle', type: 'button', 'aria-expanded': String(adding), 'aria-controls': 'agent-form', onclick: () => expand('add-agent') }, icon('plus'), h('span', { class: 'set-name' }, 'Add agent')),
         adding && h('div', { class: 'set-detail', id: 'agent-form' }, addAgentForm(form)))),
+    state.settings.ai.agents.length > 0 && h('ul', { id: 'driver-list', 'aria-label': 'Fast browser driver' }, driverRow()),
     h('p', { class: 'hint error', role: 'alert' }, ui.agentError))
 }
 
@@ -1425,7 +1481,7 @@ function renderPanel() {
     const travel = `translateX(${state.spaces.indexOf(space) > from ? 24 : -24}px)`
     if (from >= 0 && !still.matches) for (const id of ['favorites', 'chips', 'space-head', 'list']) $(id).animate([{ transform: travel, opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 130, easing: 'ease-out' })
   }
-  section('panel', ui.settings && [space, state.spaces.length, ui.quick, state.settings.searchUrl, state.settings.ai, ui.imported, ui.filling, Boolean(tab), ui.extensions, ui.agents, ui.agentError, ui.page, ui.expanded], () => (ui.settings ? settingsPage(space) : []))
+  section('panel', ui.settings && [space, state.spaces.length, ui.quick, state.settings.searchUrl, state.settings.ai, state.settings.driver, ui.driver, ui.imported, ui.filling, Boolean(tab), ui.extensions, ui.agents, ui.agentError, ui.page, ui.expanded], () => (ui.settings ? settingsPage(space) : []))
   if (ui.settings && ui.quickKey !== JSON.stringify([state.settings, state.update?.status])) refreshQuick()
   if (ui.settings) warmDefault()
   if (!holds) {
@@ -1484,7 +1540,7 @@ function toggleSettings(data) {
   if (ui.settings && agents) showAgents()
   else renderPanel()
   if (!ui.settings) return
-  Promise.all([refreshExtensions(), refreshAgents(), refreshQuick()]).then(() => { if (agents && ui.settings) focusAgents() })
+  Promise.all([refreshExtensions(), refreshAgents(), refreshQuick(), refreshDriver(false)]).then(() => { if (agents && ui.settings) focusAgents() })
 }
 
 $('archive-toggle').addEventListener('click', toggleArchive)

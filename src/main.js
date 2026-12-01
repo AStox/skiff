@@ -15,6 +15,8 @@ const { createAi, browserTools, handleMcp } = require('./ai')
 const { createAgentSkill } = require('./agent-skill')
 const { createMachines } = require('./machines')
 const { createConversations } = require('./conversation')
+const { createDriver } = require('./driver')
+const { createDriverAgent } = require('./driver-agent')
 const { createAgentBrowser } = require('./agent-browser')
 const { shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
@@ -438,9 +440,10 @@ const visual = {
     cursors.set(id, to)
     const view = controls.get(id)
     if (!view || !shown.includes(view) || view.webContents.isLoading()) return
-    const ms = from ? Math.round(Math.min(650, 200 + Math.hypot(to.x - from.x, to.y - from.y) * 0.45)) : 320
+    // Quick enough not to slow the agent down, slow enough to follow: at most 300ms, and the click lands as the cursor arrives.
+    const ms = from ? Math.round(Math.min(300, 120 + Math.hypot(to.x - from.x, to.y - from.y) * 0.25)) : 200
     sendEvent(view.webContents, 'agent-cursor', { ...to, ms })
-    await sleep(ms + 60)
+    await sleep(ms + 20)
   },
   ripple(id, point) {
     const zoom = views.get(id)?.webContents.getZoomFactor() ?? 1
@@ -1599,7 +1602,7 @@ async function fillPassword() {
 
 const toolNames = {
   'tabs.list': 'browser_list_tabs', 'tabs.read': 'browser_read_page', 'tabs.create': 'browser_open_tab', 'tabs.navigate': 'browser_navigate', 'tabs.activate': 'browser_activate_tab', 'tabs.close': 'browser_close_tab',
-  'tabs.snapshot': 'browser_snapshot', 'tabs.click': 'browser_click', 'tabs.type': 'browser_type', 'tabs.upload': 'browser_upload', 'tabs.press': 'browser_press', 'tabs.scroll': 'browser_scroll', 'tabs.screenshot': 'browser_screenshot', 'tabs.wait': 'browser_wait', 'tabs.steps': 'browser_steps',
+  'tabs.snapshot': 'browser_snapshot', 'tabs.click': 'browser_click', 'tabs.type': 'browser_type', 'tabs.upload': 'browser_upload', 'tabs.press': 'browser_press', 'tabs.scroll': 'browser_scroll', 'tabs.screenshot': 'browser_screenshot', 'tabs.wait': 'browser_wait', 'tabs.steps': 'browser_steps', 'tabs.do': 'browser_do',
   'agent.requestTab': 'browser_request_tab', 'agent.finish': 'browser_finish'
 }
 const def = (name, params, description, run) => registry.register('core', { name, description, params, inputSchema: schemaFor(name), tool: toolNames[name] ? { name: toolNames[name] } : false, run })
@@ -1794,13 +1797,14 @@ const settingsActions = {
   }
 }
 
-def('settings.set', '{autoArchiveHours?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, browserIdentity?}', 'Change settings; browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; compatible is the default. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
+def('settings.set', '{autoArchiveHours?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, driver?, browserIdentity?}', 'Change settings; driver {agent?, account?, model?, effort?} merges into the fast browser driver\'s choices (an empty string goes back to Skiff\'s pick: the default agent, a Haiku model, the lowest effort, the agent\'s own account); browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; compatible is the default. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
   for (const map of [p.shortcuts, p.globalShortcuts]) {
     for (const s of Object.values(S.isObject(map) ? map : {})) {
       if (!registry.has(s?.method)) throw S.err('bad_params', `Unknown method in shortcuts: ${s?.method}`)
     }
   }
   const settings = S.setSettings(state, p)
+  if (p.driver !== undefined || p.ai !== undefined) driverAgent.changed()
   if (p.shortcuts) buildMenu()
   if (p.globalShortcuts) registerGlobalShortcuts()
   if (p.ai !== undefined) ai.settingsChanged()
@@ -2199,6 +2203,57 @@ command('tabs.steps', 'An agent runs up to 20 steps on a tab in one call, each {
   const notRun = failed ? plan.slice(failed.step).map((step) => step.name) : []
   return { ...(failed && { failed }), ...(notRun.length && { notRun }), results }
 })
+
+// The fast driver runs on one of the user's own agents (their subscription): settings.driver names it and its account, model and effort; Skiff picks what is not named.
+const driverAgent = createDriverAgent({
+  dir: path.join(dataDir, 'ai', 'driver'),
+  version: app.getVersion(),
+  settings: () => {
+    const { agents, agent } = state.settings.ai
+    const d = state.settings.driver || {}
+    const conf = agents.find((a) => a.name === d.agent) || agents.find((a) => a.name === agent) || agents[0]
+    return conf ? { agent: conf.name, command: conf.command, model: d.model, effort: d.effort, account: d.account } : null
+  }
+})
+
+// tabs.do runs its task with these commands, each through call() with the caller's context, as tabs.steps does.
+const DRIVER_ACTS = { snapshot: 'tabs.snapshot', click: 'tabs.click', type: 'tabs.type', press: 'tabs.press', scroll: 'tabs.scroll', navigate: 'tabs.navigate', wait: 'tabs.wait' }
+// The tabs.do running on each tab, so taking the tab over stops it at once.
+const driving = new Map()
+command('tabs.do', "An agent hands Skiff a short task in a tab it holds, in plain words (\"accept the cookie banner and open the pricing page\"). Skiff's fast driver carries it out step by step through the agent commands, about a second a step: a small model without thinking on one of the user's own agents (Settings, Agents, Fast browser driver). It answers {ok, result (what it did and what the page says now, or why it could not), steps [{do, ms}], turns, ms, modelMs} with the page as it is now: url, title, refs and text (the whole outline). It does nothing hard to undo unless the task says so, and never types passwords or codes", { ...tabProps, task: { type: 'string', minLength: 1, maxLength: 4000 }, maxSteps: { type: 'integer', minimum: 1, maximum: 50 } }, ['agent', 'task'], async (p, context) => {
+  const id = agentGuard(p, context).id
+  const session = await driverAgent.session()
+  const halt = new AbortController()
+  driving.get(id)?.abort(S.err('cancelled', 'Another task was handed to this tab'))
+  driving.set(id, halt)
+  const signal = context.signal ? AbortSignal.any([context.signal, halt.signal]) : halt.signal
+  const stop = () => session.cancel()
+  signal.addEventListener('abort', stop, { once: true })
+  try {
+    const driver = createDriver({
+      ask: session.ask,
+      rules: !session.lean,
+      // read names no agent of its own, so the agent's hold on the tab is checked first, as in tabs.steps.
+      act: (name, params) => {
+        if (name === 'read') { agentGuard({ agent: p.agent, id }, context); return call('tabs.read', { id }, context) }
+        return call(DRIVER_ACTS[name], { ...params, id, agent: p.agent }, context)
+      }
+    })
+    const out = await driver.run({ task: p.task, maxSteps: p.maxSteps, signal })
+    const notice = tabNotes.get(id)
+    if (notice !== undefined) tabNotes.delete(id)
+    return { ...out, ...(await outlineOf(id)), ...(notice !== undefined && { notice }) }
+  } catch (e) {
+    // The user taking the tab over, or the call being dropped, stops the agent's turn too.
+    stop()
+    throw e
+  } finally {
+    signal.removeEventListener('abort', stop)
+    if (driving.get(id) === halt) driving.delete(id)
+  }
+})
+command('driver.status', "The fast browser driver: {agent, status (idle, starting, ready or error), error, lean, model, effort, account} as it will run, and the agent's models, efforts and accounts [{value, name}] once it has started (null before)", {}, [], () => driverAgent.status())
+command('driver.warm', 'Start the fast browser driver\'s agent and a session, so its models, efforts and accounts can be listed and the next task starts at once; answers like driver.status', {}, [], () => driverAgent.warm())
 command('agent.finish', 'An agent is done with a tab: with agentAutoArchive on (the default) the tab it opened goes to the archive, and a tab the user handed to it is released back to them as an ordinary tab; otherwise, or when the user took the tab over, it shows as done with an unseen mark until the user looks at it, and stays the agent\'s. summary is one line for the user, kept only on a done tab. A Skiff chat finishes the tabs it drove when its turn ends', { ...tabProps, summary: string }, ['agent'], (p) => {
   const id = S.getTab(state, p.tabId ?? p.id).id
   const end = finishTab(p)
@@ -2228,6 +2283,7 @@ command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive i
 })
 command('agent.takeOver', 'The user takes control of a tab an agent is using: the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat', ids, ['id'], (p) => {
   const tab = mutate(S.takeOver)(p)
+  driving.get(tab.id)?.abort(S.err('user_has_control', 'The user has taken over this tab. Stop using it and wait until they give it back.'))
   tellAgent(tab, `The user took over tab ${tabLabel(tab)}. Stop using it until they give it back.`)
   return { tabId: tab.id, control: 'user' }
 })
@@ -2986,7 +3042,7 @@ const quitFlow = createQuit({
   cleanup: async () => {
     quitting = true
     const results = await Promise.allSettled([
-      async () => { try { await ai?.stop() } finally { transcripts?.stop(); conversations?.stopAll() } },
+      async () => { try { await ai?.stop() } finally { transcripts?.stop(); conversations?.stopAll(); driverAgent.stop() } },
       () => browserData?.stop(),
       () => pageFeatures?.stop(),
       () => access?.stop(),

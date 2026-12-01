@@ -163,6 +163,19 @@ const whatsappURL = (url) => {
 }
 
 // The first agent setting was a single {command}; it becomes an agent named after the command's program.
+// The fast driver's choices: which agent, and its account, model and effort; an empty or missing one means Skiff picks (see driver-agent.js).
+const DRIVER_KEYS = ['agent', 'account', 'model', 'effort']
+function driverSettings(raw) {
+  if (!isObject(raw) || Object.keys(raw).some((key) => !DRIVER_KEYS.includes(key))) throw bad(`driver takes only ${DRIVER_KEYS.join(', ')}`)
+  const out = {}
+  for (const key of DRIVER_KEYS) {
+    if (raw[key] === undefined || raw[key] === '') continue
+    if (typeof raw[key] !== 'string' || raw[key].length > 200) throw bad(`driver.${key} must be a string of at most 200 characters`)
+    out[key] = raw[key]
+  }
+  return out
+}
+
 function loadAi(raw) {
   if (isObject(raw) && typeof raw.command === 'string' && raw.agents === undefined) {
     const command = raw.command.trim().slice(0, 500)
@@ -189,7 +202,7 @@ function load(raw = {}) {
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
     collapsed: { ...raw.collapsed },
-    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', agentAutoArchive: true, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
+    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', agentAutoArchive: true, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
     window: { width: 1280, height: 800, ...raw.window },
     deskHosts: Object.fromEntries(Object.entries(isObject(raw.deskHosts) ? raw.deskHosts : {}).map(([host, rect]) => [host, deskRect(rect)]).filter(([, rect]) => rect).slice(-HOSTS))
   }
@@ -1528,6 +1541,7 @@ function setSettings(s, p) {
   const next = {}
   if (p.tabLayout !== undefined) next.tabLayout = settingsCatalog.validate('tabLayout', p.tabLayout)
   if (p.buoyOrientation !== undefined) next.buoyOrientation = settingsCatalog.validate('buoyOrientation', p.buoyOrientation)
+  if (p.driver !== undefined) next.driver = driverSettings({ ...s.settings.driver, ...(isObject(p.driver) ? p.driver : { bad: true }) })
   for (const key of ['downloadAskWhere', 'agentAutoArchive', 'memorySaver', 'transcriptRecovery']) {
     if (p[key] === undefined) continue
     if (typeof p[key] !== 'boolean') throw bad(`${key} must be true or false`)

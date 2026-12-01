@@ -62,6 +62,16 @@ You can drive only tabs you opened or were handed; any other tab fails with `for
 
 To attach a file, use `tabs.upload` with the ref of the file input or of the button that opens the page's chooser (a hidden input is not in the outline, its button is) and absolute paths on the machine Skiff runs on. Never click through a native file dialog or load an extension for it: no native dialog opens, and several files need an input with `multiple`.
 
+## Hand short tasks to Skiff
+
+For a sequence of clicks and typing on one page, such as accepting a cookie banner, filling and sending a form, paging through results or opening a menu item, describe it in one call and let Skiff do it. Skiff's fast driver (a small model on the user's own agent) acts and reacts to the page about a second a step, much faster than a round trip through you for each step:
+
+```sh
+skiff tabs.do '{"tabId":"<id>","agent":"<you>","task":"Accept the cookie banner, then open the Pricing page"}'
+```
+
+It answers `ok`, `result` (what it did and what the page says now, or why it could not), the `steps` it took, and the page as it is now (`text`, `refs`). Say exactly what to do and what counts as done; give it the values to type. It does nothing hard to undo unless the task says to, and never types passwords or codes. If it answers `ok: false`, read `result` and the page, then do the rest yourself. Do the steps yourself when you need to decide between them from what the page says.
+
 ## Chain steps in one call
 
 Every call costs you a round trip, so send several steps in one `tabs.steps` call (1 to 20) when you already know what the next steps are. A step is `{"do": ...}` with `do` one of `snapshot`, `click`, `type`, `upload`, `press`, `scroll`, `wait`, `screenshot`, `read`, `navigate`, plus the params that command takes, but no `tabId` or `agent`.

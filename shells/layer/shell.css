@@ -629,3 +629,6 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 .list-head.space .label { flex: 0 1 auto; color: var(--ink); }
 #list > .list-head.space:first-child { margin-top: 6px; border-top: 0; }
 .row[data-static] .row-main { padding-left: calc(10px + var(--depth, 0) * 18px); }
+/* The fast browser driver sits under the agents, apart from them: it is a use of one, not another one. */
+#driver-list { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+#driver-detail .hint { margin: 0 0 6px; padding: 0 10px; white-space: normal; }
