@@ -879,6 +879,8 @@ function adoptAgentView(view) {
 }
 
 function parkAgents() {
+  // An update install closes the hidden window before the main one, whose closed handler lands here.
+  if (quitting) return
   // A restored idle agent tab has no page until it is shown or driven.
   const agents = state.tabs.filter((t) => t.agent && (views.has(t.id) || t.agentState === 'working'))
   if (!agents.length) {
