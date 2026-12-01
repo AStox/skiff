@@ -1361,7 +1361,7 @@ const swiper = spaceSwiper()
 function swipeSpaces(event) {
   if (!state || importer || confirmation || drag || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey
     || (event.target.closest('#dots') && $('dots').scrollWidth > $('dots').clientWidth)
-    || event.target.closest('input, textarea, select, [contenteditable="true"]')
+    || (event.target !== bar && event.target.closest('input, textarea, select, [contenteditable="true"]'))
     || (document.activeElement !== bar && document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))) return swiper.block(event.timeStamp)
   const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? event.currentTarget.clientWidth : 1
   const x = event.deltaX * unit
@@ -1591,7 +1591,7 @@ $('dots').addEventListener('dragover', (event) => {
   if (event.clientX < bounds.left + 20) $('dots').scrollLeft -= 12
   else if (event.clientX > bounds.right - 20) $('dots').scrollLeft += 12
 })
-$('sidebar').addEventListener('wheel', swipeSpaces, { passive: false })
+$('card').addEventListener('wheel', swipeSpaces, { passive: false })
 
 
 $('arc-form').addEventListener('submit', advanceImport)

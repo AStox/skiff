@@ -133,6 +133,21 @@ function setSite(site, typed) {
   drawPalette()
 }
 
+// A space switch with the bar open: the rows, a still-selected completion and Cmd+L's untouched address (the tab it navigates) are drawn again.
+function redrawPalette(was) {
+  if (palette.mode === 'edit' && !palette.site && !ask.on && palette.typed === was) {
+    setSite(null, activeTab()?.url || '')
+    return bar.select()
+  }
+  const suggested = bar.value !== palette.typed && bar.selectionStart === palette.typed.length && bar.selectionEnd === bar.value.length
+  palette.selected = 0
+  drawPalette()
+  if (ask.on || !suggested) return
+  const top = palette.rows[0]
+  bar.value = palette.typed + (top?.complete ? top.label.slice(palette.typed.trim().length) : '')
+  bar.setSelectionRange(palette.typed.length, bar.value.length)
+}
+
 // What the bar opens comes with every window of the space.
 async function pickRow(row) {
   try {
