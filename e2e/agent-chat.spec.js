@@ -1,0 +1,215 @@
+'use strict'
+const fs = require('node:fs')
+const path = require('node:path')
+const { test, expect } = require('./fixtures')
+
+test.use({ fixtureOptions: { bb: true } })
+
+const THREAD = 'thr_test1'
+const ev = (seq, type, data) => ({ seq, type, createdAt: Date.now() - 60000 + seq, data })
+const EVENTS = [
+  ev(1, 'client/turn/requested', { initiator: 'user', source: 'composer', input: [{ type: 'text', text: 'Why does the compose-dash preview deploy fail?' }], execution: { model: 'claude-opus-5-5', reasoningLevel: 'high', serviceTier: 'default', permissionMode: 'auto' } }),
+  ev(2, 'turn/started', {}),
+  ev(3, 'item/completed', { item: { type: 'agentMessage', id: 'a1', text: 'I will start with the **CI run**, then the `Vercel` build.' } }),
+  ev(4, 'item/completed', { item: { type: 'commandExecution', id: 'c1', command: 'gh run view 1188 --log-failed', status: 'completed' } }),
+  ev(5, 'item/completed', { item: { type: 'agentMessage', id: 'a2', text: 'CI is green, so it is failing in the build.' } }),
+  ev(6, 'turn/completed', {})
+]
+
+// A stub bb on the login shell's PATH (~/.profile), backed by e2e/fake-bb.js and <root>/bb/state.json.
+function fakeBb(skiff) {
+  const dir = path.join(skiff.root, 'bb')
+  const bin = path.join(skiff.root, 'stub-bin')
+  fs.mkdirSync(path.join(dir, 'repo'), { recursive: true })
+  fs.mkdirSync(bin, { recursive: true })
+  const file = path.join(dir, 'state.json')
+  fs.writeFileSync(file, JSON.stringify({ title: 'Fix the preview deploy', status: 'idle', events: EVENTS, interactions: [], queue: [], calls: [] }))
+  fs.writeFileSync(path.join(bin, 'bb'), `#!/bin/sh\nexec '${process.execPath}' '${path.join(__dirname, 'fake-bb.js')}' '${dir}' "$@"\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(skiff.home, '.profile'), `export PATH='${bin}':"$PATH"\n`)
+  const read = () => JSON.parse(fs.readFileSync(file, 'utf8'))
+  return {
+    calls: () => read().calls,
+    tells: () => read().calls.filter((c) => c.args[1] === 'tell'),
+    change: (fn) => { const s = read(); fn(s); fs.writeFileSync(file, JSON.stringify(s)) }
+  }
+}
+
+const shellPage = async (skiff, suffix) => {
+  await expect.poll(() => skiff.app.context().pages().some((page) => page.url().endsWith(suffix))).toBe(true)
+  return skiff.app.context().pages().find((page) => page.url().endsWith(suffix))
+}
+const pageBounds = (skiff, url) => skiff.app.evaluate(({ BrowserWindow }, url) => {
+  const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/index.html'))
+  return w.contentView.children.find((v) => v.webContents?.getURL() === url)?.getBounds() || null
+}, url)
+
+test('an agent tab in bb shows its whole conversation in its frame, and what the user sends there reaches the thread', async ({ skiff }) => {
+  const bb = fakeBb(skiff)
+  const url = skiff.origin + '/agent-form'
+  const tab = await skiff.rpc('tabs.create', { url, agent: 'Claude', thread: THREAD })
+  expect(tab.agentThread).toBe(THREAD)
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
+  await frame.emulateMedia({ colorScheme: 'light' })
+
+  // Folded: a 10px edge and the 44px rail, with the agent's unread messages counted.
+  const rect = (await skiff.state()).tabs.find((t) => t.id === tab.id).desk
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect(frame.locator('#agent-rail')).toBeVisible()
+  await expect(frame.locator('#rail-label')).toContainText('Claude')
+  await expect(frame.locator('.chat-badge')).toHaveText('2')
+
+  // Open: the page narrows and the conversation is there from its first message.
+  await frame.locator('#rail-open').click()
+  await expect(frame.locator('#convo')).toBeVisible()
+  expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentPanel).toBe(true)
+  await expect.poll(async () => (await pageBounds(skiff, url)).width).toBe(rect.width - 10 - Math.round(Math.min(360, Math.max(240, rect.width * 0.38))))
+  await expect(frame.locator('.msg-user').first()).toContainText('Why does the compose-dash preview deploy fail?')
+  await expect(frame.locator('.msg-agent').first().locator('strong')).toHaveText('CI run')
+  await expect(frame.locator('.tool-row')).toContainText('gh run view 1188')
+  await expect(frame.locator('.convo-title')).toHaveText('Fix the preview deploy')
+  await expect(frame.locator('#tb-model')).toContainText('Opus 5.5 · High')
+  await expect(frame.locator('#tb-access')).toContainText('Auto')
+
+  // A message goes to bb thread tell, and comes back in the log as the user's, from Skiff, with the agent's answer.
+  await frame.locator('#composer-text').fill("Don't touch production")
+  await frame.locator('#composer-text').press('Enter')
+  await expect.poll(() => bb.tells().length).toBe(1)
+  expect(bb.tells()[0].input).toBe("Don't touch production")
+  expect(bb.tells()[0].args).toEqual(['thread', 'tell', THREAD, '--message-file', '-', '--json', '--mode', 'auto'])
+  await expect(frame.locator('.msg-user.skiff')).toContainText("Don't touch production")
+  await expect(frame.locator('.msg-agent').last()).toHaveText("Got it: Don't touch production")
+  await expect(frame.locator('#composer-text')).toHaveValue('')
+
+  // Model, effort, Fast, access and plan go with the next message.
+  await frame.locator('#tb-model').click()
+  await frame.locator('.pop-item', { hasText: 'Sonnet 5.5' }).click()
+  await frame.locator('.pop-seg button', { hasText: 'Max' }).click()
+  await frame.locator('.pop-item', { hasText: 'Fast' }).click()
+  await expect(frame.locator('#tb-model')).toContainText('Sonnet 5.5 · Max')
+  await frame.locator('#tb-access').click()
+  await frame.locator('.pop-item', { hasText: 'Accept edits' }).click()
+  await frame.locator('.pop-item', { hasText: 'Plan first' }).click()
+  await frame.locator('#composer-text').click()
+  await expect(frame.locator('#tb-plan')).toBeVisible()
+  await frame.locator('#composer-text').fill('Fix the env, show me first')
+  await frame.locator('#composer-send').click()
+  await expect.poll(() => bb.tells().length).toBe(2)
+  expect(bb.tells()[1].args).toEqual(['thread', 'tell', THREAD, '--message-file', '-', '--json', '--model', 'claude-sonnet-5-5', '--reasoning-level', 'max', '--service-tier', 'fast', '--permission-mode', 'accept-edits', '--mode', 'auto', '--plan'])
+  // Plan is for one message; the rest stay.
+  await expect(frame.locator('#tb-plan')).toHaveCount(0)
+
+  // A screenshot of the tab and a pasted file are attached, and go as --image and --file.
+  await frame.locator('#tb-attach').click()
+  await frame.locator('#att-shot').click()
+  await expect(frame.locator('.tile-att')).toHaveCount(1)
+  await expect(frame.locator('.tile-att img')).toHaveAttribute('src', /^data:image\/png/)
+  await frame.locator('#composer-text').evaluate((el) => {
+    const data = new DataTransfer()
+    data.items.add(new File(['{"build": "next build"}'], 'vercel.json', { type: 'application/json' }))
+    el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+  })
+  await expect(frame.locator('.tile-att')).toHaveCount(2)
+  await frame.locator('#composer-text').fill('This is what I see')
+  await frame.locator('#composer-text').press('Enter')
+  await expect.poll(() => bb.tells().length).toBe(3)
+  const sent = bb.tells()[2].args
+  const image = sent[sent.indexOf('--image') + 1]
+  const json = sent[sent.indexOf('--file') + 1]
+  expect(path.basename(image)).toBe('screenshot.png')
+  expect(fs.readFileSync(image).subarray(1, 4).toString()).toBe('PNG')
+  expect(fs.readFileSync(json, 'utf8')).toBe('{"build": "next build"}')
+  await expect(frame.locator('.tile-att')).toHaveCount(0)
+
+  // / lists the agent's commands; @ finds files in the thread's folder.
+  await frame.locator('#composer-text').fill('/gro')
+  await expect(frame.locator('#chat-pop .pop-item')).toHaveText([/groundcover-cli/])
+  await frame.locator('#composer-text').press('Enter')
+  await expect(frame.locator('#composer-text')).toHaveValue('/groundcover-cli ')
+  await frame.locator('#composer-text').fill('compare with @conf')
+  await expect(frame.locator('#chat-pop .pop-item')).toHaveText([/config\.ts/])
+  await frame.locator('#composer-text').press('Tab')
+  await expect(frame.locator('#composer-text')).toHaveValue('compare with @src/config.ts ')
+
+  // Alt+Enter queues it; the queued message shows and can be deleted.
+  await frame.locator('#composer-text').press('Alt+Enter')
+  await expect.poll(() => bb.tells().length).toBe(4)
+  expect(bb.tells()[3].args).toContain('queue')
+  await expect(frame.locator('.queued')).toContainText('compare with @src/config.ts')
+  await frame.locator('.queued button[aria-label="Delete the queued message"]').click()
+  await expect(frame.locator('.queued')).toHaveCount(0)
+  expect(bb.calls().at(-1).args.slice(0, 3)).toEqual(['thread', 'queue', 'delete'])
+
+  // A question from the agent is answered in place.
+  bb.change((s) => { s.interactions = [{ id: 'int_1', status: 'pending', payload: { kind: 'approval', subject: { kind: 'command', itemId: 'x', command: 'vercel env add NEXT_PUBLIC_API_URL preview', cwd: null, actions: [], sessionGrant: null }, reason: null, availableDecisions: ['allow_once', 'deny'] } }] })
+  await expect(frame.locator('.chat-card')).toContainText('vercel env add NEXT_PUBLIC_API_URL preview', { timeout: 10_000 })
+  await frame.locator('.chat-card button', { hasText: 'Allow' }).click()
+  await expect(frame.locator('.chat-card')).toHaveCount(0)
+  expect(bb.calls().at(-1).args).toEqual(['thread', 'interactions', 'approve', 'int_1', THREAD, '--json'])
+
+  // Take over from the header: the agent is paused, and giving back with a note sends the note first.
+  await frame.locator('#convo-take').click()
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('user')
+  await expect(frame.locator('.convo-title')).toHaveText('Claude is paused')
+  await frame.locator('#composer-text').fill('Added both, carry on')
+  await frame.locator('#convo-take').click()
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('agent')
+  expect(bb.tells().at(-1).input).toBe('Added both, carry on')
+
+  // Folded again, the page gets its room back.
+  await frame.locator('#convo-close').click()
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect(frame.locator('.chat-badge')).toHaveCount(0)
+})
+
+test('picking an element hands the page to the user until they click, and attaches its HTML and a picture of it', async ({ skiff }) => {
+  const bb = fakeBb(skiff)
+  const url = skiff.origin + '/agent-form'
+  const tab = await skiff.rpc('tabs.create', { url, agent: 'Claude', thread: THREAD })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  await skiff.rpc('tabs.setAgentPanel', { id: tab.id, open: true })
+  const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
+  await expect(frame.locator('#tb-attach')).toBeVisible()
+  await frame.locator('#tb-attach').click()
+  await frame.locator('#att-pick').click()
+  await expect(frame.locator('.picking-note')).toContainText('Click an element')
+  // The click lands in the page itself, at the Run Query button.
+  const page = await skiff.page('/agent-form')
+  const box = await page.locator('button', { hasText: 'Run Query' }).boundingBox()
+  await page.mouse.move(box.x + 5, box.y + 5)
+  await page.mouse.click(box.x + 5, box.y + 5)
+  await expect(frame.locator('.tile-att')).toHaveCount(2)
+  await expect(frame.locator('.tile-att .cap')).toHaveText(['button.png', 'button.html'])
+  // The page's own click handler never ran.
+  expect(await page.evaluate(() => document.body.innerText)).not.toContain('RAN:')
+  await frame.locator('#composer-text').fill('this button')
+  await frame.locator('#composer-text').press('Enter')
+  await expect.poll(() => bb.tells().length).toBe(1)
+  const args = bb.tells()[0].args
+  const html = fs.readFileSync(args[args.indexOf('--file') + 1], 'utf8')
+  expect(html).toContain('Run Query')
+  expect(html).toContain('<button')
+
+  // Escape-free cancel from the frame ends picking with nothing attached.
+  await frame.locator('#tb-attach').click()
+  await frame.locator('#att-pick').click()
+  await expect(frame.locator('.picking-note')).toBeVisible()
+  await frame.locator('.picking-note button').click()
+  await expect(frame.locator('.picking-note')).toHaveCount(0)
+  await expect(frame.locator('.tile-att')).toHaveCount(0)
+})
+
+test('a tab whose agent named no thread keeps the thick frame and rail, with nothing to open', async ({ skiff }) => {
+  const url = skiff.origin + '/agent-form'
+  const tab = await skiff.rpc('tabs.create', { url, agent: 'omp' })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
+  await expect(frame.locator('#agent-rail')).toBeVisible()
+  await expect(frame.locator('#rail-open')).toHaveCount(0)
+  await expect(frame.locator('#rail-take')).toBeVisible()
+  await expect(skiff.rpc('tabs.setAgentPanel', { id: tab.id, open: true })).rejects.toThrow(/no agent conversation/)
+  // Taking it over from the rail.
+  await frame.locator('#rail-take').click()
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('user')
+  await expect(frame.locator('#rail-label')).toContainText('paused')
+})

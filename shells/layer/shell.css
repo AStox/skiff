@@ -114,7 +114,7 @@ html.frame.active, .win.active { --frame-ring: var(--accent); }
 html.frame.tiled:not(.active) { --frame-ring: color-mix(in srgb, #1c1a16 32%, #f4f1ea); }
 @media (prefers-color-scheme: dark) { html.frame.tiled:not(.active) { --frame-ring: color-mix(in srgb, #fff 26%, #161614); } }
 /* The page covers the inside, so only the 1px ring just outside its edge and the shadow show. */
-#ring { position: fixed; inset: 29px 11px 11px; }
+#ring { position: fixed; inset: 29px 11px 11px; pointer-events: none; }
 #ring, .ring { border-radius: 11px; box-shadow: 0 0 0 1px var(--frame-ring), 0 2px 6px rgba(0, 0, 0, .16); }
 html.frame.active #ring, .win.active .ring { box-shadow: 0 0 0 1px var(--frame-ring), 0 2px 6px rgba(0, 0, 0, .26); }
 html.frame.tiled #ring { inset: 30px 12px 12px; border-radius: 10px; box-shadow: 0 0 0 1px var(--frame-ring); }
@@ -168,8 +168,9 @@ html.earless #offer { display: none; }
 /* The resize zone is drawn as .rz pieces (frame.js): 12px edges, 22px corner squares, thin where another window's ear stands; the page covers its inside. */
 html.frame { --grip: rgb(127 127 127 / .3); }
 html.frame.active { --grip: color-mix(in srgb, var(--accent) 35%, transparent); }
-#grips { position: fixed; inset: 0; z-index: 1; clip-path: inset(18px 0 0 0 round 22px); }
-.rz { position: absolute; touch-action: none; background: var(--grip); }
+/* Only its pieces take the pointer, so an agent tab's rail and conversation under it stay reachable. */
+#grips { position: fixed; inset: 0; z-index: 1; clip-path: inset(18px 0 0 0 round 22px); pointer-events: none; }
+.rz { position: absolute; touch-action: none; background: var(--grip); pointer-events: auto; }
 .rz:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); }
 .rz[data-edge='n'], .rz[data-edge='s'] { cursor: ns-resize; }
 .rz[data-edge='e'], .rz[data-edge='w'] { cursor: ew-resize; }

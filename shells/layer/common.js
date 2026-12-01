@@ -107,6 +107,15 @@ const tabCount = (n) => `${n} ${n === 1 ? 'tab' : 'tabs'}`
 // A tab carries agent marks (name, dot, working ring) only while its control banner shows: an agent asks for it, the user took it over, or the agent works in it. Mirrors controlMode in src/main.js.
 // The mark is the agent's name and a dot, pulsing while it works, steady while it waits or asks.
 const AGENT_STATES = { working: 'working', idle: 'waiting', done: 'done', asking: 'asking for this tab' }
+// An agent tab's frame is thicker and its page smaller: an edge all round, and on the right the rail, or the conversation when it is open. src/state.js agentInsets has the same numbers.
+const AGENT_EDGE = 10
+const AGENT_RAIL = 44
+const agentPanelWidth = (width) => Math.round(Math.min(360, Math.max(240, width * 0.38)))
+function agentInsets(tab, width) {
+  if (!tab?.agent) return null
+  const right = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
+  return { top: AGENT_EDGE, left: AGENT_EDGE, bottom: AGENT_EDGE, right }
+}
 const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState === 'working')))
 const agentNameOf = (tab) => (agentMarked(tab) ? tab.agentRequest?.agent || tab.agent : '')
 function agentDot(tab) {

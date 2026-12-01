@@ -232,7 +232,7 @@ const schemas = {
   'spaces.cycle': shape({ delta: integer }, ['delta']),
   'incognito.open': shape(),
   'incognito.toggle': shape(),
-  'tabs.create': shape({ url: string, spaceId: id, parentId: id, activate: boolean, agent: { type: 'string', minLength: 1, maxLength: 40 }, intent: boolean }, ['url']),
+  'tabs.create': shape({ url: string, spaceId: id, parentId: id, activate: boolean, agent: { type: 'string', minLength: 1, maxLength: 40 }, thread: { type: 'string', pattern: '^thr_[A-Za-z0-9_-]{1,64}$' }, intent: boolean }, ['url']),
   'tabs.reroute': shape({ id }, ['id']),
   'tabs.close': shape({ id }),
   'tabs.activate': shape({ id }, ['id']),

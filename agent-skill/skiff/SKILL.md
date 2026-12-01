@@ -43,6 +43,12 @@ skiff tabs.steps '{"tabId":"<id>","agent":"<you>","steps":[{"do":"type","ref":"e
 skiff agent.finish '{"tabId":"<id>","agent":"<you>","summary":"Ran the query; 3 rows"}'
 ```
 
+If you run inside bb (the environment variable `BB_THREAD_ID` is set), also pass your thread as `thread` when you open a tab or ask for one, so the user can read your whole conversation beside the tab and answer you from there. Their messages reach you as ordinary messages in your thread.
+
+```sh
+skiff tabs.create "{\"url\":\"https://example.com\",\"agent\":\"<you>\",\"thread\":\"$BB_THREAD_ID\"}"
+```
+
 Opening a tab and navigating (with `agent`) wait for the page to load and answer with its outline, so you do not need a snapshot first. Every `click`, `type`, `upload`, `press` and `scroll` waits for the page to settle and answers with the page as it is now: `url`, `title`, `refs`, and either `changed` or `text`.
 
 - `changed` lists what differs from the last outline you were given, one line each: `+ <line>` came, `- <line>` went, `~ <line>` is a ref whose line changed (shown as it is now). `Nothing on the page changed.` means just that.
@@ -71,6 +77,7 @@ List tabs with `skiff state.get` (`tabs[]`: `id`, `title`, `url`; pipe it throug
 
 ```sh
 skiff agent.requestTab '{"tabId":"<id>","agent":"<you>"}'   # waits for the user; {allowed: true|false}
+# inside bb, add "thread":"$BB_THREAD_ID" here too
 ```
 
 The user sees Allow and Deny on that tab. Wait for the answer; never skip it. If it is `allowed: false`, or the call fails, leave the tab alone.

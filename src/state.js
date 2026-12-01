@@ -48,11 +48,17 @@ const HOSTS = 200
 const AI = { agents: [], agent: '', model: '', effort: '', machine: '' }
 const CHAT = /^skiff:\/\/chat\/c[0-9a-f]{12}$/
 // Who may drive a tab, and where that stands. Only the agent's name is saved; the rest is runtime, and a restored tab is idle.
+// A bb thread id, as an agent running in bb names its conversation (BB_THREAD_ID).
+const THREAD = /^thr_[A-Za-z0-9_-]{1,64}$/
+const threadOf = (value) => {
+  if (typeof value !== 'string' || !THREAD.test(value)) throw bad('thread must be a bb thread id like thr_abc123')
+  return value
+}
 const AGENT_RUNTIME = ['agentState', 'agentControl', 'agentAt', 'agentUnseen', 'agentSummary', 'agentRequest']
 const AGENT_IDLE_MS = 120000
 
 // The codes a command fails with; any other error reaches a caller as `internal`.
-const CODES = ['unknown_method', 'bad_params', 'not_found', 'forbidden', 'unauthorized', 'cancelled', 'timeout', 'component_error', 'command_collision', 'bad_schema', 'bad_result', 'user_has_control', 'devtools_attached']
+const CODES = ['unknown_method', 'bad_params', 'not_found', 'forbidden', 'unauthorized', 'cancelled', 'timeout', 'component_error', 'command_collision', 'bad_schema', 'bad_result', 'user_has_control', 'devtools_attached', 'unavailable']
 const err = (code, message) => Object.assign(new Error(message), { code })
 const bad = (message) => err('bad_params', message)
 const newId = (prefix) => prefix + crypto.randomBytes(4).toString('hex')
@@ -206,6 +212,8 @@ function load(raw = {}) {
     const agent = typeof tab.agent === 'string' ? tab.agent.trim().slice(0, 40) : ''
     if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: 0 })
     else { delete tab.agent; delete tab.agentHanded }
+    if (!tab.agent || !THREAD.test(tab.agentThread)) delete tab.agentThread
+    if (!tab.agentThread || tab.agentPanel !== true) delete tab.agentPanel
   }
   for (const item of [...s.tabs, ...s.archive]) {
     const chat = chatOf(item)
@@ -819,7 +827,7 @@ function createTab(s, p, now, chat) {
   const profile = p.profileId === undefined ? s.profiles.find((x) => x.id === space.profileId) : getProfile(s, p.profileId)
   if (space.incognito && p.profileId !== undefined) throw bad('Incognito tabs cannot use persistent profiles')
   const partition = p.profileId !== undefined ? profile.partition : space.sessionPartition || profile?.partition || 'persist:main'
-  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(whatsappURL(url) && { browserIdentity: 'compatible' }), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }) }
+  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(whatsappURL(url) && { browserIdentity: 'compatible' }), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
   if (parent && parent.spaceId === spaceId && isPlain(parent)) tab.parentId = parent.id
   s.tabs.push(tab)
   if (s.deskSize) {
@@ -986,9 +994,11 @@ function handToAgent(s, p, now) {
   const agent = agentName(p.agent)
   const tab = agentTarget(s, p.id)
   // A tab the agent did not open is the user's: finishing releases it instead of archiving it. Saved with the tab.
+  const thread = p.thread === undefined ? '' : threadOf(p.thread)
   if (!tab.agent) tab.agentHanded = true
   Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: now })
-  for (const key of ['agentUnseen', 'agentSummary', 'agentRequest']) delete tab[key]
+  for (const key of ['agentUnseen', 'agentSummary', 'agentRequest', 'agentThread', 'agentPanel']) delete tab[key]
+  if (thread) tab.agentThread = thread
   return tab
 }
 
@@ -1000,7 +1010,7 @@ function agentEnd(s, tab) {
 
 // The tab is an ordinary one again.
 function releaseAgent(tab) {
-  for (const key of ['agent', 'agentHanded', ...AGENT_RUNTIME]) delete tab[key]
+  for (const key of ['agent', 'agentHanded', 'agentThread', 'agentPanel', ...AGENT_RUNTIME]) delete tab[key]
   return tab
 }
 
@@ -1010,7 +1020,7 @@ function agentRequest(s, p) {
   const tab = agentTarget(s, p.tabId ?? p.id)
   if (tab.agent === agent) return { tab, granted: true }
   if (tab.agentRequest) throw bad(`${tab.agentRequest.agent} is already asking to use this tab`)
-  tab.agentRequest = { agent }
+  tab.agentRequest = { agent, ...(p.thread !== undefined && { thread: threadOf(p.thread) }) }
   return { tab, granted: false }
 }
 
@@ -1018,9 +1028,9 @@ function agentAnswer(s, p, now) {
   const tab = agentTarget(s, p.id)
   if (!tab.agentRequest) throw bad('No agent is asking to use this tab')
   if (typeof p.allow !== 'boolean') throw bad('allow must be true or false')
-  const { agent } = tab.agentRequest
+  const { agent, thread } = tab.agentRequest
   delete tab.agentRequest
-  if (p.allow) handToAgent(s, { id: tab.id, agent }, now)
+  if (p.allow) handToAgent(s, { id: tab.id, agent, ...(thread && { thread }) }, now)
   return { tab, agent, allowed: p.allow }
 }
 
@@ -1034,6 +1044,27 @@ function agentControl(s, p, now, control) {
 }
 const takeOver = (s, p, now) => agentControl(s, p, now, 'user')
 const giveBack = (s, p, now) => agentControl(s, p, now, 'agent')
+
+// The conversation beside an agent tab, open or folded into its rail. Only a tab whose agent named its conversation has one.
+function setAgentPanel(s, p) {
+  const tab = getTab(s, p.id)
+  if (!tab.agentThread) throw bad(`Tab ${tab.id} has no agent conversation`)
+  if (typeof p.open !== 'boolean') throw bad('open must be true or false')
+  if (p.open) tab.agentPanel = true
+  else delete tab.agentPanel
+  return tab
+}
+
+// An agent tab's frame is thicker than a plain one and its page that much smaller: an edge of AGENT_EDGE all round, and on the right the rail, or the conversation when it is open.
+// width is the window's page width without them. shells/layer/common.js has the same numbers.
+const AGENT_EDGE = 10
+const AGENT_RAIL = 44
+const agentPanelWidth = (width) => Math.round(Math.min(360, Math.max(240, width * 0.38)))
+function agentInsets(tab, width) {
+  if (!tab?.agent) return null
+  const right = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
+  return { top: AGENT_EDGE, left: AGENT_EDGE, bottom: AGENT_EDGE, right }
+}
 
 // The agent is done with a tab. watching: the user is looking at it, so there is nothing unseen.
 function agentFinish(s, p, now, watching = false) {
@@ -1544,5 +1575,5 @@ module.exports = {
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
   createTab, closeTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
   placeDesk, tileDesk, deskLayouts, arrange, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
-  agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep
+  agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep, setAgentPanel, agentInsets
 }

@@ -1225,6 +1225,42 @@ test('a request for a tab waits for an answer: allow hands it over, deny drops i
   assert.throws(() => S.agentAnswer(s, { id: tab.id, allow: true }, 4), { code: 'bad_params' })
 })
 
+test('an agent tab can name its bb thread; the conversation beside it opens, survives a restart and goes with the agent', () => {
+  const s = S.load()
+  const tab = S.createTab(s, { url: 'deploy.example', agent: 'Claude', thread: 'thr_abc123' }, 1)
+  assert.equal(tab.agentThread, 'thr_abc123')
+  assert.throws(() => S.createTab(s, { url: 'x.example', agent: 'Claude', thread: 'not a thread' }, 1), { code: 'bad_params' })
+  assert.equal(S.createTab(s, { url: 'plain.example', thread: 'thr_abc123' }, 1).agentThread, undefined)
+  assert.equal(S.setAgentPanel(s, { id: tab.id, open: true }, 2).agentPanel, true)
+  const back = S.load(JSON.parse(JSON.stringify(S.persistable(s)))).tabs.find((t) => t.id === tab.id)
+  assert.deepEqual([back.agentThread, back.agentPanel], ['thr_abc123', true])
+  S.setAgentPanel(s, { id: tab.id, open: false }, 3)
+  assert.equal(tab.agentPanel, undefined)
+  const plain = S.createTab(s, { url: 'user.example' }, 1)
+  assert.throws(() => S.setAgentPanel(s, { id: plain.id, open: true }, 3), { code: 'bad_params' })
+  // A request carries the thread, and allowing it hands over both.
+  S.agentRequest(s, { id: plain.id, agent: 'Codex', thread: 'thr_xyz' })
+  assert.deepEqual(plain.agentRequest, { agent: 'Codex', thread: 'thr_xyz' })
+  S.agentAnswer(s, { id: plain.id, allow: true }, 4)
+  assert.deepEqual([plain.agent, plain.agentThread], ['Codex', 'thr_xyz'])
+  S.setAgentPanel(s, { id: plain.id, open: true }, 4)
+  // Another agent taking the tab drops the old conversation; releasing it drops everything.
+  S.handToAgent(s, { id: plain.id, agent: 'omp' }, 5)
+  assert.deepEqual([plain.agentThread, plain.agentPanel], [undefined, undefined])
+  S.handToAgent(s, { id: plain.id, agent: 'omp', thread: 'thr_q' }, 6)
+  S.releaseAgent(plain)
+  assert.deepEqual([plain.agent, plain.agentThread], [undefined, undefined])
+})
+
+test('an agent tab\'s frame is thicker: an edge all round and a rail, or the open conversation, on the right', () => {
+  assert.equal(S.agentInsets({ url: 'x' }, 800), null)
+  assert.deepEqual(S.agentInsets({ agent: 'Claude' }, 800), { top: 10, left: 10, bottom: 10, right: 44 })
+  assert.deepEqual(S.agentInsets({ agent: 'Claude', agentPanel: true }, 800), { top: 10, left: 10, bottom: 10, right: 44 })
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 800).right, 304)
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 400).right, 240)
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 2000).right, 360)
+})
+
 test('a finished agent tab is unseen until it is shown; a tab with no call for two minutes is idle; handed tabs are saved with their agent', () => {
   const s = S.load()
   s.settings.agentAutoArchive = false

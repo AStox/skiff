@@ -140,7 +140,8 @@ test('an agent tab starts as a hidden desk window with a badge and dot, picking 
   const shown = await skiff.state()
   const rect = shown.tabs.find((t) => t.id === tab.id).desk
   expect(rect.hidden).toBeFalsy()
-  await expect.poll(() => where(skiff, '/agent/one')).toMatchObject({ desk: true, front: true, bounds: { x: rect.x, y: rect.y, width: rect.width, height: rect.height } })
+  // Its frame is thicker than a plain one: the page sits 10px in, with the agent's 44px rail on the right.
+  await expect.poll(() => where(skiff, '/agent/one')).toMatchObject({ desk: true, front: true, bounds: { x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 } })
   await expect(buoy.locator('#buoy')).not.toHaveClass(/open/)
   expect(await inPage(skiff, '/agent/one', 'window.__mark')).toBe(42)
   expect(requested(skiff, '/agent/one')).toBe(loads)

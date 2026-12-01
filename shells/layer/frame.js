@@ -163,7 +163,7 @@ drawGrips()
 addEventListener('resize', () => drawGrips())
 
 function reportHit() {
-  const hit = [...document.querySelectorAll('#ear, #offer, .rz')].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height).map(({ x, y, width, height }) => ({ x, y, width, height }))
+  const hit = [...document.querySelectorAll('#ear, #offer, .rz, #agent:not([hidden])')].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height).map(({ x, y, width, height }) => ({ x, y, width, height }))
   const key = JSON.stringify(hit)
   if (key === sentHit) return
   sentHit = key

@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -14,6 +14,7 @@ const { createExtensions } = require('./extensions')
 const { createAi, browserTools, handleMcp } = require('./ai')
 const { createAgentSkill } = require('./agent-skill')
 const { createMachines } = require('./machines')
+const { createConversations } = require('./conversation')
 const { createAgentBrowser } = require('./agent-browser')
 const { shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
@@ -146,6 +147,8 @@ const popupWindow = () => { const o = overlays.get('buoy'); return o?.shown && !
 let raisedAt = 0
 let shellLoads = 0
 let ai = null
+// Conversations of bb threads that agent tabs name, read and answered through the bb CLI.
+let conversations = null
 let api = null
 
 const tabOfContents = (wcId) => [...views].find(([, view]) => view.webContents.id === wcId)?.[0]
@@ -315,6 +318,7 @@ function destroyView(id) {
 function destroyFrame(id) {
   const view = frames.get(id)
   frames.delete(id)
+  conversations?.unwatch(id)
   unshow(view)
   if (!view.webContents.isDestroyed()) view.webContents.close()
 }
@@ -393,8 +397,11 @@ function createFrame(id) {
 
 // The control layer: a transparent view over a page an agent is driving. While the agent works it draws the agent's cursor and swallows the user's mouse over the page (keys are dropped in the page's before-input-event); when the user has the tab, or an agent asks for it, it is only a strip across the top.
 const STRIP = 44
+const picking = new Map()
 function controlMode(tab) {
   if (!tab) return null
+  // While the user picks an element of the page for the conversation, the page is theirs.
+  if (picking.has(tab.id)) return null
   if (tab.agentRequest) return 'request'
   if (!tab.agent) return null
   if (tab.agentControl === 'user') return 'user'
@@ -730,7 +737,10 @@ function deskLayout() {
   const rects = S.arrange(state, state.settings.tabLayout)
   return tabs.map((t) => {
     const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
-    return { tab: t, bounds: toDip(r), tiled: Boolean(r.tiled), radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
+    // An agent tab's frame is thicker and holds its conversation, so its page is smaller inside the same window.
+    const a = f && S.agentInsets(t, r.width)
+    const page = a ? { x: r.x + a.left, y: r.y + a.top, width: Math.max(120, r.width - a.left - a.right), height: Math.max(80, r.height - a.top - a.bottom) } : r
+    return { tab: t, bounds: toDip(page), tiled: Boolean(r.tiled), radius: a ? Math.round(6 * win.webContents.getZoomFactor()) : radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
   })
 }
 
@@ -1644,7 +1654,7 @@ const openIncognito = () => {
 def('incognito.open', '', 'Open the temporary incognito space, creating it if needed, and focus the address bar; nothing in it is saved', openIncognito)
 def('incognito.toggle', '', 'Leave incognito if in it, else enter it', () => (S.isIncognito(state, state.activeSpaceId) ? removeSpace({ id: state.activeSpaceId }) : openIncognito()))
 
-def('tabs.create', '{url, spaceId?, parentId?, activate?, agent?, intent?}', "Open a tab using the selected search behavior; agent names an agent that opens it as its own tab: an ordinary tab of the space (never activated; saved and archived like any tab, but after a restart it is idle) that only that agent may drive with the browser tools, and the call waits for the first page to load and answers with it: text and refs (the outline), url and title, or loadFailed with the error. A scoped grant always opens its own agent tabs. intent: true marks the tab as opened by searching the typed url text from the command bar, so a shell offers tabs.reroute for a short while (kept in memory, never saved, dropped when the tab navigates)", async (p, context) => {
+def('tabs.create', '{url, spaceId?, parentId?, activate?, agent?, thread?, intent?}', "Open a tab using the selected search behavior; agent names an agent that opens it as its own tab: an ordinary tab of the space (never activated; saved and archived like any tab, but after a restart it is idle) that only that agent may drive with the browser tools, and the call waits for the first page to load and answers with it: text and refs (the outline), url and title, or loadFailed with the error. thread (with agent) is the bb thread the agent runs in: its conversation shows beside the tab, where the user can read and answer it. A scoped grant always opens its own agent tabs. intent: true marks the tab as opened by searching the typed url text from the command bar, so a shell offers tabs.reroute for a short while (kept in memory, never saved, dropped when the tab navigates)", async (p, context) => {
   // Scoped agents supply explicit HTTP URLs; replaceable search must not acquire their browser authority.
   const url = context.accessContext ? S.webUrl(p.url) : (await call('search.resolve', { text: p.url }, context)).url
   context.signal?.throwIfAborted()
@@ -2048,6 +2058,7 @@ const drove = (chat, id) => {
 const requests = new Map()
 const agentProp = { type: 'string', minLength: 1, maxLength: 40 }
 const tabProps = { tabId: string, id: string, agent: agentProp }
+const threadProp = { type: 'string', pattern: '^thr_[A-Za-z0-9_-]{1,64}$' }
 
 // The guard every agent call passes first; returns the tab, now working.
 function agentGuard(p, context) {
@@ -2192,7 +2203,7 @@ command('agent.finish', 'An agent is done with a tab: with agentAutoArchive on (
   const end = finishTab(p)
   return { tabId: id, state: { archive: 'archived', release: 'released' }[end] || S.findTab(state, id).agentState }
 })
-command('agent.requestTab', 'An agent asks to use a tab it did not open: the tab shows an Allow and Deny strip, and this resolves {allowed, agent} once the user answers (or {allowed: true} at once for a tab the agent already has)', tabProps, ['agent'], async (p, context) => {
+command('agent.requestTab', 'An agent asks to use a tab it did not open: the tab shows an Allow and Deny strip, and this resolves {allowed, agent} once the user answers (or {allowed: true} at once for a tab the agent already has). thread: the bb thread the agent runs in, shown beside the tab once it is allowed, as with tabs.create', { ...tabProps, thread: threadProp }, ['agent'], async (p, context) => {
   const { tab, granted } = S.agentRequest(state, { ...p, id: p.tabId ?? p.id })
   if (granted) return { allowed: true, agent: p.agent }
   changed()
@@ -2223,6 +2234,167 @@ command('agent.giveBack', 'The user gives a tab back to its agent: a Skiff chat 
   const tab = mutate(S.giveBack)(p)
   tellAgent(tab, `The user gave tab ${tabLabel(tab)} back to you. You can continue.`)
   return { tabId: tab.id, control: 'agent' }
+})
+// The conversation beside an agent tab whose agent runs in bb (tab.agentThread), read and answered through the bb CLI; what is sent shows in bb too.
+function pushConversation(thread, snap) {
+  for (const [id, view] of frames) if (S.findTab(state, id)?.agentThread === thread) sendEvent(view.webContents, 'conversation', snap)
+}
+const conversationTab = (id) => {
+  const tab = S.getTab(state, id)
+  if (!tab.agentThread) throw S.err('not_found', `Tab ${tab.id} has no agent conversation`)
+  return tab
+}
+// Files waiting to be sent, by an id the frame holds; the path never leaves the core.
+const attachments = new Map()
+const IMAGE_TYPES = /^image\/(png|jpeg|gif|webp)$/
+const thumbOf = (img) => (img.isEmpty() ? undefined : img.resize({ width: Math.min(160, img.getSize().width) }).toDataURL())
+function attachment(file, name, type, thumb) {
+  const id = `att_${crypto.randomBytes(8).toString('hex')}`
+  const kind = IMAGE_TYPES.test(type) ? 'image' : 'file'
+  attachments.set(id, { file, kind })
+  return { id, name, kind, type, size: fs.statSync(file).size, ...(thumb && { thumb }) }
+}
+
+// The user clicks an element of the page; resolves {selector, tag, text, html, rect} or null for Escape, a click outside the page, or cancel.
+const PICKER_WORLD = 1207
+const PICKER = String.raw`new Promise((resolve) => {
+  const box = document.createElement('div')
+  const tag = document.createElement('div')
+  const css = (el, rules) => { for (const [k, v] of Object.entries(rules)) el.style.setProperty(k, v, 'important') }
+  css(box, { position: 'fixed', 'z-index': '2147483647', 'pointer-events': 'none', outline: '2px solid #7a5af8', 'outline-offset': '1px', background: 'rgba(122,90,248,.12)', 'border-radius': '3px', display: 'none' })
+  css(tag, { position: 'fixed', 'z-index': '2147483647', 'pointer-events': 'none', font: '600 11px ui-monospace, Menlo, monospace', color: '#fff', background: '#7a5af8', padding: '2px 6px', 'border-radius': '4px', display: 'none' })
+  document.documentElement.append(box, tag)
+  let target = null
+  const name = (el) => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') + [...el.classList].slice(0, 2).map((c) => '.' + c).join('')
+  const path = (el) => { const parts = []; for (let e = el; e && e.nodeType === 1 && parts.length < 6; e = e.parentElement) { parts.unshift(name(e)); if (e.id) break } return parts.join(' > ') }
+  const show = (el) => {
+    target = el
+    const r = el.getBoundingClientRect()
+    css(box, { display: 'block', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px' })
+    tag.textContent = name(el)
+    css(tag, { display: 'block', left: Math.max(0, r.left) + 'px', top: Math.max(0, r.top - 20) + 'px' })
+  }
+  const stop = (e) => { e.preventDefault(); e.stopImmediatePropagation() }
+  const done = (value) => {
+    removeEventListener('pointermove', move, true); removeEventListener('pointerdown', stop, true); removeEventListener('mousedown', stop, true); removeEventListener('pointerup', stop, true); removeEventListener('mouseup', stop, true); removeEventListener('click', click, true); removeEventListener('keydown', key, true)
+    box.remove(); tag.remove(); window.__skiffPickDone = null
+    resolve(value)
+  }
+  const move = (e) => { const el = document.elementFromPoint(e.clientX, e.clientY); if (el && el !== box && el !== tag) show(el) }
+  const click = (e) => {
+    stop(e)
+    const el = target || document.elementFromPoint(e.clientX, e.clientY)
+    if (!el) return done(null)
+    const r = el.getBoundingClientRect()
+    done({ selector: path(el), tag: el.tagName.toLowerCase(), text: (el.innerText || el.textContent || '').trim().slice(0, 4000), html: el.outerHTML.slice(0, 20000), rect: { x: r.left, y: r.top, width: r.width, height: r.height } })
+  }
+  const key = (e) => { if (e.key === 'Escape') { stop(e); done(null) } }
+  window.__skiffPickDone = () => done(null)
+  addEventListener('pointermove', move, true); addEventListener('pointerdown', stop, true); addEventListener('mousedown', stop, true); addEventListener('pointerup', stop, true); addEventListener('mouseup', stop, true); addEventListener('click', click, true); addEventListener('keydown', key, true)
+})`
+
+async function pickElement(tab) {
+  const wc = views.get(tab.id)?.webContents
+  if (!wc || wc.isDestroyed() || !shown.includes(views.get(tab.id))) throw S.err('not_found', 'The page is not on screen')
+  if (picking.has(tab.id)) throw S.err('bad_params', 'Already picking an element on this page')
+  picking.set(tab.id, wc)
+  changed()
+  try {
+    wc.focus()
+    return await wc.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: PICKER }], true)
+  } finally {
+    picking.delete(tab.id)
+    changed()
+  }
+}
+
+command('conversation.get', "The conversation of the bb thread an agent tab names (tabs.create {thread}), or null for a tab without one: {thread, title, status, running, activity, provider {name, reasoningLevels, serviceTiers, permissionModes, plan}, models, execution (the last turn's model, reasoningLevel, serviceTier and permissionMode), items [{kind: user, agent, tool or error; text, or label and detail}], interactions, queue, commands, error}. While a frame shows it Skiff keeps reading it from bb and sends it as the conversation event; open: true while it is shown open reads it more often", { id: string, open: boolean }, ['id'], async (p) => {
+  const tab = S.getTab(state, p.id)
+  if (!tab.agentThread) {
+    conversations.unwatch(tab.id)
+    return null
+  }
+  return conversations.watch(tab.agentThread, tab.id, p.open === true)
+})
+command('conversation.send', "Send a message to the agent of an agent tab's conversation, through bb thread tell, so it shows in bb as well. Optional: attachments (ids from conversation.attach), model, reasoningLevel, serviceTier, permissionMode, plan (the provider's plan action), mode (steer, the default, sends into a running turn; queue waits for it to end; auto) and sendAt (an ISO time, or a delay like 10m)", { id: string, text: string, attachments: strings, model: string, reasoningLevel: string, serviceTier: string, permissionMode: string, plan: boolean, mode: { enum: ['steer', 'queue', 'auto'] }, sendAt: string }, ['id'], async (p) => {
+  const tab = conversationTab(p.id)
+  const picked = (p.attachments || []).map((a) => {
+    if (!attachments.has(a)) throw S.err('not_found', `No attachment ${a}`)
+    return attachments.get(a)
+  })
+  if (!p.text?.trim() && !picked.length) throw S.err('bad_params', 'Write a message or attach something')
+  const result = await conversations.send(tab.agentThread, { ...p, files: picked.filter((a) => a.kind === 'file').map((a) => a.file), images: picked.filter((a) => a.kind === 'image').map((a) => a.file) })
+  for (const a of p.attachments || []) attachments.delete(a)
+  return result
+})
+command('conversation.attach', "Prepare an attachment for conversation.send and return {attachments: [{id, name, kind (image or file), type, size, thumb?}]}: kind screenshot (the tab's page as it is on screen), page (its title, address, selection and text), element (the user clicks an element of the page: its HTML and text, and a picture of it; [] if they press Escape or conversation.cancelPick), or file (name, type and data, base64, at most 25 MB)", { id: string, kind: { enum: ['screenshot', 'page', 'element', 'file'] }, name: string, type: string, data: string }, ['id', 'kind'], async (p) => {
+  const tab = conversationTab(p.id)
+  const store = (name, data) => conversations.store(name, data)
+  if (p.kind === 'file') {
+    if (typeof p.data !== 'string') throw S.err('bad_params', 'data is required for a file')
+    const data = Buffer.from(p.data, 'base64')
+    const name = p.name || 'file'
+    const type = p.type || 'application/octet-stream'
+    const file = store(name, data)
+    return { attachments: [attachment(file, name, type, IMAGE_TYPES.test(type) ? thumbOf(nativeImage.createFromBuffer(data)) : undefined)] }
+  }
+  if (p.kind === 'page') {
+    const page = await pageText(tab.id)
+    if (!page) throw S.err('not_found', 'The page has no text to send')
+    const name = `${(page.title || 'page').replace(/[^\w .-]+/g, ' ').trim().slice(0, 60) || 'page'}.md`
+    const body = `# ${page.title || ''}\n\n${page.url || tab.url}\n\n${page.selection ? `Selected:\n\n${page.selection}\n\n` : ''}${page.text || ''}`
+    return { attachments: [attachment(store(name, Buffer.from(body)), name, 'text/markdown')] }
+  }
+  const view = views.get(tab.id)
+  if (!view || !shown.includes(view)) throw S.err('not_found', 'The page is not on screen')
+  if (p.kind === 'screenshot') {
+    const img = await view.webContents.capturePage()
+    return { attachments: [attachment(store('screenshot.png', img.toPNG()), 'screenshot.png', 'image/png', thumbOf(img))] }
+  }
+  const el = await pickElement(tab)
+  if (!el) return { attachments: [] }
+  const zoom = view.webContents.getZoomFactor()
+  const r = el.rect
+  const out = []
+  if (r.width >= 1 && r.height >= 1) {
+    const b = view.getBounds()
+    const crop = { x: Math.max(0, Math.round(r.x * zoom)), y: Math.max(0, Math.round(r.y * zoom)), width: Math.round(r.width * zoom), height: Math.round(r.height * zoom) }
+    crop.width = Math.min(crop.width, b.width - crop.x)
+    crop.height = Math.min(crop.height, b.height - crop.y)
+    if (crop.width > 0 && crop.height > 0) {
+      const img = await view.webContents.capturePage(crop)
+      if (!img.isEmpty()) out.push(attachment(store(`${el.tag}.png`, img.toPNG()), `${el.tag}.png`, 'image/png', thumbOf(img)))
+    }
+  }
+  const name = `${el.tag}.html`
+  out.push(attachment(store(name, Buffer.from(`<!-- ${el.selector} on ${tab.url} -->\n<!-- Text: ${el.text.replace(/--/g, '- -')} -->\n${el.html}\n`)), name, 'text/html'))
+  return { attachments: out, element: { selector: el.selector, tag: el.tag } }
+})
+command('conversation.cancelPick', 'Stop picking an element of an agent tab\'s page for its conversation; the waiting conversation.attach answers with no attachment', ids, ['id'], async (p) => {
+  const wc = picking.get(S.getTab(state, p.id).id)
+  if (wc && !wc.isDestroyed()) await wc.executeJavaScriptInIsolatedWorld(PICKER_WORLD, [{ code: 'window.__skiffPickDone && window.__skiffPickDone()' }]).catch(() => {})
+  return null
+})
+command('conversation.forget', 'Drop attachments that were prepared and not sent', { attachments: strings }, ['attachments'], (p) => {
+  for (const id of p.attachments) attachments.delete(id)
+  return null
+})
+command('conversation.answer', "Answer a question or approval in an agent tab's conversation: action approve, session (allow for the rest of the session), deny or grant; answer with answers {questionId: value or [values]} and texts {questionId: text}", { id: string, interaction: string, action: { enum: ['approve', 'session', 'deny', 'grant', 'answer'] }, answers: { type: 'object' }, texts: { type: 'object' } }, ['id', 'interaction', 'action'], (p) => conversations.resolve(conversationTab(p.id).agentThread, p.interaction, p.action, p))
+command('conversation.stop', "Stop the running turn of an agent tab's conversation (bb thread stop)", ids, ['id'], (p) => conversations.stop(conversationTab(p.id).agentThread))
+command('conversation.queue', "Act on a queued message of an agent tab's conversation: delete it, or send it now", { id: string, message: string, action: { enum: ['delete', 'send'] } }, ['id', 'message', 'action'], (p) => {
+  const thread = conversationTab(p.id).agentThread
+  return p.action === 'delete' ? conversations.unqueue(thread, p.message) : conversations.sendQueued(thread, p.message)
+})
+command('conversation.files', "Files in the folder of an agent tab's conversation whose path matches query, for mentioning them: [{path, name}]", { id: string, query: string }, ['id'], (p) => conversations.files(conversationTab(p.id).agentThread, p.query || ''))
+command('conversation.transcribe', 'Turn recorded speech (data, base64; type, default audio/webm) into text with the voice service set in bb: {text}', { id: string, data: string, type: string }, ['id', 'data'], async (p) => {
+  conversationTab(p.id)
+  const type = p.type || 'audio/webm'
+  const file = conversations.store(`speech.${type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'}`, Buffer.from(p.data, 'base64'))
+  try { return await conversations.transcribe(file, type.split(';')[0]) } finally { fs.rm(path.dirname(file), { recursive: true, force: true }, () => {}) }
+})
+command('tabs.setAgentPanel', 'Open the conversation beside an agent tab whose agent named its bb thread, or fold it into the rail; the page is narrower while it is open', { id: string, open: boolean }, ['id', 'open'], (p) => {
+  const tab = mutate(S.setAgentPanel)(p)
+  return { tabId: tab.id, open: Boolean(tab.agentPanel) }
 })
 command('profiles.list', 'List browsing profiles', {}, [], () => state.profiles)
 command('links.rules', 'List external link routing rules', {}, [], () => state.linkRules)
@@ -2733,6 +2905,7 @@ async function start() {
   purgeIncognitoFiles()
   wipeIncognito()
   ai = createAi({ dir: path.join(dataDir, 'ai'), version: app.getVersion(), state: () => state, changed, favicon: F.storeIcon(faviconDir, 'https://skiff.invalid/agent.svg', Buffer.from(SPARKLE)), api: agentApi, revokeAccess: (selector) => access.revoke(selector), transcripts, pageText, pageGeneration: (id) => runtime.get(id)?.generation, push: pushAi, watching: looking, skills: createAgentSkill({ source: process.env.SKIFF_AGENT_SKILL_SOURCE || undefined }), machines: createMachines({ bb: process.env.SKIFF_BB || undefined }) })
+  conversations = createConversations({ bb: process.env.SKIFF_BB || undefined, dir: path.join(dataDir, 'conversations'), push: pushConversation })
   extensions.start()
   ipcMain.handle('skiff:call', async (e, method, params) => {
     const source = trustedFiles.get(e.sender)
@@ -2812,7 +2985,7 @@ const quitFlow = createQuit({
   cleanup: async () => {
     quitting = true
     const results = await Promise.allSettled([
-      async () => { try { await ai?.stop() } finally { transcripts?.stop() } },
+      async () => { try { await ai?.stop() } finally { transcripts?.stop(); conversations?.stopAll() } },
       () => browserData?.stop(),
       () => pageFeatures?.stop(),
       () => access?.stop(),
