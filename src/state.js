@@ -183,7 +183,7 @@ function load(raw = {}) {
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
     collapsed: { ...raw.collapsed },
-    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
+    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', agentAutoArchive: true, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
     window: { width: 1280, height: 800, ...raw.window },
     deskHosts: Object.fromEntries(Object.entries(isObject(raw.deskHosts) ? raw.deskHosts : {}).map(([host, rect]) => [host, deskRect(rect)]).filter(([, rect]) => rect).slice(-HOSTS))
   }
@@ -205,7 +205,7 @@ function load(raw = {}) {
     for (const key of AGENT_RUNTIME) delete tab[key]
     const agent = typeof tab.agent === 'string' ? tab.agent.trim().slice(0, 40) : ''
     if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: 0 })
-    else delete tab.agent
+    else { delete tab.agent; delete tab.agentHanded }
   }
   for (const item of [...s.tabs, ...s.archive]) {
     const chat = chatOf(item)
@@ -985,8 +985,22 @@ function agentCall(s, p, now, { finishing = false } = {}) {
 function handToAgent(s, p, now) {
   const agent = agentName(p.agent)
   const tab = agentTarget(s, p.id)
+  // A tab the agent did not open is the user's: finishing releases it instead of archiving it. Saved with the tab.
+  if (!tab.agent) tab.agentHanded = true
   Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: now })
   for (const key of ['agentUnseen', 'agentSummary', 'agentRequest']) delete tab[key]
+  return tab
+}
+
+// What finishing does to a tab: archive it, release a handed tab back to the user, or (with the setting off, or the user holding the tab) show it done.
+function agentEnd(s, tab) {
+  if (!tab?.agent || !s.settings.agentAutoArchive || tab.agentControl === 'user') return 'done'
+  return tab.agentHanded ? 'release' : 'archive'
+}
+
+// The tab is an ordinary one again.
+function releaseAgent(tab) {
+  for (const key of ['agent', 'agentHanded', ...AGENT_RUNTIME]) delete tab[key]
   return tab
 }
 
@@ -1026,11 +1040,18 @@ function agentFinish(s, p, now, watching = false) {
   const tab = agentCall(s, p, now, { finishing: true })
   const summary = p.summary === undefined ? '' : typeof p.summary === 'string' ? p.summary.trim().slice(0, 200) : null
   if (summary === null) throw bad('summary must be a string')
+  const end = agentEnd(s, tab)
+  if (end === 'release') return releaseAgent(tab)
+  if (end === 'archive') return tab
   Object.assign(tab, { agentState: 'done', agentAt: now })
   if (summary) tab.agentSummary = summary
   else delete tab.agentSummary
   if (watching) delete tab.agentUnseen
-  else tab.agentUnseen = true
+  else {
+    tab.agentUnseen = true
+    // Its done state carries no mark of its own, so the ordinary unread dot says it is waiting.
+    if (tab.status === 'active') mark(tab, 'unread', now)
+  }
   return tab
 }
 
@@ -1474,7 +1495,7 @@ function setSettings(s, p) {
   const next = {}
   if (p.tabLayout !== undefined) next.tabLayout = settingsCatalog.validate('tabLayout', p.tabLayout)
   if (p.buoyOrientation !== undefined) next.buoyOrientation = settingsCatalog.validate('buoyOrientation', p.buoyOrientation)
-  for (const key of ['downloadAskWhere', 'memorySaver', 'transcriptRecovery']) {
+  for (const key of ['downloadAskWhere', 'agentAutoArchive', 'memorySaver', 'transcriptRecovery']) {
     if (p[key] === undefined) continue
     if (typeof p[key] !== 'boolean') throw bad(`${key} must be true or false`)
     next[key] = p[key]
@@ -1521,5 +1542,5 @@ module.exports = {
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
   createTab, closeTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
   placeDesk, tileDesk, deskLayouts, arrange, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
-  agentCall, handToAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep
+  agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep
 }

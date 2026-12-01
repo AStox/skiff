@@ -43,7 +43,8 @@ test('a favorite is grey until its page is open and in colour after; an ordinary
   expect((await skiff.state()).activeSpaceId).toBe(space)
 })
 
-test('an agent tab\'s icon shows working, idle, done and unseen, then done and seen, with the words in its label', async ({ skiff }) => {
+test('an agent tab\'s icon is marked only while its banner shows: working, taken over or asked for; idle and done look ordinary', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const id = await createTab(skiff, '/one?agent', { agent: 'omp' })
   const buoy = await skiff.bar()
   const tab = icon(buoy, id)
@@ -55,24 +56,25 @@ test('an agent tab\'s icon shows working, idle, done and unseen, then done and s
   await expect(dot).toHaveCSS('background-color', 'rgb(122, 90, 248)')
 
   await skiff.rpc('agent.giveBack', { id })
+  await expect(dot).toHaveCount(0)
+  await expect(tab).toHaveAttribute('aria-label', title)
+
+  await skiff.rpc('agent.takeOver', { id })
   await expect(dot).toHaveAttribute('data-state', 'idle')
   await expect(tab).toHaveAttribute('aria-label', `${title}, omp idle`)
   await expect(dot).toHaveCSS('background-color', 'rgb(122, 90, 248)')
   await expect(dot).toHaveCSS('animation-name', 'none')
 
-  await skiff.rpc('agent.finish', { tabId: id, agent: 'omp', summary: 'done' })
-  await expect(dot).toHaveAttribute('data-state', 'done')
-  await expect(dot).toHaveAttribute('data-unseen', '')
-  await expect(tab).toHaveAttribute('aria-label', `${title}, omp done`)
-  await expect(dot).toHaveCSS('background-color', 'rgb(47, 158, 91)')
-  const unseenRing = await dot.evaluate((el) => getComputedStyle(el).boxShadow)
-
-  // Looking at it clears the unseen ring; it keeps its dot for as long as it has an agent.
+  await skiff.rpc('agent.giveBack', { id })
   await skiff.rpc('tabs.activate', { id })
-  await expect(dot).not.toHaveAttribute('data-unseen', '')
-  await expect(dot).toHaveAttribute('data-state', 'done')
-  await expect(tab).toHaveAttribute('aria-label', `${title}, omp done`)
-  expect(await dot.evaluate((el) => getComputedStyle(el).boxShadow)).not.toBe(unseenRing)
+  await skiff.rpc('tabs.activate', { id: await createTab(skiff, '/two') })
+  await skiff.rpc('agent.finish', { tabId: id, agent: 'omp', summary: 'done' })
+  await expect.poll(async () => (await tabOf(skiff, id)).agentState).toBe('done')
+  await expect(dot).toHaveCount(0)
+  await expect(tab).toHaveAttribute('aria-label', title)
+  await expect(tab.locator('.buoy-unread')).toHaveCount(1)
+  await skiff.rpc('tabs.activate', { id })
+  await expect(tab.locator('.buoy-unread')).toHaveCount(0)
 })
 
 test('a working dot pulses, steady under reduced motion, and a tab an agent asks for shows a red dot with the words', async ({ skiff }) => {
@@ -159,12 +161,12 @@ test('a page whose title starts with an unread count marks its icon, favorites i
   // An icon carries one mark: the agent's dot and the speaker come before the notice.
   const marks = await buoy.evaluate(() => {
     const tab = { id: 'x', url: 'https://example.com', title: '(2) Chat', bucket: 'active' }
-    return [dockMark({ ...tab, agent: 'omp', agentState: 'idle' })?.className, dockMark({ ...tab, protections: { audible: true } })?.className, dockMark(tab)?.className]
+    return [dockMark({ ...tab, agent: 'omp', agentState: 'working' })?.className, dockMark({ ...tab, protections: { audible: true } })?.className, dockMark(tab)?.className]
   })
   expect(marks).toEqual(['agent-dot', 'speaker', 'buoy-unread'])
 })
 
-test('agent tabs of other spaces follow after a hairline, picking one switches to its space, and one that is done and seen is not shown', async ({ skiff }) => {
+test('agent tabs of other spaces follow after a hairline while their banner shows, and picking one switches to its space', async ({ skiff }) => {
   const first = (await skiff.state()).activeSpaceId
   const agentTab = await createTab(skiff, '/one?far', { agent: 'omp' })
   const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
@@ -179,14 +181,13 @@ test('agent tabs of other spaces follow after a hairline, picking one switches t
   // A hairline between favorites and open tabs, and another before the agent tabs of other spaces.
   expect(await buoy.locator('#buoy-dock').evaluate((box) => [...box.children].map((el) => (el.classList.contains('buoy-sep') ? '|' : el.dataset.tabId)))).toEqual([fav, '|', mine, '|', agentTab])
 
-  await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'omp', summary: 'done' })
-  await expect(icon(buoy, agentTab).locator('.agent-dot')).toHaveAttribute('data-unseen', '')
   await icon(buoy, agentTab).click()
   await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(first)
   await expect.poll(async () => (await skiff.state()).activeTabBySpace[first]).toBe(agentTab)
-  // Seen and done, it is only in its own space's row of tabs, and the other space's pill no longer lists it.
-  await expect.poll(async () => (await tabOf(skiff, agentTab)).agentUnseen).toBeUndefined()
+  // Finished, it is archived, and the other space's pill no longer lists it.
   await skiff.rpc('spaces.activate', { id: second })
+  await expect.poll(ids).toEqual([fav, mine, agentTab])
+  await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'omp', summary: 'done' })
   await expect.poll(ids).toEqual([fav, mine])
   expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(1)
 })
@@ -294,37 +295,28 @@ test('an agent tab on the host of one favorite rides on its icon: colour, the ag
   await expect(site).toHaveAttribute('aria-current', 'true')
   expect((await tabOf(skiff, fav)).lifecycle).toBeUndefined()
 
-  // Finished while another tab is in front: done, unseen, and the click still brings the agent's tab.
+  // Finished, the agent tab is archived and the favorite goes back to its own look.
   await skiff.rpc('tabs.activate', { id: other })
   await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'bb', summary: 'done' })
-  await expect(dot).toHaveAttribute('data-state', 'done')
-  await expect(dot).toHaveAttribute('data-unseen', '')
-  await expect(site).toHaveAttribute('aria-label', 'Fixture reading, bb done')
-  await expect(site).not.toHaveClass(/closed/)
-  await site.click()
-  await expect.poll(() => active(skiff)).toBe(agentTab)
-  await expect(dot).not.toHaveAttribute('data-unseen', '')
-  expect((await tabOf(skiff, fav)).lifecycle).toBeUndefined()
-
-  // Its tab closed, the favorite goes back to its own look.
-  await skiff.rpc('tabs.close', { id: agentTab })
   await expect(site).toHaveClass(/closed/)
   await expect(site.locator('.agent-dot')).toHaveCount(0)
   await expect(site).not.toHaveAttribute('data-agent-tab-id', /.+/)
   await expect(site).toHaveAttribute('aria-label', 'Fixture reading')
 })
 
-test('when the agent tab is done and seen a click on the favorite goes to the favorite', async ({ skiff }) => {
+test('when the agent tab is finished and stays as a done tab, the favorite is just a favorite and its click goes there', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const fav = await closedFavorite(skiff, '/one?fav')
   const other = await createTab(skiff, '/two')
   const agentTab = await createTab(skiff, '/one?agent', { agent: 'bb' })
   const buoy = await skiff.bar()
   const site = icon(buoy, fav)
+  await expect(site).toHaveAttribute('data-agent-tab-id', agentTab)
   await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'bb', summary: 'done' })
   await skiff.rpc('tabs.activate', { id: agentTab })
   await skiff.rpc('tabs.activate', { id: other })
-  await expect(site.locator('.agent-dot')).toHaveAttribute('data-state', 'done')
-  await expect(site.locator('.agent-dot')).not.toHaveAttribute('data-unseen', '')
+  await expect(site).not.toHaveAttribute('data-agent-tab-id', /.+/)
+  await expect(site.locator('.agent-dot')).toHaveCount(0)
   await site.click()
   await expect.poll(() => active(skiff)).toBe(fav)
   await expect.poll(async () => (await tabOf(skiff, fav)).lifecycle).toBe('live')
@@ -334,10 +326,11 @@ test('when the agent tab is done and seen a click on the favorite goes to the fa
 test('with several agent tabs on one favorite the most urgent one is the mark, the words and the click', async ({ skiff }) => {
   const fav = await closedFavorite(skiff, '/one?fav')
   const other = await createTab(skiff, '/two')
-  const finished = await createTab(skiff, '/one?a', { agent: 'omp' })
+  const taken = await createTab(skiff, '/one?a', { agent: 'omp' })
   const working = await createTab(skiff, '/one?b', { agent: 'bb' })
+  await skiff.rpc('agent.giveBack', { id: taken })
+  await skiff.rpc('agent.takeOver', { id: taken })
   await skiff.rpc('tabs.activate', { id: other })
-  await skiff.rpc('agent.finish', { tabId: finished, agent: 'omp', summary: 'done' })
   const buoy = await skiff.bar()
   const site = icon(buoy, fav)
   await expect(site).toHaveAttribute('data-agent-tab-id', working)
@@ -348,9 +341,8 @@ test('with several agent tabs on one favorite the most urgent one is the mark, t
   await expect.poll(() => active(skiff)).toBe(working)
 
   await skiff.rpc('tabs.close', { id: working })
-  await expect(site).toHaveAttribute('data-agent-tab-id', finished)
-  await expect(site).toHaveAttribute('aria-label', 'Fixture reading, omp done')
-  await expect(site.locator('.agent-dot')).toHaveAttribute('data-unseen', '')
+  await expect(site).toHaveAttribute('data-agent-tab-id', taken)
+  await expect(site).toHaveAttribute('aria-label', 'Fixture reading, omp idle')
 })
 
 test('an agent tab keeps its own icon when two favorites share its host or when its host is another', async ({ skiff }) => {

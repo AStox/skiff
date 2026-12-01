@@ -45,7 +45,7 @@ function render() {
   document.documentElement.classList.toggle('tiled', Boolean(tab.desk?.tiled))
   const title = earTitle(tab)
   const host = earHost(tab)
-  const key = JSON.stringify([title, tab.favicon, tab.url, tab.agent, tab.agentState])
+  const key = JSON.stringify([title, tab.favicon, tab.url, agentNameOf(tab), tab.agentState])
   if (key !== painted) {
     painted = key
     $('ear').title = host ? tab.url : title
