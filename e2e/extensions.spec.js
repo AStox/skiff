@@ -231,6 +231,23 @@ test.describe('the panel', () => {
     await expect.poll(() => popupView(skiff)).toBeNull()
   })
 
+  test('typing the start of a word of its name suggests it, and Enter opens its panel', async ({ skiff }) => {
+    const card = await skiff.card()
+    await expect(card.locator('#palette-input')).toBeFocused()
+    await card.keyboard.type('xten')
+    await expect(card.locator('#palette-results [role="option"] .label').filter({ hasText: expected.name })).toHaveCount(0)
+    await card.locator('#palette-input').fill('')
+    await card.keyboard.type('test ext')
+    const row = card.locator('#palette-results [role="option"]').first()
+    await expect(row.locator('.label')).toHaveText(expected.name)
+    await expect(row.locator('.when')).toHaveText('Open panel')
+    await expect.poll(() => row.locator('img.extension-icon').evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+    await card.keyboard.press('Enter')
+    await panelIs(card, true)
+    await expect(card.locator('#ext-name')).toHaveText(expected.name)
+    await viewOnBody(skiff, card)
+  })
+
   test('it stays open through a real click on a page and on the popup, takes keys, and closes on Escape', async ({ skiff }) => {
     await page.evaluate(() => addEventListener('mousedown', () => { document.documentElement.dataset.clicked = 'yes' }))
     const card = await openPanel(skiff)

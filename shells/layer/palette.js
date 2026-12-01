@@ -78,6 +78,11 @@ function paletteRows() {
     const site = siteOf(completion)
     rows.push({ label: completion, note: site && `Tab to search ${site.name}`, hint, icon: 'globe', site, complete: true, pick: () => openUrl(completion) })
   }
+  // An extension is found by the start of any word of its name, and opens as the card's panel.
+  for (const entry of ui.extensions) {
+    if (!entry.id || !entry.popup || !` ${entry.name.toLowerCase()}`.includes(` ${q}`)) continue
+    rows.push({ label: entry.name, note: 'Extension', hint: 'Open panel', extension: entry, pick: () => { openExtension(entry.id); return STAY } })
+  }
   const privateLabel = incognito ? 'Close Incognito' : 'Open Incognito'
   if (q.length > 1 && (privateLabel.toLowerCase().includes(q) || 'private'.startsWith(q))) rows.push({ label: privateLabel, hint: 'Space', icon: 'incognito', pick: async () => (await skiff.call('incognito.toggle')) && STAY })
   for (const t of tabs) {
@@ -108,7 +113,7 @@ function drawPalette() {
   $('palette-results').replaceChildren(...palette.rows.map((row, i) => h('li', {
     id: `palette-${i}`, role: 'option', class: i === palette.selected ? 'pick' : null, 'aria-selected': String(i === palette.selected), 'data-ask': row.ask,
     onmousedown: (event) => event.preventDefault(), onclick: () => pickRow(row)
-  }, row.tab ? favicon(row.tab) : icon(row.icon),
+  }, row.tab ? favicon(row.tab) : row.extension ? extensionMark(row.extension) : icon(row.icon),
     h('span', { class: 'palette-label' }, h('span', { class: 'label' }, row.label),
       (row.host || row.note) && h('small', {}, row.host && h('span', { class: 'mono' }, row.host), row.host && row.note && ' · ', row.note)),
     h('span', { class: 'when' }, row.hint))))

@@ -547,6 +547,8 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #palette-results .icon { justify-self: center; color: var(--soft); }
 #palette-results .favicon { width: 22px; height: 22px; border-radius: 5px; }
 #palette-results .favicon.letter { font-size: 12px; }
+#palette-results .extension-icon { width: 22px; height: 22px; object-fit: contain; }
+#palette-results .extension-letter { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 5px; background: var(--hover); }
 .palette-label { display: grid; flex: 1; min-width: 0; }
 .palette-label .label { font-weight: 500; line-height: 16px; }
 .palette-label small { overflow: hidden; margin-top: 1px; color: var(--soft); font-size: 11px; line-height: 14px; text-overflow: ellipsis; white-space: nowrap; }
