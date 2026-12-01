@@ -68,6 +68,36 @@ test('tabs belong to the desktop they open on, the desk shows only that desktop\
   expect((await skiff.state()).desktops.current).toBe(3)
 })
 
+test('a favorite closed on one desktop stays closed after a visit to the other, and each desktop keeps a window active', async ({ skiff }) => {
+  const favorite = async (path) => {
+    const { id } = await skiff.rpc('tabs.create', { url: `${skiff.origin}${path}` })
+    await skiff.rpc('tabs.setFavorite', { id, favorite: true })
+    return id
+  }
+  const active = async () => { const state = await skiff.state(); return state.activeTabBySpace[state.activeSpaceId] }
+  const x = await favorite('/x')
+  const top = await favorite('/top')
+  await switchTo(skiff, 1)
+  const inbox = await favorite('/inbox')
+  await switchTo(skiff, 3)
+  await skiff.rpc('tabs.activate', { id: x })
+  await expect.poll(() => pages(skiff)).toEqual(['/top', '/x'])
+  await skiff.shortcut('CmdOrCtrl+W')
+  await expect.poll(() => pages(skiff)).toEqual(['/top'])
+
+  // Desktop 2: its window is the active tab without a click.
+  await switchTo(skiff, 1)
+  await expect.poll(active).toBe(inbox)
+  await skiff.rpc('tabs.activate', { id: inbox })
+
+  // Back on Desktop 1 the closed favorite was the last one used there, and it stays closed.
+  await switchTo(skiff, 3)
+  await expect.poll(active).toBe(top)
+  expect(await pages(skiff)).toEqual(['/top'])
+  expect(await pagesOn(skiff, 1)).toEqual(['/inbox'])
+  expect((await byPath(skiff))['/x'].desk.hidden).toBe(true)
+})
+
 test('the tab list and exposé show the space\'s tabs of every desktop under their desktop, and picking one from the other desktop moves it here', async ({ skiff }) => {
   const one = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })).id
   const two = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two` })).id

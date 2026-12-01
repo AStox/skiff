@@ -100,6 +100,41 @@ test('a desktop change shows the latest tab of the space on that desktop, or non
   assert.equal(S.activeTab({ ...s, activeSpaceId: s.spaces[0].id }).id, d.id)
 })
 
+test('a desktop change never brings back a closed favorite', () => {
+  const s = two()
+  const fav = (url, now) => S.setFavorite(s, { id: S.createTab(s, { url }, now).id, favorite: true }, now)
+  const x = fav('https://x.example', 1)
+  const top = fav('https://top.example', 2)
+  S.setDesktops(s, TWO(1), 3)
+  const inbox = fav('https://inbox.example', 4)
+  S.setDesktops(s, TWO(3), 5)
+  S.activateTab(s, { id: x.id }, 6)
+  assert.deepEqual(S.closeTab(s, {}, 7), { unloaded: x.id })
+  assert.equal(S.activeTab(s), undefined)
+  S.setDesktops(s, TWO(1), 8)
+  assert.equal(S.activeTab(s).id, inbox.id, 'the window showing on the desktop arrived at is active without a click')
+  S.activateTab(s, { id: inbox.id }, 9)
+  S.setDesktops(s, TWO(3), 10)
+  assert.equal(S.activeTab(s).id, top.id, 'x was used last on this desktop, but it is closed')
+  assert.deepEqual(ids(S.shownTabs(s)), [top.id])
+  // Reading the same desktop again, as every window focus does, picks nothing for a space left with no active tab.
+  S.closeTab(s, {}, 11)
+  S.setDesktops(s, TWO(3), 12)
+  assert.equal(S.activeTab(s), undefined)
+})
+
+test('a visit to a desktop with none of the space\'s tabs leaves the tab active where it was', () => {
+  const s = two()
+  const a = S.createTab(s, { url: 'https://a.example' }, 1)
+  const b = S.createTab(s, { url: 'https://b.example' }, 2)
+  S.activateTab(s, { id: a.id }, 3)
+  S.setDesktops(s, TWO(1), 4)
+  assert.equal(S.activeTab(s), undefined)
+  S.setDesktops(s, TWO(3), 5)
+  assert.equal(S.activeTab(s).id, a.id)
+  assert.deepEqual(ids(S.shownTabs(s)), [b.id, a.id])
+})
+
 test('picking a tab from another desktop moves it to the current one', () => {
   const s = two()
   const a = S.createTab(s, { url: 'https://a.example' }, 1)

@@ -1341,19 +1341,21 @@ function defaultDesk(s, tab) {
   return { x: Math.round((width - w) / 2) + 28 * n, y: Math.round((height - h) / 2) + 28 * n, width: w, height: h }
 }
 
-// Adopt the desktop list {current, list} (null where there is none): a tab on a desktop that no longer exists joins the current one, and a space whose active tab is on another desktop shows the latest one here, or none.
+// Adopt the desktop list {current, list} (null where there is none): a tab on a desktop that no longer exists joins the current one, and a space whose active tab is on another desktop, or that comes to a new desktop with none, shows the latest one here, or none.
 function setDesktops(s, info, now) {
   if (!info?.list?.length) {
     delete s.desktops
     return
   }
+  const moved = s.desktops && s.desktops.current !== info.current
   s.desktops = { current: info.current, list: info.list.map(({ id, number }) => ({ id, number })) }
   for (const tab of s.tabs) if (!s.desktops.list.some((d) => d.id === tab.desktopId)) tab.desktopId = info.current
-  for (const [spaceId, id] of Object.entries(s.activeTabBySpace)) {
-    const active = s.tabs.find((t) => t.id === id)
-    if (!active || onDesktop(s, active)) continue
-    active.lastActiveAt = now
-    const next = s.tabs.filter((t) => t.spaceId === spaceId && !t.userPeek && onDesktop(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
+  for (const { id: spaceId } of s.spaces) {
+    const active = findTab(s, s.activeTabBySpace[spaceId])
+    if (active ? onDesktop(s, active) : !moved) continue
+    if (active) active.lastActiveAt = now
+    // Only a window that is showing: a closed favorite or an agent's hidden tab would open by being picked.
+    const next = s.tabs.filter((t) => t.spaceId === spaceId && !t.userPeek && onDesktop(s, t) && isShown(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
     if (next) s.activeTabBySpace[spaceId] = next.id
     else delete s.activeTabBySpace[spaceId]
   }
