@@ -296,6 +296,22 @@ test('iframe permissions never inherit the top-level grant and opaque origins fa
   assert.equal(session.check(wc, 'notifications', 'https://example.test'), false)
 })
 
+test('extension pages may write the clipboard but get nothing else and store nothing', async (t) => {
+  const f = fixture(t), session = new FakeSession(), wc = new FakeContents('chrome-extension://abcdef/popup.html')
+  f.manager.attachSession(session, 'persist:main')
+  assert.equal(await request(session, wc, 'clipboard-sanitized-write'), true)
+  assert.equal(session.check(wc, 'clipboard-sanitized-write', 'chrome-extension://abcdef'), true)
+  assert.equal(session.check(wc, 'clipboard-sanitized-write', 'chrome-extension://abcdef/', { requestingUrl: 'chrome-extension://abcdef/popup.html' }), true)
+  let asked = false
+  f.dialog.showMessageBox = async () => { asked = true; return { response: 3 } }
+  for (const permission of ['clipboard-read', 'geolocation', 'notifications']) {
+    assert.equal(await request(session, wc, permission), false)
+    assert.equal(session.check(wc, permission, 'chrome-extension://abcdef'), false)
+  }
+  assert.equal(asked, false)
+  assert.equal((await f.call('permissions.list')).entries.length, 0)
+})
+
 test('iframe navigation invalidates its pending native permission prompt', async (t) => {
   const f = fixture(t), session = new FakeSession(), wc = new FakeContents()
   let answer

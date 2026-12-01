@@ -252,6 +252,14 @@ test.describe('the panel', () => {
     await expect.poll(() => popup.evaluate(() => document.documentElement.dataset.pressed)).toBe('yes')
     await panelIs(card, true)
 
+    // A wallet copies an address the way Rabby does, with the async clipboard API from a click.
+    await skiff.app.evaluate(({ clipboard }) => clipboard.writeText('before'))
+    await popup.evaluate(() => { document.getElementById('open-options').addEventListener('click', () => navigator.clipboard.writeText('0xC0FFEE').then(() => { document.documentElement.dataset.copied = 'yes' }, (e) => { document.documentElement.dataset.copied = e.message })) })
+    pointer({ x: host.x + view.x + button.x + 20, y: host.y + view.y + button.y + 5, click: true, raise: host.xid })
+    await expect.poll(() => popup.evaluate(() => document.documentElement.dataset.copied)).toBe('yes')
+    expect(await skiff.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('0xC0FFEE')
+    await panelIs(card, true)
+
     await sendKey(skiff, 'A')
     await expect(popup.locator('#keys')).toContainText('a')
     await panelIs(card, true)
