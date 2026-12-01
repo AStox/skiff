@@ -662,7 +662,14 @@ function pushAi(name, data) {
     }
     const was = chatStatus.get(data.id)
     chatStatus.set(data.id, data.status)
-    if (was === 'running' && !loading) finishDriven(data.id, data.agent)
+    if (was === 'running' && !loading) {
+      // A note for the user's take over or give back is the agent's next turn; its tabs are finished when that one ends.
+      if (chatNotes.has(data.id) && data.status === 'ready') sendNotes(data.id)
+      else {
+        chatNotes.delete(data.id)
+        finishDriven(data.id, data.agent)
+      }
+    }
     const view = views.get(data.tabId)
     if (view && chatViews.has(view)) sendEvent(view.webContents, 'chat', data)
   } else {
@@ -1632,7 +1639,7 @@ def('tabs.create', '{url, spaceId?, parentId?, activate?, agent?, intent?}', "Op
   const intent = p.intent === true && !context.accessContext && p.agent === undefined ? { text: p.url.trim(), sent: 'search', at: Date.now() } : undefined
   const tab = mutate(S.createTab)({ ...p, url, intent })
   const chat = context.accessContext && access.sessionOf(context.accessContext)
-  if (tab.agent && chat) driven.set(chat, (driven.get(chat) || new Set()).add(tab.id))
+  if (tab.agent && chat) drove(chat, tab.id)
   if (p.agent === undefined) return tab
   // The agent gets the page it opened, never a blank one: the view's first load starts after the view exists, and landing() covers that.
   const loaded = await agentBrowser.landing(tab.id)
@@ -1650,6 +1657,7 @@ def('tabs.reroute', '{id}', "Close a tab opened from the command bar (its intent
 })
 function closeTabNow(p) {
   const result = S.closeTab(state, p, Date.now())
+  if (result.archived || result.closed) tabChat.delete(result.archived || result.closed)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
   changed()
   return result
@@ -1762,7 +1770,7 @@ const settingsActions = {
   }
 }
 
-def('settings.set', '{autoArchiveHours?, searchUrl?, shortcuts?, globalShortcuts?, ai?, browserIdentity?}', 'Change settings; browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; compatible is the default. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
+def('settings.set', '{autoArchiveHours?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, browserIdentity?}', 'Change settings; browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; compatible is the default. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
   for (const map of [p.shortcuts, p.globalShortcuts]) {
     for (const s of Object.values(S.isObject(map) ? map : {})) {
       if (!registry.has(s?.method)) throw S.err('bad_params', `Unknown method in shortcuts: ${s?.method}`)
@@ -2014,6 +2022,12 @@ command('tabs.list', 'List normal browser tabs', {}, [], () => {
 // Agents drive tabs through these. Every call names its agent, and S.agentCall holds the one rule for the owner CLI and scoped grants alike:
 // an agent drives only a tab it opened (tabs.create {agent}) or was handed, and never one the user took over. The page work is src/agent-browser.js.
 const driven = new Map()
+// Which chat's agent a tab belongs to; unlike driven it outlives the turn, so a note about the tab still finds the chat.
+const tabChat = new Map()
+const drove = (chat, id) => {
+  driven.set(chat, (driven.get(chat) || new Set()).add(id))
+  tabChat.set(id, chat)
+}
 const requests = new Map()
 const agentProp = { type: 'string', minLength: 1, maxLength: 40 }
 const tabProps = { tabId: string, id: string, agent: agentProp }
@@ -2024,13 +2038,20 @@ function agentGuard(p, context) {
   const steady = before?.agentState === 'working' && !before.agentUnseen
   const tab = S.agentCall(state, p, Date.now())
   const chat = context.accessContext && access.sessionOf(context.accessContext)
-  if (chat) driven.set(chat, (driven.get(chat) || new Set()).add(tab.id))
+  if (chat) drove(chat, tab.id)
   if (!steady) changed()
   context.signal?.throwIfAborted()
   return tab
 }
 
-const drive = (run) => async (p, context) => run(agentGuard(p, context).id, p)
+const drive = (run) => async (p, context) => {
+  const id = agentGuard(p, context).id
+  const result = await run(id, p)
+  const notice = tabNotes.get(id)
+  if (notice === undefined || !S.isObject(result)) return result
+  tabNotes.delete(id)
+  return { ...result, notice }
+}
 
 // The page an agent opened or navigated to, as its first outline (the whole one, and the base of the next answer's comparison).
 async function outlineOf(id) {
@@ -2046,6 +2067,49 @@ function answerRequest(id) {
   asked.resolve({ allowed: S.findTab(state, id)?.agent === asked.agent, agent: asked.agent })
 }
 
+// The agent is done with a tab: archived (the setting, unless the user holds it), released to the user if it was theirs, else shown done. Returns what happened.
+function finishTab(p) {
+  const id = S.getTab(state, p.tabId ?? p.id).id
+  const end = S.agentEnd(state, S.findTab(state, id))
+  S.agentFinish(state, p, Date.now(), looking(id))
+  agentBrowser.release(id)
+  if (end === 'archive') {
+    const result = closeTabNow({ id })
+    if (result.unloaded) S.releaseAgent(S.findTab(state, id))
+  }
+  if (end !== 'done') tabChat.delete(id)
+  changed()
+  return end
+}
+
+// What the user did to a tab, said to its agent: a Skiff chat gets it as a message (now, or as its next turn if one is running); another agent gets it on its next call on the tab.
+const tabNotes = new Map()
+function tellAgent(tab, text) {
+  const chat = tabChat.get(tab.id)
+  pushAi('agent-note', { tabId: tab.id, agent: tab.agent, text })
+  if (!chat) return void tabNotes.set(tab.id, text)
+  const notes = chatNotes.get(chat) || new Map()
+  notes.set(tab.id, text)
+  chatNotes.set(chat, notes)
+  if (chatStatus.get(chat) !== 'running') sendNotes(chat)
+}
+const chatNotes = new Map()
+function sendNotes(chat) {
+  const notes = chatNotes.get(chat)
+  const text = [...notes.values()].join('\n')
+  chatNotes.delete(chat)
+  try {
+    ai.prompt({ chatId: chat, text })
+    // The follow-up turn finishes these tabs as usual.
+    for (const id of notes.keys()) drove(chat, id)
+    // The chat pushes its status after a delay, and a short follow-up can end before the push: the turn end must still find it running.
+    chatStatus.set(chat, 'running')
+  } catch (e) {
+    console.error(e)
+  }
+}
+const tabLabel = (tab) => `${tab.title || tab.url} (${tab.id})`
+
 function finishDriven(chatId, agent) {
   const ids = driven.get(chatId)
   driven.delete(chatId)
@@ -2053,8 +2117,7 @@ function finishDriven(chatId, agent) {
   for (const id of ids || []) {
     const tab = S.findTab(state, id)
     if (tab?.agent !== agent || tab.agentState === 'done') continue
-    S.agentFinish(state, { id, agent }, Date.now(), looking(id))
-    agentBrowser.release(id)
+    finishTab({ id, agent })
     finished = true
   }
   if (finished) changed()
@@ -2107,11 +2170,10 @@ command('tabs.steps', 'An agent runs up to 20 steps on a tab in one call, each {
   const notRun = failed ? plan.slice(failed.step).map((step) => step.name) : []
   return { ...(failed && { failed }), ...(notRun.length && { notRun }), results }
 })
-command('agent.finish', 'An agent is done with a tab: it shows as done, with an unseen mark until the user looks at it; summary is one line for the user. The tab stays the agent\'s. A Skiff chat finishes the tabs it drove when its turn ends', { ...tabProps, summary: string }, ['agent'], (p) => {
-  const tab = S.agentFinish(state, p, Date.now(), looking(p.tabId ?? p.id))
-  agentBrowser.release(tab.id)
-  changed()
-  return { tabId: tab.id, state: tab.agentState }
+command('agent.finish', 'An agent is done with a tab: with agentAutoArchive on (the default) the tab it opened goes to the archive, and a tab the user handed to it is released back to them as an ordinary tab; otherwise, or when the user took the tab over, it shows as done with an unseen mark until the user looks at it, and stays the agent\'s. summary is one line for the user, kept only on a done tab. A Skiff chat finishes the tabs it drove when its turn ends', { ...tabProps, summary: string }, ['agent'], (p) => {
+  const id = S.getTab(state, p.tabId ?? p.id).id
+  const end = finishTab(p)
+  return { tabId: id, state: { archive: 'archived', release: 'released' }[end] || S.findTab(state, id).agentState }
 })
 command('agent.requestTab', 'An agent asks to use a tab it did not open: the tab shows an Allow and Deny strip, and this resolves {allowed, agent} once the user answers (or {allowed: true} at once for a tab the agent already has)', tabProps, ['agent'], async (p, context) => {
   const { tab, granted } = S.agentRequest(state, { ...p, id: p.tabId ?? p.id })
@@ -2135,8 +2197,16 @@ command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive i
   answerRequest(tab.id)
   return { tabId: tab.id, agent: tab.agent }
 })
-command('agent.takeOver', 'The user takes control of a tab an agent is using: the control layer goes, and the agent\'s next call on it fails with user_has_control', ids, ['id'], (p) => ({ tabId: mutate(S.takeOver)(p).id, control: 'user' }))
-command('agent.giveBack', 'The user gives a tab back to its agent', ids, ['id'], (p) => ({ tabId: mutate(S.giveBack)(p).id, control: 'agent' }))
+command('agent.takeOver', 'The user takes control of a tab an agent is using: the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat', ids, ['id'], (p) => {
+  const tab = mutate(S.takeOver)(p)
+  tellAgent(tab, `The user took over tab ${tabLabel(tab)}. Stop using it until they give it back.`)
+  return { tabId: tab.id, control: 'user' }
+})
+command('agent.giveBack', 'The user gives a tab back to its agent: a Skiff chat agent is told in the chat, another one in the notice of its next call on the tab', ids, ['id'], (p) => {
+  const tab = mutate(S.giveBack)(p)
+  tellAgent(tab, `The user gave tab ${tabLabel(tab)} back to you. You can continue.`)
+  return { tabId: tab.id, control: 'agent' }
+})
 command('profiles.list', 'List browsing profiles', {}, [], () => state.profiles)
 command('links.rules', 'List external link routing rules', {}, [], () => state.linkRules)
 command('links.route', 'Resolve an external link profile', { url: string }, ['url'], (p) => S.routeLink(state, p))

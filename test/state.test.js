@@ -1227,6 +1227,7 @@ test('a request for a tab waits for an answer: allow hands it over, deny drops i
 
 test('a finished agent tab is unseen until it is shown; a tab with no call for two minutes is idle; handed tabs are saved with their agent', () => {
   const s = S.load()
+  s.settings.agentAutoArchive = false
   const first = S.createTab(s, { url: 'first.example' }, 1)
   const agent = S.createTab(s, { url: 'agent.example', agent: 'bb' }, 2)
   S.agentFinish(s, { agent: 'bb', tabId: agent.id, summary: '  all done  ' }, 3)
@@ -1242,6 +1243,25 @@ test('a finished agent tab is unseen until it is shown; a tab with no call for t
   S.handToAgent(s, { id: first.id, agent: 'bb' }, 6)
   const back = S.load(JSON.parse(JSON.stringify(S.persistable(s))))
   assert.deepEqual(back.tabs.map((t) => [t.id, t.agent, t.agentState]), [[first.id, 'bb', 'idle'], [agent.id, 'bb', 'idle']])
+  assert.deepEqual(back.tabs.map((t) => t.agentHanded), [true, undefined])
+})
+
+test('finishing: an opened tab is archived, a handed one released, a taken-over one or any with the setting off shows done', () => {
+  const s = S.load()
+  const opened = S.createTab(s, { url: 'opened.example', agent: 'bb' }, 1)
+  const handed = S.createTab(s, { url: 'handed.example' }, 2)
+  S.handToAgent(s, { id: handed.id, agent: 'bb' }, 3)
+  const taken = S.createTab(s, { url: 'taken.example', agent: 'bb' }, 4)
+  S.takeOver(s, { id: taken.id }, 5)
+  assert.deepEqual([opened, handed, taken].map((t) => S.agentEnd(s, t)), ['archive', 'release', 'done'])
+  assert.deepEqual(S.agentFinish(s, { agent: 'bb', tabId: handed.id, summary: 'x' }, 6), handed)
+  assert.deepEqual([handed.agent, handed.agentHanded, handed.agentState, handed.agentUnseen, handed.agentSummary, handed.agentControl], [undefined, undefined, undefined, undefined, undefined, undefined])
+  S.agentFinish(s, { agent: 'bb', tabId: taken.id }, 7)
+  assert.deepEqual([taken.agentState, taken.agentUnseen], ['done', true])
+  s.settings.agentAutoArchive = false
+  assert.equal(S.agentEnd(s, opened), 'done')
+  assert.equal(S.load().settings.agentAutoArchive, true)
+  assert.throws(() => S.setSettings(s, { agentAutoArchive: 'no' }), { code: 'bad_params' })
 })
 
 test('closing the active tab never lands on an agent tab, and an agent tab without a window stays off the desk', () => {

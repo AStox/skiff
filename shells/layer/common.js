@@ -104,9 +104,11 @@ function favicon(tab, fallback = h('span', { class: 'favicon letter', 'aria-hidd
 
 const tabCount = (n) => `${n} ${n === 1 ? 'tab' : 'tabs'}`
 
-// A tab an agent drives or asks for: the agent's name and a dot, pulsing while it works, steady while it waits or asks, green when it is done.
+// A tab carries agent marks (name, dot, working ring) only while its control banner shows: an agent asks for it, the user took it over, or the agent works in it. Mirrors controlMode in src/main.js.
+// The mark is the agent's name and a dot, pulsing while it works, steady while it waits or asks.
 const AGENT_STATES = { working: 'working', idle: 'waiting', done: 'done', asking: 'asking for this tab' }
-const agentNameOf = (tab) => tab.agentRequest?.agent || tab.agent
+const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState === 'working')))
+const agentNameOf = (tab) => (agentMarked(tab) ? tab.agentRequest?.agent || tab.agent : '')
 function agentDot(tab) {
   const name = agentNameOf(tab)
   if (!name) return null

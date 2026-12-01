@@ -294,6 +294,37 @@ test('agent mode picks the model, effort and page with the keyboard and remember
   await expect.poll(() => skiff.barOpen()).toBe(false)
 })
 
+test('taking a tab over while the chat agent works tells it in the chat once the turn ends, and its tabs are finished after that follow-up', async ({ skiff }) => {
+  await connect(skiff)
+  const page = await fixturePage(skiff)
+  const grant = await skiff.rpc('grants.issue', { owner: 'Fake', spaceIds: [page.spaceId], mutate: true, commands: ['tabs.create'] })
+  await skiff.rpc('grants.select', { id: grant.id })
+  const { chatId } = await skiff.rpc('ai.ask', { text: 'hello' })
+  await settled(skiff, chatId)
+  const target = `${skiff.origin}/opened`
+  await skiff.rpc('ai.prompt', { chatId, text: `open ${target} slow` })
+  await expect.poll(async () => (await chatState(skiff, chatId)).permission?.id).toBeTruthy()
+  await skiff.rpc('ai.permit', { chatId, optionId: 'allow' })
+  let opened
+  await expect.poll(async () => {
+    opened = (await skiff.state()).tabs.find((t) => t.url === target)
+    return opened?.agent
+  }).toBe('Fake')
+  await skiff.rpc('agent.takeOver', { id: opened.id })
+  expect((await chatState(skiff, chatId)).status).toBe('running')
+  await skiff.rpc('agent.giveBack', { id: opened.id })
+  await skiff.rpc('agent.takeOver', { id: opened.id })
+  await expect.poll(async () => (await chatState(skiff, chatId)).turns.filter((turn) => turn.kind === 'user').map((turn) => turn.text), { timeout: 20000 }).toEqual(['hello', `open ${target} slow`, expect.stringMatching(/^The user took over tab .*\(t[0-9a-f]+\)\. Stop using it until they give it back\.$/)])
+  await settled(skiff, chatId)
+  // The user holds it, so the end of the follow-up turn leaves it done instead of archiving it.
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === opened.id)).toMatchObject({ agentControl: 'user', agentState: 'done' })
+  // The turn is over, yet the chat still knows the tab: giving it back wakes the agent with a new turn, which finishes the tab as usual.
+  await skiff.rpc('agent.giveBack', { id: opened.id })
+  await expect.poll(async () => (await chatState(skiff, chatId)).turns.filter((turn) => turn.kind === 'user').map((turn) => turn.text).at(-1), { timeout: 20000 }).toMatch(/^The user gave tab .*\(t[0-9a-f]+\) back to you\. You can continue\.$/)
+  await settled(skiff, chatId)
+  await expect.poll(async () => (await skiff.state()).archive.some((a) => a.id === opened.id)).toBe(true)
+})
+
 test('the chat tab takes follow-ups, effort changes, permission answers, Stop and a crash', async ({ skiff }) => {
   await connect(skiff)
   const browserPage = await fixturePage(skiff)
@@ -353,13 +384,10 @@ test('the chat tab takes follow-ups, effort changes, permission answers, Stop an
   await expect(tool).toHaveAttribute('data-status', 'completed')
   await expect(card).toBeHidden()
   await settled(skiff, chatId)
-  const opened = (await skiff.state()).tabs.find((t) => t.url === target)
-  expect(opened, 'The agent opened the tab through Skiff').toBeTruthy()
-  // It is the chat agent's own tab, and the end of the turn finishes it.
-  expect(opened).toMatchObject({ agent: 'Fake' })
-  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === opened.id)).toMatchObject({ agentState: 'done', agentUnseen: true })
+  // It was the chat agent's own tab, and the end of the turn finishes it into the archive.
+  await expect.poll(async () => (await skiff.state()).archive.some((a) => a.url === target), { message: 'The agent opened the tab through Skiff' }).toBe(true)
+  expect((await skiff.state()).tabs.some((t) => t.url === target)).toBe(false)
   const list = await skiff.card()
-  await expect(list.locator(`#list li.row[data-tab-id="${opened.id}"]`)).toBeVisible()
 
   await list.locator(`#list li.row[data-tab-id="${tab.id}"] .row-main`).click()
   await expect.poll(async () => { const s = await skiff.state(); return s.activeTabBySpace[s.activeSpaceId] }).toBe(tab.id)

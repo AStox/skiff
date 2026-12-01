@@ -135,6 +135,7 @@ test('an agent drives only a tab it opened or was handed, for the owner CLI and 
 })
 
 test('a call on a tab another debugger holds is refused with devtools_attached, and works once it lets go', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const tab = await formTab(skiff)
   const holder = (action) => skiff.app.evaluate(({ webContents }, [url, action]) => {
     const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)
@@ -236,6 +237,7 @@ test('while an agent works its page is locked: a person\'s clicks and keys are s
 })
 
 test('an agent tab shows working, then done with an unseen mark that viewing clears, and works again on its next call', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const tab = await formTab(skiff)
   const stateOf = () => skiff.state().then((s) => s.tabs.find((t) => t.id === tab.id))
   expect(await stateOf()).toMatchObject({ agentState: 'working', agentControl: 'agent' })
@@ -251,22 +253,58 @@ test('an agent tab shows working, then done with an unseen mark that viewing cle
   expect(await stateOf()).toMatchObject({ agentState: 'working' })
 })
 
-test('the pill marks an agent tab working, then done and unseen, and viewing the tab takes the unseen ring away', async ({ skiff }) => {
+test('finishing archives a tab the agent opened, releases one it was handed, and leaves a taken-over tab done; with the setting off it is done', async ({ skiff }) => {
+  const find = async (id) => (await skiff.state()).tabs.find((t) => t.id === id)
+  const opened = await formTab(skiff, 'bb')
+  expect(await agent(skiff, 'agent.finish', opened.id, { summary: 'filled the form' })).toMatchObject({ tabId: opened.id, state: 'archived' })
+  expect(await find(opened.id)).toBeUndefined()
+  const entry = (await skiff.state()).archive.find((a) => a.id === opened.id)
+  expect(entry).toBeDefined()
+  expect(entry.agent).toBeUndefined()
+
+  const user = await skiff.rpc('tabs.create', { url: href(skiff, '/article') })
+  await skiff.rpc('tabs.handToAgent', { id: user.id, agent: 'bb' })
+  expect(await agent(skiff, 'agent.finish', user.id)).toMatchObject({ state: 'released' })
+  const back = await find(user.id)
+  expect(back).toBeDefined()
+  expect([back.agent, back.agentState, back.agentUnseen]).toEqual([undefined, undefined, undefined])
+
+  const taken = await formTab(skiff, 'bb')
+  await skiff.rpc('agent.takeOver', { id: taken.id })
+  expect(await agent(skiff, 'agent.finish', taken.id)).toMatchObject({ state: 'done' })
+  expect(await find(taken.id)).toMatchObject({ agent: 'bb', agentState: 'done' })
+
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
+  const kept = await formTab(skiff, 'bb')
+  expect(await agent(skiff, 'agent.finish', kept.id)).toMatchObject({ state: 'done' })
+  expect(await find(kept.id)).toMatchObject({ agent: 'bb', agentState: 'done', agentUnseen: true })
+})
+
+test('take over and give back reach an agent outside Skiff: the error is take over, and the next call after give back carries a notice', async ({ skiff }) => {
+  const tab = await formTab(skiff, 'bb')
+  await skiff.rpc('agent.takeOver', { id: tab.id })
+  expect(await refused(agent(skiff, 'tabs.snapshot', tab.id))).toBe('user_has_control')
+  await skiff.rpc('agent.giveBack', { id: tab.id })
+  const first = await agent(skiff, 'tabs.snapshot', tab.id)
+  expect(first.notice).toMatch(/gave tab .* back to you/)
+  expect((await agent(skiff, 'tabs.snapshot', tab.id)).notice).toBeUndefined()
+})
+
+test('the pill marks an agent tab only while the agent works in it; once it is finished the tab is an ordinary unread one', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const tab = await formTab(skiff, 'bb')
   const buoy = await skiff.bar()
   const icon = buoy.locator(`.buoy-tab[data-tab-id="${tab.id}"]`)
-  const dot = icon.locator('.agent-dot')
-  await expect(dot).toHaveAttribute('data-state', 'working')
+  await expect(icon.locator('.agent-dot')).toHaveAttribute('data-state', 'working')
   await expect(icon).toHaveAttribute('aria-label', /, bb working$/)
 
   await agent(skiff, 'agent.finish', tab.id, { summary: 'done' })
-  await expect(dot).toHaveAttribute('data-state', 'done')
-  await expect(dot).toHaveAttribute('data-unseen', '')
-  await expect(icon).toHaveAttribute('aria-label', /, bb done$/)
+  await expect(icon.locator('.agent-dot')).toHaveCount(0)
+  await expect(icon.locator('.buoy-unread')).toHaveCount(1)
+  await expect(icon).not.toHaveAttribute('aria-label', /bb/)
   await icon.click()
   await expect.poll(async () => (await skiff.state()).activeTabBySpace[(await skiff.state()).activeSpaceId]).toBe(tab.id)
-  await expect(dot).toHaveAttribute('data-state', 'done')
-  await expect(dot).not.toHaveAttribute('data-unseen', '')
+  await expect(icon.locator('.buoy-unread')).toHaveCount(0)
   expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentUnseen).toBeUndefined()
 })
 
@@ -463,6 +501,7 @@ const failure = (promise) => promise.then(() => null, (e) => e.message)
 const closedPort = () => new Promise((resolve) => { const server = net.createServer(); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)) }) })
 
 test('a ref keeps naming its element while others come and go, and a removed element\'s ref fails as stale', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
   const tab = await formTab(skiff)
   const before = refs((await agent(skiff, 'tabs.snapshot', tab.id)).text)
   for (const name of ['Query', 'Notes', 'Run Query', 'Save', 'Add item', 'Temporary', 'Remove temporary', 'Read the article']) expect(before[name], name).toBeTruthy()

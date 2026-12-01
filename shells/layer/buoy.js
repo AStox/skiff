@@ -111,14 +111,14 @@ function renderDock(space, extra) {
   const tabs = mine.filter((t) => !t.favorite && !t.userPeek && (isPlain(t) || isOpen(t)))
   const carrier = new Map(tabs.flatMap((t) => {
     const host = hostOf(t.url)
-    const same = t.agent && host ? favs.filter((f) => hostOf(f.url) === host) : []
+    const same = agentMarked(t) && host ? favs.filter((f) => hostOf(f.url) === host) : []
     return same.length === 1 ? [[t, same[0]]] : []
   }))
   const item = (group) => (tab) => ({ tab, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
   const items = [
     ...favs.map(item(0)),
     ...tabs.filter((t) => !carrier.has(t)).map(item(1)),
-    ...state.spaces.filter((s) => s.id !== space.id).flatMap((s) => visibleTabs(state, s.id)).filter((t) => t.agentRequest || (t.agent && (t.agentState !== 'done' || t.agentUnseen))).map(item(2))
+    ...state.spaces.filter((s) => s.id !== space.id).flatMap((s) => visibleTabs(state, s.id)).filter(agentMarked).map(item(2))
   ]
   const key = JSON.stringify([items.map(({ tab: t, group, riders }) => [group, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, limit, extra])
   if (key === dockKey) return
@@ -130,7 +130,7 @@ function renderDock(space, extra) {
   const button = ({ tab, group, riders }) => {
     const rider = riders[0]
     const label = dockLabel(tab, rider)
-    const bring = rider && (agentStateOf(rider) !== 'done' || rider.agentUnseen)
+    const bring = Boolean(rider)
     const working = agentNameOf(rider || tab) && agentStateOf(rider || tab) === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
     return h('button', {

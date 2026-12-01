@@ -47,7 +47,7 @@ function render() {
   // Headings by space where there are two or more, and by desktop within a space where there are two or more desktops.
   const named = state.spaces.length > 1
   const desktops = state.desktops?.list.length > 1 ? state.desktops : null
-  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), t.agent, t.agentState, isShown(state, t), desktops && t.desktopId])]), state.activeSpaceId, active, desktops])
+  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), state.activeSpaceId, active, desktops])
   if (key !== drawn) {
     drawn = key
     const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
