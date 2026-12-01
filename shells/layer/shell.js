@@ -699,7 +699,7 @@ function skiffPage() {
   const mac = document.documentElement.classList.contains('mac')
   return [
     ui.extensions.length > 0 && [
-      h('p', { class: 'sr-only', id: 'extensions-help' }, `Built-in ones update themselves. None run in incognito. ${mac ? 'Cmd' : 'Ctrl'}+Shift+U opens the panel of the first one.`),
+      h('p', { class: 'sr-only', id: 'extensions-help' }, `Built-in ones update themselves. None run in incognito. A panel turns the command bar into the extension's popup; it stays open until you close it, press Escape or ${mac ? 'Cmd' : 'Ctrl'}+T. ${mac ? 'Cmd' : 'Ctrl'}+Shift+U opens the panel of the first one.`),
       h('ul', { id: 'extensions', 'aria-label': 'Extensions', 'aria-describedby': 'extensions-help' }, ui.extensions.map(extensionRow))
     ],
     quickOn('skiff').map(quickRow),
@@ -721,20 +721,14 @@ const settingsChips = (incognito) => SETTINGS_PAGES.filter(([key]) => !(incognit
   onclick: () => { Object.assign(ui, { page: key, expanded: '' }); renderPanel() }
 }, label))
 
-// Extension popups open beside the card.
-function openPopup(id) {
-  const { width: W } = deskSize(state)
-  const { x: left, y, width } = at
-  const x = left + width + GAP + POPUP_SIZE.width <= W ? left + width + GAP : Math.max(0, left - GAP - POPUP_SIZE.width)
-  call('extensions.popup', { id, bounds: { x, y, ...POPUP_SIZE } })
-}
-
-function extensionButton(entry) {
+function extensionMark(entry) {
   const letter = h('span', { class: 'extension-letter', 'aria-hidden': 'true' }, (entry.name[0] || '?').toUpperCase())
   const img = entry.icon && h('img', { class: 'extension-icon', src: entry.icon, alt: '', draggable: 'false' })
   if (img) img.decode().then(() => draws(img), () => false).then((shown) => shown || img.replaceWith(letter))
-  return h('button', { class: 'icon-btn', type: 'button', title: entry.name, 'aria-label': entry.name, 'data-extension-id': entry.id, onclick: () => openPopup(entry.id) }, img || letter)
+  return img || letter
 }
+
+const extensionButton = (entry) => h('button', { class: 'icon-btn', type: 'button', title: entry.name, 'aria-label': entry.name, 'data-extension-id': entry.id, onclick: () => openExtension(entry.id) }, extensionMark(entry))
 
 const STATE_WORDS = { installing: 'Installing…', updating: 'Updating…', restarting: 'Restarting…', failed: 'Failed' }
 
@@ -749,7 +743,7 @@ function extensionRow(entry, index) {
       chevron(open)),
     open && h('div', { class: 'set-detail extension-detail', id: `extension-detail-${index}` },
       h('div', { class: 'set-actions' },
-        h('button', { class: 'set-btn', type: 'button', disabled: !entry.popup, onclick: () => openPopup(entry.id) }, 'Panel'),
+        h('button', { class: 'set-btn', type: 'button', disabled: !entry.popup, onclick: () => openExtension(entry.id) }, 'Panel'),
         h('button', { class: 'set-btn', type: 'button', disabled: !entry.options, onclick: () => call('extensions.open', { id: entry.id }) }, 'Settings'),
         !entry.builtin && h('button', { class: 'set-btn danger', type: 'button', onclick: () => confirmAction(`Remove ${entry.name}?`, 'It stops running everywhere and its files are deleted.', 'Remove', 'extensions.remove', { id: entry.id }) }, 'Remove')),
       failure && h('p', { class: 'hint' }, failure)))

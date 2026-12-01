@@ -37,6 +37,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const css = new Map()
   let popup = null
   let popupOwner = null
+  let popupRect = null
+  let popupTimer = null
   const windows = new Map()
   let nextWindowId = WINDOW_ID + 1
   let timer = null
@@ -659,17 +661,32 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     return hooks.createTab({ url: new URL(target, ext.url).href, active: true }, null)
   }
 
-  function closePopup() {
-    if (!popup) return null
+  // Takes the popup down without telling the shell, for one about to be replaced.
+  function dropPopup() {
+    if (!popup) return
     const view = popup
     popup = null
     popupOwner = null
+    clearInterval(popupTimer)
     hooks.detachView(view)
-    if (!view.webContents.isDestroyed()) view.webContents.close()
+    if (view.webContents && !view.webContents.isDestroyed()) view.webContents.close()
+  }
+
+  function closePopup() {
+    if (!popup) return null
+    dropPopup()
+    hooks.panel(null)
     return null
   }
 
-  // Shows the extension's action popup for the active tab in its own view, sized to its content inside bounds.
+  function movePopup(x, y) {
+    if (!popup) throw err('not_found', 'No extension popup is open')
+    popupRect = { ...popupRect, x, y }
+    hooks.placeView(popup, popupRect)
+    return null
+  }
+
+  // Shows the extension's action popup for the active tab in its own view, sized to its content inside bounds; the shell draws the frame around it and hears each size.
   async function showPopup(id, bounds) {
     const ext = find(id)
     if (!ext) throw err('not_found', `No extension ${id}`)
@@ -682,41 +699,68 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       emit(active.session, 'browserAction.onClicked', hooks.tabInfo(active.id))
       return null
     }
-    closePopup()
+    dropPopup()
     const view = new WebContentsView({ webPreferences: { partition, sandbox: true, contextIsolation: false, nodeIntegration: false } })
+    view.setBorderRadius(12)
     popup = view
     popupOwner = ext.path
+    popupRect = { ...bounds }
     const wc = view.webContents
     wc.on('render-process-gone', (_e, details) => log.error('popup crashed', { id, reason: details.reason, exitCode: details.exitCode }))
     wc.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) hooks.createTab({ url, active: true }, null); return { action: 'deny' } })
-    wc.on('blur', () => { if (popup === view) closePopup() })
+    wc.on('before-input-event', (event, input) => {
+      if (input.key !== 'Escape' || input.type === 'keyUp' || popup !== view) return
+      event.preventDefault()
+      closePopup()
+    })
+    wc.once('destroyed', () => { if (popup === view) closePopup() })
     // Chrome sizes a popup to its content. Measured the same way: lay the page out narrow to learn the width it
     // needs, then at that width to learn its height, each clamped to the box the shell allowed.
     const width = 'document.documentElement.scrollWidth'
     const height = "Math.max(document.body.scrollHeight, ...[...document.body.children].map((e) => e.getBoundingClientRect().bottom + scrollY))"
     const measure = (what) => wc.executeJavaScript(`new Promise((resolve) => requestAnimationFrame(() => resolve(${what})))`, true)
-    const place = async () => {
-      if (popup !== view || wc.isDestroyed()) return
-      hooks.placeView(view, { ...bounds, width: MIN_POPUP.width })
-      const w = Math.max(MIN_POPUP.width, Math.min(bounds.width, Math.ceil(await measure(width).catch(() => bounds.width))))
-      if (popup !== view) return
-      hooks.placeView(view, { ...bounds, width: w })
-      const h = Math.max(MIN_POPUP.height, Math.min(bounds.height, Math.ceil(await measure(height).catch(() => bounds.height))))
-      if (popup !== view) return
-      hooks.placeView(view, { ...bounds, width: w, height: h })
+    const wanted = (w, h) => ({ width: Math.max(MIN_POPUP.width, Math.min(bounds.width, Math.ceil(w))), height: Math.max(MIN_POPUP.height, Math.min(bounds.height, Math.ceil(h))) })
+    let busy = false
+    const fit = async () => {
+      if (busy || popup !== view || wc.isDestroyed()) return
+      busy = true
+      try {
+        const measuring = { ...popupRect, width: MIN_POPUP.width, height: bounds.height }
+        hooks.placeView(view, measuring)
+        const { width: w } = wanted(await measure(width).catch(() => bounds.width), 0)
+        if (popup !== view) return
+        hooks.placeView(view, { ...popupRect, width: w, height: bounds.height })
+        const { height: h } = wanted(0, await measure(height).catch(() => bounds.height))
+        if (popup !== view) return
+        popupRect = { ...popupRect, width: w, height: h }
+        hooks.placeView(view, popupRect)
+        hooks.panel({ id, bounds: popupRect })
+      } finally {
+        busy = false
+      }
     }
-    wc.on('did-finish-load', place)
+    // A popup's content can change size after it loads (a wallet's lock screen and its main screen), so what it asks for is checked as it runs.
+    const watch = async () => {
+      if (busy || popup !== view || wc.isDestroyed()) return
+      const [w, h] = await measure(`[${width}, ${height}]`).catch(() => [])
+      if (popup !== view || !(w > 0)) return
+      const now = wanted(w, h)
+      if (now.width > popupRect.width || now.height !== popupRect.height) fit()
+    }
+    wc.on('did-finish-load', fit)
     hooks.attachView(view)
-    hooks.placeView(view, { ...bounds, width: MIN_POPUP.width, height: MIN_POPUP.height })
+    hooks.placeView(view, popupRect)
+    hooks.panel({ id, bounds: popupRect })
     const url = new URL(page, ext.url)
     url.searchParams.set('tabId', String(active.id))
     await wc.loadURL(url.href).catch(() => {})
-    wc.focus()
-    setTimeout(place, 400)
+    if (popup !== view) return info(ext)
+    hooks.focusView(view)
+    popupTimer = setInterval(watch, 300)
     return info(ext)
   }
 
-  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, watchTab, activated, windowFocus, popupView: () => popup, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
+  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, movePopup, watchTab, activated, windowFocus, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
 }
 
 module.exports = { createExtensions }

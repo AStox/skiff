@@ -43,6 +43,15 @@ let press = null
 let dockKey = ''
 // Whether the pill was last laid out as a column; null before the first state.
 let facing = null
+// The extension panel: the card turned into an extension's popup, with a header to drag it by. The popup's own view, in this window but made by the main process, lies over #ext-body.
+const EXT_HEAD = 34
+const EXT_PAD = 6
+const extEl = $('ext')
+// { id, width, height } (the popup's own size) while the card is an extension's panel.
+let extPanel = null
+let extDrag = null
+// Where the panel was put, before the desk's edges moved it in for a size it has not kept.
+let extWant = null
 
 function renderPill() {
   if (!state) return
@@ -201,7 +210,7 @@ function fit() {
   sync(r)
 }
 
-const cardRect = () => ({ x: at.x, y: at.y, width: at.width, height: card.offsetHeight })
+const cardRect = () => ({ x: at.x, y: at.y, width: at.width, height: (extPanel ? extEl : card).offsetHeight })
 // New windows are placed clear of the open card.
 let avoided = ''
 function syncAvoid() {
@@ -304,16 +313,22 @@ new ResizeObserver(() => { if (state && !open) fit() }).observe(row)
 // The card's height follows its content, and so does the area that takes clicks.
 // A card that grew past the desk's bottom moves up rather than off it.
 function keepOnDesk() {
-  const y = Math.max(CARD_MARGIN, Math.min(at.y, deskSize(state).height - CARD_MARGIN - card.offsetHeight))
-  if (y === at.y) return
-  at.y = y
-  pill.style.top = `${y}px`
+  const { width: W, height: H } = deskSize(state)
+  const { height } = cardRect()
+  const x = extPanel ? clamp(at.x, GAP, W - GAP - at.width) : at.x
+  const y = extPanel ? clamp(at.y, GAP, H - GAP - height) : Math.max(CARD_MARGIN, Math.min(at.y, H - CARD_MARGIN - height))
+  if (x === at.x && y === at.y) return
+  Object.assign(at, { x, y })
+  Object.assign(pill.style, { left: `${x}px`, top: `${y}px` })
+  if (extPanel) skiff.call('extensions.movePopup', viewSpot()).catch(() => {})
 }
-new ResizeObserver(() => {
+const keeping = new ResizeObserver(() => {
   if (!open || settling) return
   keepOnDesk()
   sync()
-}).observe(card)
+})
+keeping.observe(card)
+keeping.observe(extEl)
 
 /* ---------- the card: the pill grown into the command bar and the panel's content, in the middle of the desk ---------- */
 
@@ -342,14 +357,13 @@ function openCard(mode = 'new') {
   clearTimeout(settling)
   settling = null
   fade?.cancel()
+  pill.classList.remove('ext')
   buoyAction('card')
   // The whole desk comes back with the card.
   if (state.deskOnly) skiff.call('ui.setDesk', { only: null }).catch(() => {})
   resetPanel()
   const { width: W, height: H } = deskSize(state)
-  const width = Math.min(CARD_WIDTH, W - 2 * GAP)
-  document.documentElement.style.setProperty('--card-width', `${width}px`)
-  document.documentElement.style.setProperty('--card-max', `${H - 2 * CARD_MARGIN}px`)
+  const width = sizeCard()
   openBar(mode)
   const height = card.offsetHeight
   at = { x: Math.round((W - width) / 2), y: Math.round((H - height) / 2), width }
@@ -373,18 +387,16 @@ function openCard(mode = 'new') {
   bar.focus()
   Object.assign(pill.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${width}px`, height: `${height}px` })
   Object.assign($('buoy-dot').style, dot)
-  settling = setTimeout(() => {
-    settling = null
-    pill.classList.remove('morphing')
-    Object.assign(pill.style, { width: '', height: '' })
-    keepOnDesk()
-    sync()
-  }, MORPH + 30)
+  settling = setTimeout(arrive, MORPH + 30)
 }
 
 // back: the card closes with the keyboard going back to the desk; a blur has lost it to another app, which stays in front.
 function closeCard(back = true) {
   if (!open) return
+  if (extPanel) {
+    extPanel = null
+    skiff.call('extensions.closePopup').catch(() => {})
+  }
   open = false
   syncAvoid()
   closing = true
@@ -394,7 +406,7 @@ function closeCard(back = true) {
   const r = buoyRect(state, place)
   const done = () => {
     closing = false
-    pill.classList.remove('morphing', 'open')
+    pill.classList.remove('morphing', 'open', 'ext')
     Object.assign(pill.style, { left: `${r.x}px`, top: `${r.y}px`, width: '', height: '' })
     $('buoy-dot').removeAttribute('style')
   }
@@ -421,10 +433,156 @@ function closeCard(back = true) {
   skiff.call(back ? 'ui.raise' : 'ui.focusPage').catch(() => {})
 }
 
+// The width the command bar's card has on this desk.
+function sizeCard() {
+  const { width: W, height: H } = deskSize(state)
+  const width = Math.min(CARD_WIDTH, W - 2 * GAP)
+  document.documentElement.style.setProperty('--card-width', `${width}px`)
+  document.documentElement.style.setProperty('--card-max', `${H - 2 * CARD_MARGIN}px`)
+  return width
+}
+
+// The card changes what it holds (change() returns the place and size it has then) inside the one box that moves and resizes to it.
+function morph(change) {
+  const from = pill.getBoundingClientRect()
+  clearTimeout(settling)
+  settling = null
+  fade?.cancel()
+  if (reduced.matches) {
+    const to = change()
+    Object.assign(pill.style, { left: `${to.x}px`, top: `${to.y}px`, width: '', height: '' })
+    fade = pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 })
+    return
+  }
+  Object.assign(pill.style, { left: `${from.x}px`, top: `${from.y}px`, width: `${from.width}px`, height: `${from.height}px` })
+  pill.classList.add('morphing')
+  void pill.offsetWidth
+  const to = change()
+  Object.assign(pill.style, { left: `${to.x}px`, top: `${to.y}px`, width: `${to.width}px`, height: `${to.height}px` })
+  settling = setTimeout(arrive, MORPH + 30)
+}
+
+function arrive() {
+  clearTimeout(settling)
+  settling = null
+  pill.classList.remove('morphing')
+  Object.assign(pill.style, { width: '', height: '' })
+  keepOnDesk()
+  sync()
+}
+
+/* ---------- the extension panel ---------- */
+
+const viewSpot = () => ({ x: at.x + EXT_PAD, y: at.y + EXT_HEAD })
+
+// Asks for the popup where the panel was last put, else where the card is, else the middle; the panel itself shows when the main process says the popup is there.
+function openExtension(id) {
+  if (!state) return
+  const { width: W, height: H } = deskSize(state)
+  const from = readStore('extension-panel') || (open && at) || { x: (W - POPUP_SIZE.width) / 2, y: (H - POPUP_SIZE.height) / 2 }
+  const width = Math.min(POPUP_SIZE.width, W - 2 * GAP - 2 * EXT_PAD)
+  const height = Math.min(POPUP_SIZE.height, H - 2 * CARD_MARGIN - EXT_HEAD - EXT_PAD)
+  skiff.call('extensions.popup', { id, bounds: { x: Math.round(from.x) + EXT_PAD, y: Math.round(from.y) + EXT_HEAD, width, height } }).catch((error) => notice(error.message || 'That panel could not open.'))
+}
+
+// The popup is there, or has a new size: the card becomes its panel, or the panel follows the size at once.
+function showExtension({ id, bounds: b }) {
+  if (!state) return
+  const was = extPanel
+  if (!open) openCard('new')
+  if (!open) return
+  if (was && settling) arrive()
+  const { width: W, height: H } = deskSize(state)
+  const width = b.width + 2 * EXT_PAD
+  const height = EXT_HEAD + b.height + EXT_PAD
+  // Only a popup that has just opened says where it goes; later the panel is where it was put.
+  if (!was) extWant = { x: b.x - EXT_PAD, y: b.y - EXT_HEAD }
+  const entry = ui.extensions.find((e) => e.id === id)
+  extPanel = { id, width: b.width, height: b.height }
+  $('ext-name').textContent = entry?.name || 'Extension'
+  $('ext-icon').replaceChildren(extensionMark(entry || { name: '' }))
+  at = { x: clamp(extWant.x, GAP, W - GAP - width), y: clamp(extWant.y, GAP, H - GAP - height), width }
+  const layout = () => {
+    pill.classList.add('ext')
+    document.documentElement.style.setProperty('--card-width', `${width}px`)
+    Object.assign($('ext-body').style, { width: `${b.width}px`, height: `${b.height}px` })
+    syncAvoid()
+    return { x: at.x, y: at.y, width, height }
+  }
+  if (was) {
+    layout()
+    Object.assign(pill.style, { left: `${at.x}px`, top: `${at.y}px` })
+  } else morph(layout)
+  if (at.x + EXT_PAD !== b.x || at.y + EXT_HEAD !== b.y) skiff.call('extensions.movePopup', viewSpot()).catch(() => {})
+}
+
+// The panel turns back into the command bar, in the middle of the desk; the popup closes.
+function backToBar(mode = 'new') {
+  if (!extPanel) return
+  extPanel = null
+  skiff.call('extensions.closePopup').catch(() => {})
+  grab()
+  morph(() => {
+    pill.classList.remove('ext')
+    const { width: W, height: H } = deskSize(state)
+    const width = sizeCard()
+    resetPanel()
+    openBar(mode)
+    const height = card.offsetHeight
+    at = { x: Math.round((W - width) / 2), y: Math.round((H - height) / 2), width }
+    Object.assign($('buoy-dot').style, corner(card.querySelector('.palette-field .space-dot')))
+    syncAvoid()
+    return { x: at.x, y: at.y, width, height }
+  })
+}
+
+$('ext-back').addEventListener('click', () => backToBar())
+$('ext-close').addEventListener('click', () => closeCard())
+// The header moves the panel and the popup's view with it; each move asks the main process for the view, never for the whole overlay.
+$('ext-head').addEventListener('pointerdown', (e) => {
+  if (e.button !== 0 || !extPanel || e.target.closest('button')) return
+  extDrag = { id: e.pointerId, p0: { x: e.screenX, y: e.screenY }, at0: { x: at.x, y: at.y } }
+  e.currentTarget.setPointerCapture(e.pointerId)
+  document.documentElement.classList.add('dragging')
+  skiff.call('ui.setDesk', { capture: true }).catch(() => {})
+})
+document.addEventListener('pointermove', (e) => {
+  if (extDrag?.id !== e.pointerId) return
+  const { width: W, height: H } = deskSize(state)
+  at.x = clamp(extDrag.at0.x + e.screenX - extDrag.p0.x, GAP, W - GAP - at.width)
+  at.y = clamp(extDrag.at0.y + e.screenY - extDrag.p0.y, GAP, H - GAP - cardRect().height)
+  Object.assign(pill.style, { left: `${at.x}px`, top: `${at.y}px` })
+  skiff.call('extensions.movePopup', viewSpot()).catch(() => {})
+})
+function endExtDrag(e) {
+  if (extDrag?.id !== e.pointerId) return
+  extDrag = null
+  document.documentElement.classList.remove('dragging')
+  extWant = { x: at.x, y: at.y }
+  writeStore('extension-panel', extWant)
+  skiff.call('ui.setDesk', { capture: false }).catch(() => {})
+  sync()
+}
+document.addEventListener('pointerup', endExtDrag)
+document.addEventListener('pointercancel', endExtDrag)
+skiff.on('extension-panel', (data) => {
+  if (data) return showExtension(data)
+  if (extPanel) closeCard(false)
+})
+// Cmd+Shift+U: the first extension with a popup.
+skiff.on('extension-popup', () => {
+  skiff.call('extensions.list').then((list) => {
+    const entry = (list || []).find((e) => e.popup)
+    if (entry) openExtension(entry.id)
+    else notice('No extension has a panel.')
+  }).catch(() => {})
+})
+
 // Cmd+T, Cmd+S and the pill itself open and close the card; the other keys open it in their own mode, or move a card that is open to it.
-const toggle = () => (open ? closeCard() : openCard('new'))
+const toggle = () => (!open ? openCard('new') : extPanel ? backToBar() : closeCard())
 function reveal(mode) {
   if (!open) return openCard(mode)
+  if (extPanel) return backToBar(mode)
   grab()
   if (mode === 'ask') return ask.on ? bar.focus() : enterAsk()
   openBar(mode)
@@ -440,14 +598,14 @@ skiff.on('expose', (data) => {
 })
 // Anywhere else a press or the keyboard going elsewhere closes it; the keyboard coming back within a moment is not leaving.
 document.addEventListener('pointerdown', (e) => {
-  if (open && !e.target.closest('#buoy')) closeCard()
+  if (open && !extPanel && !e.target.closest('#buoy')) closeCard()
 })
 addEventListener('focus', () => { focusedAt = performance.now() })
 addEventListener('blur', () => {
   const lost = performance.now()
   clearTimeout(blurred)
   blurred = setTimeout(() => {
-    if (open && focusedAt < lost) closeCard(false)
+    if (open && !extPanel && focusedAt < lost) closeCard(false)
   }, 80)
 })
 
@@ -468,6 +626,7 @@ skiff.on('state', (next) => {
   state = next
   renderPill()
   if (open) renderPanel()
+  if (extPanel) keepOnDesk()
   if (moved) redrawPalette(was)
 })
 skiff.call('state.get').then((first) => {

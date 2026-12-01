@@ -257,6 +257,18 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
 #buoy.open #buoy-row { position: absolute; left: 0; top: 0; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
 #card { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; width: var(--card-width); max-height: var(--card-max); padding: 0 8px 8px; color: var(--ink); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
 #buoy.open #card { position: relative; visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 130ms ease-out 140ms, visibility 0s; }
+/* An extension's panel: the card turned into the popup's frame. The popup's own view, in this window, lies over #ext-body. */
+#ext { position: absolute; left: 0; top: 0; width: var(--card-width); padding-bottom: 6px; color: var(--ink); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
+#buoy.open.ext #ext { position: relative; visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 130ms ease-out 140ms, visibility 0s; }
+#buoy.open.ext #card { position: absolute; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
+#buoy.ext #buoy-dot { visibility: hidden; }
+#ext-head { display: flex; align-items: center; gap: 6px; height: 34px; padding: 0 6px; cursor: grab; user-select: none; touch-action: none; }
+#ext-head .icon-btn { width: 24px; height: 24px; min-width: 24px; min-height: 24px; color: var(--soft); cursor: default; }
+#ext-head .icon { width: 14px; height: 14px; }
+#ext-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 16px; margin-left: 2px; color: var(--soft); }
+#ext-icon .extension-icon { width: 16px; height: 16px; object-fit: contain; }
+#ext-name { flex: 1; min-width: 0; overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+#ext-body { margin: 0 6px; border-radius: 12px; background: var(--hover); }
 /* A column: the same parts stacked top to bottom, upright. The space's name and a notice show in a bubble beside the pill, on the side the desk lies. */
 .update-arrow { display: none; }
 #buoy.vertical:not(.open) { width: 30px; height: max-content; }
@@ -279,7 +291,7 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
   #buoy.morphing #buoy-dot { transition: left var(--morph) var(--settle), top var(--morph) var(--settle); }
 }
 @media (prefers-reduced-motion: reduce) {
-  #buoy-row, #buoy.open #buoy-row, #card, #buoy.open #card, .imported-background #buoy.open::before { transition: none; }
+  #buoy-row, #buoy.open #buoy-row, #card, #buoy.open #card, #ext, #buoy.open.ext #ext, #buoy.open.ext #card, .imported-background #buoy.open::before { transition: none; }
 }
 
 #sidebar { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 2px; overflow-x: clip; }

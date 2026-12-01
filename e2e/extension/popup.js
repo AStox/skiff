@@ -7,3 +7,6 @@ chrome.runtime.sendMessage({ what: 'report' }, (reply) => {
 document.getElementById('open-options').addEventListener('click', () => {
   chrome.runtime.sendMessage({ what: 'openOptions' })
 })
+document.addEventListener('keydown', (event) => {
+  document.getElementById('keys').textContent += `${event.key} `
+})

@@ -296,6 +296,7 @@ const schemas = {
   'extensions.remove': shape({ id }, ['id']),
   'extensions.open': shape({ id, page: string }, ['id']),
   'extensions.popup': shape({ id, bounds: rectSchema }, ['id', 'bounds']),
+  'extensions.movePopup': shape({ x: number, y: number }, ['x', 'y']),
   'extensions.closePopup': shape(),
   'ui.emit': shape({ name: { type: 'string', minLength: 1, not: { const: 'state' } }, data: true, focus: boolean }, ['name']),
   'ui.focusPage': shape(),
