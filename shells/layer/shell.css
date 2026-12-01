@@ -257,6 +257,23 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
 #buoy.open #buoy-row { position: absolute; left: 0; top: 0; visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
 #card { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; width: var(--card-width); max-height: var(--card-max); padding: 0 8px 8px; color: var(--ink); visibility: hidden; opacity: 0; pointer-events: none; transition: opacity 80ms ease-out, visibility 0s 80ms; }
 #buoy.open #card { position: relative; visibility: visible; opacity: 1; pointer-events: auto; transition: opacity 130ms ease-out 140ms, visibility 0s; }
+/* A column: the same parts stacked top to bottom, upright. The space's name and a notice show in a bubble beside the pill, on the side the desk lies. */
+.update-arrow { display: none; }
+#buoy.vertical:not(.open) { width: 30px; height: max-content; }
+#buoy.vertical #buoy-row { flex-direction: column; width: 30px; height: max-content; padding: 0 0 3px; }
+#buoy.vertical #buoy-main { justify-content: center; width: 30px; padding: 0; }
+#buoy.vertical #buoy-name, #buoy.vertical #buoy-notice { position: absolute; top: 0; left: calc(100% + 8px); display: flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); pointer-events: none; }
+#buoy.vertical #buoy-notice { color: var(--buoy-soft); }
+#buoy.vertical #buoy-name:not([hidden]) ~ #buoy-notice { top: 36px; }
+#buoy.vertical #buoy-name[hidden], #buoy.vertical #buoy-notice[hidden] { display: none; }
+#buoy.vertical.right-half #buoy-name, #buoy.vertical.right-half #buoy-notice { left: auto; right: calc(100% + 8px); }
+#buoy.vertical.drop #buoy-notice { background: var(--accent); color: #fff; }
+#buoy.vertical #buoy-dock { flex-direction: column; padding: 0 0 3px; }
+#buoy.vertical .buoy-sep { width: 14px; height: 1px; margin: 4px 0; }
+#buoy.vertical #buoy-row #buoy-more { width: 22px; padding: 0; font-size: 10px; }
+#buoy.vertical #buoy-row .update-pill { width: 22px; margin: 0 4px 4px; padding: 0; }
+#buoy.vertical .update-text { display: none; }
+#buoy.vertical .update-arrow { display: block; width: 14px; height: 14px; margin: auto; }
 @media (prefers-reduced-motion: no-preference) {
   #buoy.morphing { transition: left var(--morph) var(--settle), top var(--morph) var(--settle), width var(--morph) var(--settle), height var(--morph) var(--settle), border-radius var(--morph) var(--settle), background-color var(--morph) var(--settle), box-shadow var(--morph) var(--settle); }
   #buoy.morphing #buoy-dot { transition: left var(--morph) var(--settle), top var(--morph) var(--settle); }
@@ -270,6 +287,8 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
 /* The tab list opens from the count in the Buoy, placed like the panel, its rows as the panel's. */
 #tablist { --ox: 50%; --oy: calc(100% + 20px); position: fixed; display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); transform-origin: var(--ox) var(--oy); }
 html.tablist:not(.above) #tablist { --oy: -20px; }
+html.tablist.beside-right #tablist { --ox: -20px; --oy: 50%; }
+html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #tablist-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; list-style: none; }
 #tablist .row { padding-right: 10px; }
 #tablist .row-main { min-height: 32px; }
@@ -560,9 +579,13 @@ html.tablist:not(.above) #tablist { --oy: -20px; }
 @media (prefers-reduced-motion: no-preference) {
   #buoy-main.swipe-next > :not(.count), #buoy-row:has(.swipe-next) #buoy-dock { animation: buoy-swipe-next 220ms ease-out; }
   #buoy-main.swipe-prev > :not(.count), #buoy-row:has(.swipe-prev) #buoy-dock { animation: buoy-swipe-prev 220ms ease-out; }
+  #buoy.vertical #buoy-main.swipe-next > :not(.count), #buoy.vertical #buoy-row:has(.swipe-next) #buoy-dock { animation-name: buoy-swipe-next-v; }
+  #buoy.vertical #buoy-main.swipe-prev > :not(.count), #buoy.vertical #buoy-row:has(.swipe-prev) #buoy-dock { animation-name: buoy-swipe-prev-v; }
 }
 @keyframes buoy-swipe-next { from { opacity: 0; transform: translateX(12px); } }
 @keyframes buoy-swipe-prev { from { opacity: 0; transform: translateX(-12px); } }
+@keyframes buoy-swipe-next-v { from { opacity: 0; transform: translateY(12px); } }
+@keyframes buoy-swipe-prev-v { from { opacity: 0; transform: translateY(-12px); } }
 @media (prefers-reduced-motion: reduce) { .loading::after { width: 100%; animation: none; } }
 @media (max-width: 480px) {
   #favorites { gap: 6px 8px; }
