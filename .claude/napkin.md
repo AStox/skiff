@@ -133,3 +133,5 @@
 ## User Directives
 1. **[2026-11-11] Keep it bare**
    Do instead: add a feature only when Adam asks for it; every UI action must also be a registry command.
+2. **[2026-12-01] Always push finished work to main**
+   Do instead: when a change is done and tested, commit it and push straight to `main` without asking (pull --rebase first, since CI commits releases). Pushing releases it, so run `npm test` and the relevant e2e specs before the push.
