@@ -62,15 +62,6 @@ async function pickTab(id) {
   } catch {}
 }
 
-function openExtensionPopup() {
-  skiff.call('extensions.list').then((list) => {
-    const entry = (list || []).find((e) => e.popup)
-    if (!entry) return notice('No extension has a panel.')
-    const { bounds, card } = anchor(state, POPUP_SIZE.width, POPUP_SIZE.height)
-    return call('extensions.popup', { id: entry.id, bounds: { x: bounds.x + card.x, y: bounds.y + card.y, width: card.width, height: card.height } })
-  }).catch(() => {})
-}
-
 skiff.on('desk-guides', drawGuides)
 skiff.on('overlay-closed', (data) => {
   if (data?.name === 'expose') return void (exposed = false)
@@ -103,7 +94,6 @@ skiff.on('expose-pull', (data) => {
   pull.asked = true
   openExposeOverlay(pull)
 })
-skiff.on('extension-popup', openExtensionPopup)
 skiff.on('url-copied', () => notice('Copied URL'))
 // Skiff brought forward from outside, by the Dock or the app switcher, shows the whole desk.
 // A press on a page, a frame or the desk, or another app taking over: the tab list closes, the Buoy card does not.

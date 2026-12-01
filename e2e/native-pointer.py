@@ -24,6 +24,11 @@ if sys.platform == "linux":
     if not display:
         raise RuntimeError("Native pointer requires the fixture's DISPLAY")
     try:
+        # Xvfb has no window manager to keep an always-on-top window above the one that took focus.
+        if point.get("raise"):
+            x11.XRaiseWindow.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+            x11.XRaiseWindow(display, int(point["raise"]))
+            x11.XSync(display, 0)
         xtst.XTestFakeMotionEvent(display, -1, x, y, 0)
         x11.XSync(display, 0)
         # The desk polls the real cursor every 16 ms before enabling native hits.

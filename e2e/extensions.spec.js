@@ -1,6 +1,7 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
+const { execFileSync } = require('node:child_process')
 const { test, expect } = require('./fixtures')
 
 test.use({ fixtureOptions: { extensions: true } })
@@ -19,6 +20,36 @@ const pageMatching = async (skiff, pattern) => {
   return skiff.app.context().pages().find((page) => pattern.test(page.url()))
 }
 // Tab events only reach listeners once the background page is up; adding resolves before that.
+// The popup's view is a child of the Buoy's window, over the panel's body.
+const popupView = (skiff) => skiff.app.evaluate(({ BrowserWindow }) => {
+  const host = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/buoy.html'))
+  return host.contentView.children.find((view) => /\/popup\.html/.test(view.webContents?.getURL() || ''))?.getBounds() ?? null
+})
+const bodyBox = async (card) => card.locator('#ext-body').boundingBox()
+const stable = async (card) => {
+  let last = ''
+  await expect.poll(async () => { const now = JSON.stringify(await bodyBox(card)); const same = now === last; last = now; return same }).toBe(true)
+  return bodyBox(card)
+}
+const sameBox = (a, b) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.width - b.width) <= 1 && Math.abs(a.height - b.height) <= 1
+const viewOnBody = (skiff, card) => expect.poll(async () => {
+  const view = await popupView(skiff)
+  const body = await bodyBox(card)
+  return Boolean(view && body && sameBox(view, body))
+}).toBe(true)
+const panelIs = (card, shown) => expect(card.locator('#buoy.open.ext:not(.morphing)')).toHaveCount(shown ? 1 : 0)
+// Real X input, as the desk sees a person's: positions are screen pixels.
+const pointer = (point) => execFileSync('python3', [path.join(__dirname, 'native-pointer.py'), JSON.stringify(point)], { timeout: 10000 })
+const origin = (skiff, url) => skiff.app.evaluate(({ BrowserWindow }, url) => {
+  const host = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith(url))
+  return { ...host.getContentBounds(), xid: host.getNativeWindowHandle().readUInt32LE(0) }
+}, url)
+const popupContents = (skiff) => skiff.app.evaluate(({ webContents }) => webContents.getAllWebContents().find((wc) => /\/popup\.html/.test(wc.getURL())) ? true : false)
+const sendKey = (skiff, keyCode) => skiff.app.evaluate(({ webContents }, keyCode) => {
+  const wc = webContents.getAllWebContents().find((w) => /\/popup\.html/.test(w.getURL()))
+  wc.sendInputEvent({ type: 'keyDown', keyCode })
+  wc.sendInputEvent({ type: 'keyUp', keyCode })
+}, keyCode)
 const backgroundReady = (skiff) => expect.poll(() => skiff.app.evaluate(({ webContents }) => webContents.getAllWebContents().some((wc) => wc.getURL().endsWith('/bg.html') && !wc.isLoading()))).toBe(true)
 
 async function openFixture(skiff, query) {
@@ -60,16 +91,16 @@ test('an unpacked extension blocks, redirects, injects, reports tabs, shows its 
 
   await test.step('popup', async () => {
     expect(await skiff.rpc('extensions.closePopup')).toBeNull()
-    expect(await skiff.rpc('extensions.popup', { id, bounds: { x: 300, y: 20, width: 400, height: 500 } })).toMatchObject(expected)
+    expect(await skiff.rpc('extensions.popup', { id, bounds: { x: 300, y: 100, width: 400, height: 500 } })).toMatchObject(expected)
     const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
     await expect(popup.locator('#events')).toContainText('"what":"committed"')
     await expect(popup.locator('#events')).toContainText(pageUrl)
     await expect(popup.locator('#events')).toContainText('"what":"activated"')
     await expect(popup.locator('#active')).toContainText('/ext/page')
-    const bounds = await skiff.onDesk((win) => win.contentView.children.find((view) => /\/popup\.html/.test(view.webContents?.getURL() || '')).getBounds())
+    await expect.poll(async () => (await popupView(skiff))?.width).toBeLessThanOrEqual(400)
+    const bounds = await popupView(skiff)
     expect(bounds.x).toBe(300)
-    expect(bounds.y).toBe(20)
-    expect(bounds.width).toBeLessThanOrEqual(400)
+    expect(bounds.y).toBe(100)
     expect(bounds.width).toBeGreaterThanOrEqual(150)
     expect(bounds.height).toBeLessThanOrEqual(500)
     await popup.locator('#open-options').click()
@@ -122,13 +153,181 @@ test('the open card has one button per extension with a popup, drawing its icon 
   expect(Math.abs(mine.y + mine.height / 2 - reload.y - reload.height / 2)).toBeLessThan(1)
 
   await button.click()
-  const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
-  await expect(popup.locator('#events')).toBeVisible()
-  await popup.waitForTimeout(600)
-  expect(await skiff.onDesk((win) => win.contentView.children.some((view) => /\/popup\.html/.test(view.webContents?.getURL() || '')))).toBe(true)
+  await panelIs(card, true)
+  await expect(card.locator('#ext-name')).toHaveText(expected.name)
 
   await skiff.rpc('extensions.remove', { id: entry.id })
   await expect(buttons).toHaveCount(0)
+  await panelIs(card, false)
+  await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+})
+
+test.describe('the panel', () => {
+  let entry
+  let page
+  test.beforeEach(async ({ skiff }) => {
+    entry = await skiff.rpc('extensions.add', { path: fixture })
+    await backgroundReady(skiff)
+    page = await openFixture(skiff, 'panel')
+  })
+  const openPanel = async (skiff) => {
+    const card = await skiff.card()
+    await card.getByRole('button', { name: expected.name }).click()
+    await panelIs(card, true)
+    await pageMatching(skiff, /\/popup\.html(\?|$)/)
+    await viewOnBody(skiff, card)
+    return card
+  }
+
+  test('the card turns into the extension\'s panel, with the popup over its body and nothing beside it, and back into the command bar or the pill', async ({ skiff }) => {
+    const card = await openPanel(skiff)
+    await expect(card.locator('#ext-name')).toHaveText(expected.name)
+    await expect.poll(() => card.locator('#ext-icon img').evaluate((img) => img.naturalWidth)).toBeGreaterThan(0)
+    const body = await bodyBox(card)
+    expect(body.width).toBe(320)
+    expect(body.height).toBeGreaterThanOrEqual(240)
+    expect(await skiff.onDesk((win) => win.contentView.children.some((view) => /\/popup\.html/.test(view.webContents?.getURL() || '')))).toBe(false)
+    await expect(card.locator('#palette-input')).toBeHidden()
+
+    await card.locator('#ext-back').click()
+    await expect(card.locator('#palette-input')).toBeVisible()
+    await panelIs(card, false)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+    await expect.poll(() => popupContents(skiff)).toBe(false)
+
+    await card.getByRole('button', { name: expected.name }).click()
+    await panelIs(card, true)
+    await skiff.shortcut('CmdOrCtrl+T')
+    await expect(card.locator('#palette-input')).toBeVisible()
+    await expect(card.locator('#palette-input')).toBeFocused()
+    await expect.poll(() => popupView(skiff)).toBeNull()
+
+    await card.getByRole('button', { name: expected.name }).click()
+    await panelIs(card, true)
+    await card.locator('#ext-close').click()
+    await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+    await expect.poll(() => popupContents(skiff)).toBe(false)
+  })
+
+  test('Cmd+Shift+U opens the same panel, another extension replaces it, and its own close ends it', async ({ skiff }) => {
+    const card = await skiff.card()
+    await skiff.shortcut('CmdOrCtrl+Shift+U')
+    await panelIs(card, true)
+    await expect(card.locator('#ext-name')).toHaveText(expected.name)
+    await viewOnBody(skiff, card)
+
+    const other = await skiff.rpc('extensions.add', { path: path.join(__dirname, 'extension-mv3') })
+    await skiff.rpc('extensions.popup', { id: other.id, bounds: { x: 300, y: 100, width: 400, height: 500 } })
+    await expect(card.locator('#ext-name')).toHaveText(other.name)
+    await panelIs(card, true)
+    await expect.poll(() => skiff.app.evaluate(({ webContents }) => webContents.getAllWebContents().filter((wc) => /\/popup\.html/.test(wc.getURL())).map((wc) => new URL(wc.getURL()).host))).toEqual([other.id])
+
+    await skiff.rpc('extensions.popup', { id: entry.id, bounds: { x: 300, y: 100, width: 400, height: 500 } })
+    const popup = await pageMatching(skiff, new RegExp(`${entry.id}/popup\\.html`))
+    await expect(popup.locator('#events')).toBeVisible()
+    popup.evaluate(() => window.close()).catch(() => {})
+    await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+  })
+
+  test('it stays open through a real click on a page and on the popup, takes keys, and closes on Escape', async ({ skiff }) => {
+    await page.evaluate(() => addEventListener('mousedown', () => { document.documentElement.dataset.clicked = 'yes' }))
+    const card = await openPanel(skiff)
+    const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
+    await expect(popup.locator('#events')).toBeVisible()
+
+    const desk = await skiff.onDesk((win, origin) => ({ content: win.getContentBounds(), view: win.contentView.children.find((v) => v.webContents?.getURL().startsWith(origin))?.getBounds() }), skiff.origin)
+    pointer({ x: desk.content.x + desk.view.x + 30, y: desk.content.y + desk.view.y + 30, click: true })
+    await expect.poll(() => page.evaluate(() => document.documentElement.dataset.clicked)).toBe('yes')
+    await page.waitForTimeout(500)
+    await panelIs(card, true)
+    expect(await popupView(skiff)).not.toBeNull()
+
+    const host = await origin(skiff, '/buoy.html')
+    const view = await popupView(skiff)
+    await popup.evaluate(() => { document.getElementById('open-options').addEventListener('click', () => { document.documentElement.dataset.pressed = 'yes' }) })
+    const button = await popup.locator('#open-options').boundingBox()
+    pointer({ x: host.x + view.x + button.x + 20, y: host.y + view.y + button.y + 5, click: true, raise: host.xid })
+    await expect.poll(() => popup.evaluate(() => document.documentElement.dataset.pressed)).toBe('yes')
+    await panelIs(card, true)
+
+    await sendKey(skiff, 'A')
+    await expect(popup.locator('#keys')).toContainText('a')
+    await panelIs(card, true)
+
+    await sendKey(skiff, 'Escape')
+    await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+    await expect.poll(() => popupContents(skiff)).toBe(false)
+  })
+
+  test('the header drags it anywhere on the desk with the popup following, and the next open lands where it was left', async ({ skiff }) => {
+    const card = await openPanel(skiff)
+    const before = await bodyBox(card)
+    const host = await origin(skiff, '/buoy.html')
+    const head = await card.locator('#ext-head').boundingBox()
+    const from = { x: host.x + head.x + 60, y: host.y + head.y + head.height / 2 }
+    pointer({ x: from.x, y: from.y, drag: { x: from.x - 180, y: from.y + 90 }, raise: host.xid })
+    await expect.poll(async () => Math.round((await bodyBox(card)).x - before.x)).toBe(-180)
+    expect(Math.round((await bodyBox(card)).y - before.y)).toBe(90)
+    await viewOnBody(skiff, card)
+    await panelIs(card, true)
+
+    pointer({ x: from.x - 180, y: from.y + 90, drag: { x: host.x + host.width + 500, y: host.y + host.height + 500 }, raise: host.xid })
+    const size = await card.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+    await expect.poll(async () => { const box = await bodyBox(card); return box.x + box.width + 14 >= size.width && box.y + box.height + 14 >= size.height }).toBe(true)
+    const corner = await stable(card)
+    expect(corner.x + corner.width).toBeLessThanOrEqual(size.width)
+    expect(corner.y + corner.height).toBeLessThanOrEqual(size.height)
+    await viewOnBody(skiff, card)
+
+    await card.locator('#ext-close').click()
+    await expect.poll(() => popupView(skiff)).toBeNull()
+    await skiff.shortcut('CmdOrCtrl+Shift+U')
+    await expect(card.locator('#ext-name')).toHaveText(expected.name)
+    await panelIs(card, true)
+    await expect.poll(async () => { const box = await bodyBox(card); return box.width === corner.width && box.height === corner.height && Math.abs(box.x - corner.x) <= 1 && Math.abs(box.y - corner.y) <= 1 }).toBe(true)
+    await viewOnBody(skiff, card)
+  })
+
+  test('with the Buoy as a column the card still becomes the panel and closes back into the column', async ({ skiff }) => {
+    await skiff.rpc('settings.set', { buoyOrientation: 'vertical' })
+    const card = await openPanel(skiff)
+    await card.locator('#ext-close').click()
+    await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+    await expect(card.locator('#buoy')).toHaveClass(/vertical/)
+    await expect.poll(async () => (await card.locator('#buoy').boundingBox()).width).toBe(30)
+    expect((await card.locator('#buoy').boundingBox()).height).toBeGreaterThan(30)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+  })
+
+  test('the frame follows the popup\'s size, also when its content changes after it loaded', async ({ skiff }) => {
+    const card = await openPanel(skiff)
+    const popup = await pageMatching(skiff, /\/popup\.html(\?|$)/)
+    await popup.evaluate(() => { document.getElementById('events').hidden = true })
+    await expect.poll(async () => (await bodyBox(card)).height).toBe(240)
+    await popup.evaluate(() => { document.body.style.height = '420px' })
+    await expect.poll(async () => (await bodyBox(card)).height).toBe(420)
+    await viewOnBody(skiff, card)
+    await popup.evaluate(() => { document.body.style.height = '120px' })
+    await expect.poll(async () => (await bodyBox(card)).height).toBe(120)
+    await viewOnBody(skiff, card)
+    await popup.evaluate(() => { document.body.style.height = '2000px' })
+    await expect.poll(async () => (await bodyBox(card)).height).toBe(560)
+    await viewOnBody(skiff, card)
+  })
+
+  test('another app taking the keyboard closes it, as it closes the card', async ({ skiff }) => {
+    await skiff.rpc('ui.raise')
+    const card = await openPanel(skiff)
+    await skiff.onDesk((win) => win.focus())
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    await panelIs(card, true)
+    await skiff.app.evaluate(({ BrowserWindow }) => { for (const w of BrowserWindow.getAllWindows()) w.blur() })
+    await expect(card.locator('#buoy')).not.toHaveClass(/open/)
+    await expect.poll(() => popupView(skiff)).toBeNull()
+  })
 })
 
 // uBlock Origin inserts a host's cosmetic filters once per document with identical CSS each time; a second page of the same tab got none (Reddit's ads came back on every navigation after the first).

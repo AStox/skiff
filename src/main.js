@@ -134,13 +134,15 @@ const agentViews = new WeakSet()
 // Agent tabs are parked in this window while they are not on screen, so they keep painting and a DevTools screenshot works.
 let agentWin = null
 const PARKED = { x: 0, y: 0, width: 1280, height: 800 }
-let popupBounds = null
 const noDesk = () => ({ hit: [], capture: false, preview: null, animate: true, only: null, avoid: null })
 let desk = noDesk()
 let ignoring = false
 let pointerTimer = null
 // Skiff is in front while its desk window, or a floating overlay clicked after it, has the keyboard.
 let inFront = false
+// The window the open extension popup lies in: the Buoy's float when it shows, else the desk window.
+let popupHost = null
+const popupWindow = () => { const o = overlays.get('buoy'); return o?.shown && !o.host.isDestroyed() ? o.host : win }
 let raisedAt = 0
 let shellLoads = 0
 let ai = null
@@ -175,9 +177,19 @@ const extensions = createExtensions({
     closeTab: (wcId) => call('tabs.close', { id: tabOfContents(wcId) }),
     navigateTab: (wcId, url) => call('tabs.navigate', { id: tabOfContents(wcId), url }),
     activateTab: (wcId) => call('tabs.activate', { id: tabOfContents(wcId) }),
-    attachView: (view) => win?.contentView.addChildView(view),
-    detachView: (view) => win?.contentView.removeChildView(view),
+    attachView: (view) => (popupHost = popupWindow()).contentView.addChildView(view),
+    detachView: (view) => { if (!popupHost.isDestroyed()) popupHost.contentView.removeChildView(view) },
     placeView: (view, bounds) => view.setBounds(edgeBounds(bounds)),
+    focusView: (view) => {
+      const buoy = overlays.get('buoy')
+      if (buoy?.shown) focusShell(buoy)
+      view.webContents.focus()
+    },
+    panel: (data) => {
+      const zoom = win?.webContents.getZoomFactor() || 1
+      const bounds = data && Object.fromEntries(Object.entries(data.bounds).map(([key, n]) => [key, n / zoom]))
+      for (const wc of shellContents()) sendEvent(wc, 'extension-panel', data && { ...data, bounds })
+    },
     listChanged: () => { for (const wc of shellContents()) sendEvent(wc, 'extensions-changed', null) }
   },
   // SKIFF_BUILTIN_EXTENSIONS, a JSON list of {name, release}, replaces the built-in set; "[]" turns it off.
@@ -1257,6 +1269,7 @@ function setWindowButtons(visible) {
 function hideOverlay(name = 'main', refocus = true) {
   logger.debug('hide overlay', { name })
   pageToolRequests.delete(name)
+  if (name === 'buoy') extensions.closePopup()
   const o = overlays.get(name)
   if (o) o.request = null
   if (name === 'tools' && o?.shown) sendEvent(o.host.webContents, 'tools-hidden', null)
@@ -1289,7 +1302,10 @@ function focusLeft() {
     const focused = BrowserWindow.getFocusedWindow()
     const was = inFront
     inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || extensions.ownsWindow(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
-    if (was && !inFront) pressOutside()
+    if (was && !inFront) {
+      pressOutside()
+      extensions.closePopup()
+    }
   }, 100)
 }
 
@@ -1409,8 +1425,6 @@ function createWindow(near = state.window, { quiet = false } = {}) {
   win.on('resize', () => {
     if (win !== w) return
     fitOverlays()
-    const popup = extensions.popupView()
-    if (popup) popup.setBounds(edgeBounds(popupBounds))
     if (htmlFullscreen && !deskMode) syncView()
     if (deskMode) {
       syncView()
@@ -1509,8 +1523,7 @@ function overDesk(point) {
   const inside = (r) => x >= r.x && x < r.x + r.width && y >= r.y && y < r.y + r.height
   const overlay = [...overlays.values()].some((o) => o.shown && !o.float && inside(o.host.getBounds()))
   if (desk.hit.some((r) => inside(toDip(r))) || overlay) return true
-  const popup = extensions.popupView()
-  return shown.some((view) => solidAt(view, x, y)) || Boolean(popup && inside(popup.getBounds()))
+  return shown.some((view) => solidAt(view, x, y))
 }
 
 function targetContents({ target, id }) {
@@ -1912,12 +1925,16 @@ def('extensions.download', '{url}', 'Download a zip of an unpacked extension ove
 def('extensions.update', '', 'Install missing built-in extensions and update installed ones whose release page names a newer version, now; the same check runs at startup and every six hours', () => extensions.update())
 def('extensions.remove', '{id}', 'Unload an extension everywhere and delete its folder; built-in ones cannot be removed', (p) => extensions.remove(p.id))
 def('extensions.open', '{id, page?}', "Open one of the extension's own pages as a tab, its options page when none is named", (p) => extensions.open(p.id, p.page))
-def('extensions.popup', '{id, bounds}', "Shell only: show the extension's action popup for the active tab in a view sized to its content inside bounds, in shell CSS pixels with a negative x or y measured from the right or bottom edge; it closes when it loses focus; an extension without a popup gets its onClicked event instead", async (p) => {
+def('extensions.popup', '{id, bounds}', "Show the extension's action popup for the active tab in a view sized to its content inside bounds, in shell CSS pixels with a negative x or y measured from the right or bottom edge; the Buoy's card turns into a panel around it, with a header to drag it by, and it stays open until closed, Escape, or the extension closes it; an extension without a popup gets its onClicked event instead", async (p) => {
   if (typeof p.id !== 'string') throw S.err('bad_params', 'id must be a string')
-  popupBounds = cssBounds(p.bounds)
-  return extensions.showPopup(p.id, popupBounds)
+  return extensions.showPopup(p.id, cssBounds(p.bounds))
 })
-def('extensions.closePopup', '', 'Close the extension popup', () => extensions.closePopup())
+def('extensions.movePopup', '{x, y}', "Shell only: move the open extension popup's view so its top left is at x, y in shell CSS pixels, as the panel is dragged", (p) => {
+  if (![p.x, p.y].every(Number.isFinite)) throw S.err('bad_params', 'x and y must be numbers')
+  const zoom = win?.webContents.getZoomFactor() || 1
+  return extensions.movePopup(Math.round(p.x * zoom), Math.round(p.y * zoom))
+})
+def('extensions.closePopup', '', 'Close the extension popup and turn the panel back into the pill', () => extensions.closePopup())
 def('ui.emit', '{name, data?, focus?}', 'Send every shell page a custom event, such as new-tab or focus-address, focusing the shell (its main overlay if shown) first unless focus is false', (p) => {
   if (typeof p.name !== 'string' || !p.name || p.name === 'state') throw S.err('bad_params', 'name must be a string other than "state"')
   if (p.focus !== undefined && typeof p.focus !== 'boolean') throw S.err('bad_params', 'focus must be true or false')
