@@ -1639,7 +1639,7 @@ def('tabs.create', '{url, spaceId?, parentId?, activate?, agent?, intent?}', "Op
   const intent = p.intent === true && !context.accessContext && p.agent === undefined ? { text: p.url.trim(), sent: 'search', at: Date.now() } : undefined
   const tab = mutate(S.createTab)({ ...p, url, intent })
   const chat = context.accessContext && access.sessionOf(context.accessContext)
-  if (tab.agent && chat) driven.set(chat, (driven.get(chat) || new Set()).add(tab.id))
+  if (tab.agent && chat) drove(chat, tab.id)
   if (p.agent === undefined) return tab
   // The agent gets the page it opened, never a blank one: the view's first load starts after the view exists, and landing() covers that.
   const loaded = await agentBrowser.landing(tab.id)
@@ -1657,6 +1657,7 @@ def('tabs.reroute', '{id}', "Close a tab opened from the command bar (its intent
 })
 function closeTabNow(p) {
   const result = S.closeTab(state, p, Date.now())
+  if (result.archived || result.closed) tabChat.delete(result.archived || result.closed)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
   changed()
   return result
@@ -2021,6 +2022,12 @@ command('tabs.list', 'List normal browser tabs', {}, [], () => {
 // Agents drive tabs through these. Every call names its agent, and S.agentCall holds the one rule for the owner CLI and scoped grants alike:
 // an agent drives only a tab it opened (tabs.create {agent}) or was handed, and never one the user took over. The page work is src/agent-browser.js.
 const driven = new Map()
+// Which chat's agent a tab belongs to; unlike driven it outlives the turn, so a note about the tab still finds the chat.
+const tabChat = new Map()
+const drove = (chat, id) => {
+  driven.set(chat, (driven.get(chat) || new Set()).add(id))
+  tabChat.set(id, chat)
+}
 const requests = new Map()
 const agentProp = { type: 'string', minLength: 1, maxLength: 40 }
 const tabProps = { tabId: string, id: string, agent: agentProp }
@@ -2031,7 +2038,7 @@ function agentGuard(p, context) {
   const steady = before?.agentState === 'working' && !before.agentUnseen
   const tab = S.agentCall(state, p, Date.now())
   const chat = context.accessContext && access.sessionOf(context.accessContext)
-  if (chat) driven.set(chat, (driven.get(chat) || new Set()).add(tab.id))
+  if (chat) drove(chat, tab.id)
   if (!steady) changed()
   context.signal?.throwIfAborted()
   return tab
@@ -2070,15 +2077,15 @@ function finishTab(p) {
     const result = closeTabNow({ id })
     if (result.unloaded) S.releaseAgent(S.findTab(state, id))
   }
+  if (end !== 'done') tabChat.delete(id)
   changed()
   return end
 }
 
 // What the user did to a tab, said to its agent: a Skiff chat gets it as a message (now, or as its next turn if one is running); another agent gets it on its next call on the tab.
 const tabNotes = new Map()
-const chatOfTab = (id) => [...driven].find(([, ids]) => ids.has(id))?.[0]
 function tellAgent(tab, text) {
-  const chat = chatOfTab(tab.id)
+  const chat = tabChat.get(tab.id)
   pushAi('agent-note', { tabId: tab.id, agent: tab.agent, text })
   if (!chat) return void tabNotes.set(tab.id, text)
   const notes = chatNotes.get(chat) || new Map()
@@ -2088,10 +2095,13 @@ function tellAgent(tab, text) {
 }
 const chatNotes = new Map()
 function sendNotes(chat) {
-  const text = [...chatNotes.get(chat).values()].join('\n')
+  const notes = chatNotes.get(chat)
+  const text = [...notes.values()].join('\n')
   chatNotes.delete(chat)
   try {
     ai.prompt({ chatId: chat, text })
+    // The follow-up turn finishes these tabs as usual.
+    for (const id of notes.keys()) drove(chat, id)
     // The chat pushes its status after a delay, and a short follow-up can end before the push: the turn end must still find it running.
     chatStatus.set(chat, 'running')
   } catch (e) {

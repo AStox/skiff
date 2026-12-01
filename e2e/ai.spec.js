@@ -318,6 +318,11 @@ test('taking a tab over while the chat agent works tells it in the chat once the
   await settled(skiff, chatId)
   // The user holds it, so the end of the follow-up turn leaves it done instead of archiving it.
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === opened.id)).toMatchObject({ agentControl: 'user', agentState: 'done' })
+  // The turn is over, yet the chat still knows the tab: giving it back wakes the agent with a new turn, which finishes the tab as usual.
+  await skiff.rpc('agent.giveBack', { id: opened.id })
+  await expect.poll(async () => (await chatState(skiff, chatId)).turns.filter((turn) => turn.kind === 'user').map((turn) => turn.text).at(-1), { timeout: 20000 }).toMatch(/^The user gave tab .*\(t[0-9a-f]+\) back to you\. You can continue\.$/)
+  await settled(skiff, chatId)
+  await expect.poll(async () => (await skiff.state()).archive.some((a) => a.id === opened.id)).toBe(true)
 })
 
 test('the chat tab takes follow-ups, effort changes, permission answers, Stop and a crash', async ({ skiff }) => {
