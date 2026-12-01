@@ -22,6 +22,7 @@ body[data-mode="lock"] #dot { animation: pulse 1.6s infinite; }
 #field { position: fixed; display: none; box-sizing: border-box; border: 2px solid var(--agent); border-radius: 6px; background: rgba(122, 90, 248, .12); box-shadow: 0 0 0 3px rgba(122, 90, 248, .25); pointer-events: none; }
 #field.on { display: block; }
 body:not([data-mode="lock"]) #cursor, body:not([data-mode="lock"]) #ripple, body:not([data-mode="lock"]) #field { display: none; }
+body.framed[data-mode="lock"] #bar, body.framed[data-mode="lock"] #rim { display: none; }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 255, 255, .3); } }
 @keyframes ripple { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { body[data-mode="lock"] #dot, #ripple.go { animation: none; } #cursor { transition: none !important; } }

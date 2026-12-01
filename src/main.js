@@ -404,7 +404,8 @@ function controlMode(tab) {
   if (picking.has(tab.id)) return null
   if (tab.agentRequest) return 'request'
   if (!tab.agent) return null
-  if (tab.agentControl === 'user') return 'user'
+  // In a desk window the frame's rail says who has the tab and offers Take over and Give back, so the page needs no strip of its own.
+  if (tab.agentControl === 'user') return frameSpec ? null : 'user'
   return tab.agentState === 'working' ? 'lock' : null
 }
 

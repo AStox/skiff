@@ -19,6 +19,8 @@ const call = (method, params) => skiff.call(method, params).catch(() => {})
 function render() {
   const tab = state?.tabs.find((t) => t.id === id)
   if (!tab || !(tab.agent || tab.agentRequest)) return
+  // In a desk window with frames (deskTop is the frame's top inset) the frame says who is driving; the layer keeps only the agent's cursor, its marks and the lock.
+  document.body.classList.toggle('framed', state.deskTop > 0)
   const mode = tab.agentRequest ? 'request' : tab.agentControl === 'user' ? 'user' : 'lock'
   const who = tab.agentRequest?.agent || tab.agent
   if (document.body.dataset.mode === mode && $('text').dataset.who === who) return

@@ -41,6 +41,11 @@ const humanKeys = (skiff, route, text) => skiff.app.evaluate(({ webContents }, [
   const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)
   for (const ch of text) { wc.sendInputEvent({ type: 'keyDown', keyCode: ch }); wc.sendInputEvent({ type: 'char', keyCode: ch }); wc.sendInputEvent({ type: 'keyUp', keyCode: ch }) }
 }, [href(skiff, route), text])
+const framePage = async (skiff, id) => {
+  const at = (page) => !page.isClosed() && page.url().endsWith(`/frame.html?tab=${id}`)
+  await expect.poll(() => skiff.app.context().pages().filter(at).length).toBeGreaterThan(0)
+  return skiff.app.context().pages().find(at)
+}
 const control = async (skiff, id) => {
   const at = (page) => !page.isClosed() && page.url().endsWith(`/control/control.html?tab=${id}`)
   await expect.poll(() => skiff.app.context().pages().filter(at).length).toBeGreaterThan(0)
@@ -194,7 +199,11 @@ test('while an agent works its page is locked: a person\'s clicks and keys are s
   await skiff.rpc('tabs.activate', { id: tab.id })
   const layer = await control(skiff, tab.id)
   await expect(layer.locator('body')).toHaveAttribute('data-mode', 'lock')
-  await expect(layer.locator('#text')).toHaveText('bb is using this tab')
+  // In the desk the frame's rail names the agent and offers Take over; the layer over the page draws no bar or rim of its own.
+  await expect(layer.locator('#bar')).toBeHidden()
+  await expect(layer.locator('#rim')).toBeHidden()
+  const frame = await framePage(skiff, tab.id)
+  await expect(frame.locator('#rail-label')).toContainText('bb')
   await agent(skiff, 'tabs.click', tab.id, { ref: query })
 
   // A real click from the X server lands on the layer, and keys sent to the page are dropped before it sees them.
@@ -210,10 +219,11 @@ test('while an agent works its page is locked: a person\'s clicks and keys are s
   await agent(skiff, 'tabs.press', tab.id, { key: 'Enter' })
   await expect.poll(async () => (await log(skiff, FORM)).keys).toContain('Enter')
 
-  // Take over: the layer shrinks to a strip, the agent is refused with a code it can act on, and the user's click lands.
-  await layer.getByRole('button', { name: 'Take over' }).click()
+  // Take over: the layer goes, the agent is refused with a code it can act on, and the user's click lands.
+  await frame.locator('#rail-take').click()
   await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.id === tab.id).agentControl)).toBe('user')
-  await expect(layer.locator('body')).toHaveAttribute('data-mode', 'user')
+  await expect.poll(() => layer.isClosed()).toBe(true)
+  await expect(frame.locator('#rail-label')).toContainText('paused')
   expect(await refused(agent(skiff, 'tabs.click', tab.id, { ref: run }))).toBe('user_has_control')
   expect(await refused(agent(skiff, 'tabs.type', tab.id, { ref: query, text: 'no' }))).toBe('user_has_control')
   await nativeClick(skiff, FORM, '#run')
@@ -224,7 +234,7 @@ test('while an agent works its page is locked: a person\'s clicks and keys are s
   expect((await skiff.state()).tabs.find((t) => t.id === user.id).agent).toBeUndefined()
 
   // Give back: the agent works again, and the layer comes back with its next call.
-  await layer.getByRole('button', { name: 'Give back' }).click()
+  await frame.locator('#rail-take').click()
   await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.id === tab.id).agentControl)).toBe('agent')
   await agent(skiff, 'tabs.type', tab.id, { ref: query, text: 'again', clear: true })
   await expect((await control(skiff, tab.id)).locator('body')).toHaveAttribute('data-mode', 'lock')
