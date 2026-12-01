@@ -408,7 +408,8 @@ function paintSpace(state, id = state.activeSpaceId) {
 /* ---------- the Buoy and what opens from it ---------- */
 
 const GAP = 8
-const BUOY_HEIGHT = 30
+// The thin side of the Buoy: its height as a row, its width as a column.
+const BUOY_THICKNESS = 30
 // Room around an overlay's card for its shadow.
 const SHADOW = 32
 const TABLIST_WIDTH = 300
@@ -417,14 +418,19 @@ const POPUP_SIZE = { width: 440, height: 560 }
 // The Buoy's place as it last said while being dragged or resized; the stored one until then.
 let buoyPlace = null
 skiff.on('buoy-moved', (place) => { buoyPlace = place || null })
-
-// Saved against its nearest sides (or centred), so the Buoy keeps its corner when the desk changes size.
+// Saved against its nearest sides (or centred along the way it runs), so the Buoy keeps its corner when the desk changes size. `width` is remembered for the row, `height` for the column.
+const buoyVertical = (state) => state?.settings?.buoyOrientation === 'vertical'
 function buoyRect(state, place = buoyPlace || readStore('buoy')) {
   const { width: W, height: H } = deskSize(state)
-  const width = Math.min(place?.width || 200, W - 2 * GAP)
-  const x = !place ? 12 : place.ax === 'r' ? W - place.x - width : place.ax === 'c' ? (W - width) / 2 + place.x : place.x
-  const y = !place ? H - BUOY_HEIGHT - GAP : place.ay === 'b' ? H - place.y - BUOY_HEIGHT : place.y
-  return { x: Math.round(clamp(x, GAP, W - GAP - width)), y: Math.round(clamp(y, GAP, H - GAP - BUOY_HEIGHT)), width, height: BUOY_HEIGHT }
+  const vertical = buoyVertical(state)
+  const width = vertical ? BUOY_THICKNESS : Math.min(place?.width || 200, W - 2 * GAP)
+  const height = vertical ? Math.min(place?.height || 200, H - 2 * GAP) : BUOY_THICKNESS
+  // A place centred for the other direction falls back to its side (left, bottom).
+  const ax = vertical && place?.ax === 'c' ? 'l' : place?.ax
+  const ay = !vertical && place?.ay === 'c' ? 'b' : place?.ay
+  const x = !place ? 12 : ax === 'r' ? W - place.x - width : ax === 'c' ? (W - width) / 2 + place.x : place.x
+  const y = !place ? H - height - GAP : ay === 'b' ? H - place.y - height : ay === 'c' ? (H - height) / 2 + place.y : place.y
+  return { x: Math.round(clamp(x, GAP, W - GAP - width)), y: Math.round(clamp(y, GAP, H - GAP - height)), width, height }
 }
 const overlapsRect = (p, r) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
 
@@ -471,21 +477,34 @@ function stripCellAt(strip, p) {
   return strip.cells.reduce((best, cell) => (Math.abs(p.x - mid(cell)) < Math.abs(p.x - mid(best)) ? cell : best)).name
 }
 
-// A card opening from the Buoy: above it in the lower half of the desk, below it in the upper half, flush with its side.
+// A card opening from the Buoy: as a row, above it in the lower half of the desk and below it in the upper half, flush with its side; as a column, beside it, to its right in the left half and to its left in the right half, flush with its top or bottom.
 function anchor(state, width, height) {
   const { width: W, height: H } = deskSize(state)
   const b = buoyRect(state)
-  const above = b.y + b.height / 2 > H / 2
-  const room = Math.max(120, above ? b.y - 2 * GAP : H - b.y - b.height - 2 * GAP)
-  const w = Math.min(width, W - 2 * GAP)
-  const h = Math.min(Math.ceil(height), room)
-  const mid = b.x + b.width / 2
-  const side = mid < W / 3 ? 'left' : mid > W * 2 / 3 ? 'right' : 'centre'
-  const x = clamp(side === 'left' ? b.x : side === 'right' ? b.x + b.width - w : mid - w / 2, GAP, W - GAP - w)
-  const y = clamp(above ? b.y - GAP - h : b.y + b.height + GAP, 0, H - h)
+  let x, y, w, h, room, side
+  const vertical = buoyVertical(state)
+  const above = !vertical && b.y + b.height / 2 > H / 2
+  const beside = vertical ? (b.x + b.width / 2 < W / 2 ? 'right' : 'left') : null
+  if (vertical) {
+    room = Math.max(120, beside === 'right' ? W - b.x - b.width - 2 * GAP : b.x - 2 * GAP)
+    w = Math.min(width, room)
+    h = Math.min(Math.ceil(height), H - 2 * GAP)
+    const mid = b.y + b.height / 2
+    side = mid < H / 3 ? 'top' : mid > H * 2 / 3 ? 'bottom' : 'centre'
+    x = clamp(beside === 'right' ? b.x + b.width + GAP : b.x - GAP - w, 0, W - w)
+    y = clamp(side === 'top' ? b.y : side === 'bottom' ? b.y + b.height - h : mid - h / 2, GAP, H - GAP - h)
+  } else {
+    room = Math.max(120, above ? b.y - 2 * GAP : H - b.y - b.height - 2 * GAP)
+    w = Math.min(width, W - 2 * GAP)
+    h = Math.min(Math.ceil(height), room)
+    const mid = b.x + b.width / 2
+    side = mid < W / 3 ? 'left' : mid > W * 2 / 3 ? 'right' : 'centre'
+    x = clamp(side === 'left' ? b.x : side === 'right' ? b.x + b.width - w : mid - w / 2, GAP, W - GAP - w)
+    y = clamp(above ? b.y - GAP - h : b.y + b.height + GAP, 0, H - h)
+  }
   const x0 = Math.max(0, Math.floor(x - SHADOW)), y0 = Math.max(0, Math.floor(y - SHADOW))
   const bounds = { x: x0, y: y0, width: Math.min(W, Math.ceil(x + w + SHADOW)) - x0, height: Math.min(H, Math.ceil(y + h + SHADOW)) - y0 }
-  return { bounds, card: { x: x - x0, y: y - y0, width: w, height: h, room, bottom: bounds.height - (y - y0) - h }, above, side }
+  return { bounds, card: { x: x - x0, y: y - y0, width: w, height: h, room, bottom: bounds.height - (y - y0) - h }, above, beside, side }
 }
 
 // The base page handles every Buoy action, since it alone tracks the open overlays.
@@ -511,8 +530,9 @@ function closeOverlay(name = overlayName, data = {}) {
 // A freshly opened overlay grows out of the Buoy, from the side it sits on.
 function grow(el) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return
-  const from = document.documentElement.classList.contains('above') ? 10 : -10
-  el.animate([{ opacity: 0, transform: `translateY(${from}px) scale(.95)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' })
+  const root = document.documentElement.classList
+  const slide = root.contains('beside-right') ? 'translateX(-10px)' : root.contains('beside-left') ? 'translateX(10px)' : `translateY(${root.contains('above') ? 10 : -10}px)`
+  el.animate([{ opacity: 0, transform: `${slide} scale(.95)` }, { opacity: 1, transform: 'none' }], { duration: 200, easing: 'cubic-bezier(.2, .8, .2, 1)' })
 }
 document.documentElement.classList.toggle('mac', navigator.userAgent.includes('Mac'))
 const appearance = matchMedia('(prefers-color-scheme: dark)')

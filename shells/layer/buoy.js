@@ -41,6 +41,8 @@ let noticeText = ''
 let noticeTimer
 let press = null
 let dockKey = ''
+// Whether the pill was last laid out as a column; null before the first state.
+let facing = null
 
 function renderPill() {
   if (!state) return
@@ -69,7 +71,9 @@ function renderPill() {
   $('update-pill').title = update
   $('update-pill').setAttribute('aria-label', update)
   pill.classList.toggle('drop', hiding)
-  renderDock(space, `${nameShown}|${space.name}|${note}|${update}`)
+  const vertical = buoyVertical(state)
+  if (vertical !== facing) turn(vertical)
+  renderDock(space, `${nameShown}|${space.name}|${note}|${update}|${vertical}`)
   $('buoy-more')?.setAttribute('aria-expanded', String(list))
   fit()
 }
@@ -100,7 +104,8 @@ const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?
 // Folded first: open tabs without an agent, then favorites that are not open, then the rest, each from the last backwards.
 function renderDock(space, extra) {
   const active = state.activeTabBySpace[space.id]
-  const limit = Math.floor(deskSize(state).width * DOCK_SHARE)
+  const vertical = buoyVertical(state)
+  const limit = Math.floor(deskSize(state)[vertical ? 'height' : 'width'] * DOCK_SHARE)
   const mine = visibleTabs(state, space.id)
   const favs = mine.filter((t) => t.favorite)
   const tabs = mine.filter((t) => !t.favorite && !t.userPeek && (isPlain(t) || isOpen(t)))
@@ -149,16 +154,32 @@ function renderDock(space, extra) {
   }
   let folded = 0
   draw(folded)
-  while (folded < folding.length && row.offsetWidth > limit) draw(++folded)
+  while (folded < folding.length && (vertical ? row.offsetHeight : row.offsetWidth) > limit) draw(++folded)
 }
 
-// Remembered against the nearest sides, so a smaller desk keeps the Buoy in its corner.
-function placeAt(x, y, width) {
+// The pill turns as a whole: it keeps the sides it was nearest to, now laid out the other way.
+function turn(vertical) {
+  const first = facing === null
+  facing = vertical
+  pill.classList.toggle('vertical', vertical)
+  if (first || !place) return
+  const r = buoyRect(state, place)
+  place = placeAt(r.x, r.y, r.width, r.height)
+  writeStore('buoy', place)
+}
+
+// Remembered against the nearest sides, so a smaller desk keeps the Buoy in its corner; centred only along the way it runs. The size is kept for the direction it was measured in.
+function placeAt(x, y, width, height) {
   const { width: W, height: H } = deskSize(state)
-  const centred = Math.abs(x - (W - width) / 2) < 1
+  const vertical = buoyVertical(state)
+  const centredX = !vertical && Math.abs(x - (W - width) / 2) < 1
+  const centredY = vertical && Math.abs(y - (H - height) / 2) < 1
+  const left = x + width / 2 < W / 2
+  const top = y + height / 2 < H / 2
   return {
-    ax: centred ? 'c' : x + width / 2 < W / 2 ? 'l' : 'r', x: centred ? 0 : x + width / 2 < W / 2 ? x : W - x - width,
-    ay: y + BUOY_HEIGHT / 2 < H / 2 ? 't' : 'b', y: y + BUOY_HEIGHT / 2 < H / 2 ? y : H - y - BUOY_HEIGHT, width
+    ax: centredX ? 'c' : left ? 'l' : 'r', x: centredX ? 0 : left ? x : W - x - width,
+    ay: centredY ? 'c' : top ? 't' : 'b', y: centredY ? 0 : top ? y : H - y - height,
+    width: vertical ? place?.width : width, height: vertical ? height : place?.height
   }
 }
 
@@ -166,13 +187,16 @@ function placeAt(x, y, width) {
 let shownAt = ''
 let movedAt = ''
 function fit() {
-  const width = Math.ceil(row.offsetWidth)
-  if (!place) place = { ax: 'l', x: 12, ay: 'b', y: GAP, width }
-  if (place.width !== width) {
-    place = { ...place, width }
+  const vertical = buoyVertical(state)
+  const size = Math.ceil(vertical ? row.offsetHeight : row.offsetWidth)
+  const along = vertical ? 'height' : 'width'
+  if (!place) place = { ax: 'l', x: 12, ay: 'b', y: GAP, [along]: size }
+  if (place[along] !== size) {
+    place = { ...place, [along]: size }
     if (!press?.moved) writeStore('buoy', place)
   }
   const r = buoyRect(state, place)
+  pill.classList.toggle('right-half', r.x + r.width / 2 >= deskSize(state).width / 2)
   if (!open && !closing) Object.assign(pill.style, { left: `${r.x}px`, top: `${r.y}px` })
   sync(r)
 }
@@ -233,15 +257,16 @@ document.addEventListener('pointermove', (e) => {
     skiff.call('ui.setDesk', { capture: true }).catch(() => {})
   }
   const { width: W, height: H } = deskSize(state)
-  const { width } = press.r0
+  const { width, height } = press.r0
+  const vertical = buoyVertical(state)
   const pull = (v, targets) => targets.reduce((best, t) => (Math.abs(t - v) < Math.abs(best - v) ? t : best))
   let x = press.r0.x + dx
   let y = press.r0.y + dy
-  const sx = pull(x, [GAP, (W - width) / 2, W - GAP - width])
-  const sy = pull(y, [GAP, H - GAP - BUOY_HEIGHT])
+  const sx = pull(x, vertical ? [GAP, W - GAP - width] : [GAP, (W - width) / 2, W - GAP - width])
+  const sy = pull(y, vertical ? [GAP, (H - height) / 2, H - GAP - height] : [GAP, H - GAP - height])
   if (Math.abs(sx - x) <= PULL) x = sx
   if (Math.abs(sy - y) <= PULL) y = sy
-  place = placeAt(clamp(x, GAP, W - GAP - width), clamp(y, GAP, H - GAP - BUOY_HEIGHT), width)
+  place = placeAt(clamp(x, GAP, W - GAP - width), clamp(y, GAP, H - GAP - height), width, height)
   fit()
 })
 function release(e) {

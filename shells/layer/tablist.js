@@ -67,6 +67,8 @@ function fit() {
   const natural = rows.scrollHeight + card.offsetHeight - rows.clientHeight
   const a = anchor(state, TABLIST_WIDTH, natural)
   document.documentElement.classList.toggle('above', a.above)
+  document.documentElement.classList.toggle('beside-right', a.beside === 'right')
+  document.documentElement.classList.toggle('beside-left', a.beside === 'left')
   Object.assign(card.style, { left: `${a.card.x}px`, top: `${a.card.y}px`, width: `${a.card.width}px`, height: `${a.card.height}px` })
   const hit = [{ x: a.card.x, y: a.card.y, width: a.card.width, height: a.card.height }]
   const key = JSON.stringify([a.bounds, hit])

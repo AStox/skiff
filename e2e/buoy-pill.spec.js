@@ -377,3 +377,104 @@ test('an agent tab keeps its own icon when two favorites share its host or when 
   await expect(icon(buoy, far).locator('.agent-dot')).toHaveAttribute('data-state', 'working')
   await expect(icon(buoy, first)).toHaveAttribute('data-agent-tab-id', agentTab)
 })
+
+const shellPage = async (skiff, suffix) => {
+  await expect.poll(() => skiff.app.context().pages().some((page) => page.url().endsWith(suffix) && !page.isClosed())).toBe(true)
+  return skiff.app.context().pages().find((page) => page.url().endsWith(suffix) && !page.isClosed())
+}
+const tabsAction = (skiff) => skiff.rpc('ui.emit', { name: 'buoy', data: { action: 'tabs' }, focus: false })
+const pillBox = async (buoy) => {
+  const box = await buoy.locator('#buoy').boundingBox()
+  return { x: Math.round(box.x), y: Math.round(box.y), width: Math.round(box.width), height: Math.round(box.height) }
+}
+const closeCard = async (buoy) => {
+  await buoy.keyboard.press('Escape')
+  await expect(buoy.locator('#buoy.open')).toHaveCount(0)
+  await expect(buoy.locator('#buoy.morphing')).toHaveCount(0)
+}
+const chooseDirection = async (skiff, value) => {
+  const card = await skiff.card()
+  if (!(await card.locator('#settings-page-skiff').count())) await card.locator('#settings-toggle').click()
+  await card.locator('#settings-page-skiff').click()
+  await card.locator('#setting-buoyOrientation').selectOption(value)
+  await expect.poll(async () => (await skiff.state()).settings.buoyOrientation).toBe(value)
+  await closeCard(card)
+  return card
+}
+
+test('the Buoy direction setting turns the pill into a column that drags, opens its card and lists beside it, and turns back', async ({ skiff }) => {
+  const favorite = await createTab(skiff, '/one?fav')
+  await skiff.rpc('tabs.setFavorite', { id: favorite, favorite: true })
+  const other = await createTab(skiff, '/two')
+  const buoy = await skiff.bar()
+  await expect(icon(buoy, other)).toBeVisible()
+  const desk = await buoy.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  expect((await skiff.state()).settings.buoyOrientation).toBe('horizontal')
+  const row = await pillBox(buoy)
+  expect(row.width).toBeGreaterThan(row.height)
+  expect(row.height).toBe(30)
+
+  // Picked in Settings, the pill turns at once and stays in its corner of the desk.
+  await chooseDirection(skiff, 'vertical')
+  await expect(buoy.locator('#buoy.vertical')).toHaveCount(1)
+  await expect.poll(async () => (await pillBox(buoy)).height).toBeGreaterThan(row.height)
+  const column = await pillBox(buoy)
+  expect(column.height).toBeGreaterThan(column.width)
+  expect(column.width).toBe(30)
+  expect(column.x).toBe(row.x)
+  expect(column.y + column.height).toBe(row.y + row.height)
+  // Text stays upright: the dock stacks its icons top to bottom.
+  const tops = await buoy.locator('#buoy-dock .buoy-tab').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y))
+  expect(tops).toEqual([...tops].sort((a, b) => a - b))
+  expect(new Set(await buoy.locator('#buoy-dock .buoy-tab').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().x)))).size).toBe(1)
+  expect(await buoy.evaluate(() => JSON.stringify(buoyRect(state)))).toBe(JSON.stringify({ ...column, x: column.x, y: column.y }))
+
+  // Dragged to the right edge and the centre line it snaps to both.
+  const main = await buoy.locator('#buoy-main').boundingBox()
+  const from = { x: main.x + main.width / 2, y: main.y + main.height / 2 }
+  await buoy.mouse.move(from.x, from.y)
+  await buoy.mouse.down()
+  await buoy.mouse.move(from.x + 200, from.y - 100, { steps: 4 })
+  await buoy.mouse.move(desk.width - 30, desk.height / 2 - column.height / 2 + 6, { steps: 8 })
+  await buoy.mouse.up()
+  await expect.poll(() => buoy.evaluate(() => [place.ax, place.ay])).toEqual(['r', 'c'])
+  const dragged = await pillBox(buoy)
+  expect(dragged.x + dragged.width).toBe(desk.width - 8)
+  expect(Math.abs(dragged.y + dragged.height / 2 - desk.height / 2)).toBeLessThanOrEqual(1)
+  expect(dragged.height).toBe(column.height)
+  await expect(buoy.locator('#buoy.vertical.right-half')).toHaveCount(1)
+
+  // The card grows out of the column in the middle of the desk and the column comes back where it was.
+  await buoy.locator('#buoy-main').click()
+  await expect(buoy.locator('#buoy.open:not(.morphing)')).toHaveCount(1)
+  const card = await pillBox(buoy)
+  expect(card.width).toBeGreaterThan(400)
+  expect(Math.abs(card.x + card.width / 2 - desk.width / 2)).toBeLessThanOrEqual(2)
+  await closeCard(buoy)
+  expect(await pillBox(buoy)).toEqual(dragged)
+
+  // The tab list opens to the left of a column in the right half, level with it, and closes again.
+  await tabsAction(skiff)
+  const list = await shellPage(skiff, '/tablist.html')
+  await expect(list.locator('html.beside-left')).toHaveCount(1)
+  await expect(list.locator('#tablist .row')).not.toHaveCount(0)
+  const where = await skiff.app.evaluate(({ BrowserWindow }, names) => names.map((name) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith(name))?.getBounds()), ['/tablist.html', '/buoy.html'])
+  const listBox = await list.locator('#tablist').boundingBox()
+  const listRect = { x: where[0].x + listBox.x, y: where[0].y + listBox.y, width: listBox.width, height: listBox.height }
+  const pill = { x: where[1].x + dragged.x, y: where[1].y + dragged.y }
+  expect(listRect.x + listRect.width).toBeLessThanOrEqual(pill.x)
+  expect(pill.x - (listRect.x + listRect.width)).toBeLessThanOrEqual(12)
+  expect(listRect.y).toBeLessThanOrEqual(pill.y + dragged.height)
+  expect(listRect.y + listRect.height).toBeGreaterThanOrEqual(pill.y)
+  await tabsAction(skiff)
+  await expect.poll(() => floatOpen(skiff, '/tablist.html')).toBe(false)
+
+  // Turned back it is a row again, at the right edge and the bottom, the side it was nearest.
+  await chooseDirection(skiff, 'horizontal')
+  await expect(buoy.locator('#buoy.vertical')).toHaveCount(0)
+  await expect.poll(async () => (await pillBox(buoy)).width).toBeGreaterThan(30)
+  const again = await pillBox(buoy)
+  expect(again.height).toBe(30)
+  expect(again.x + again.width).toBe(desk.width - 8)
+  expect(again.y + again.height).toBe(desk.height - 8)
+})

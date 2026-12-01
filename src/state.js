@@ -191,7 +191,7 @@ function load(raw = {}) {
   if (!(s.settings.version >= 1) && s.settings.searchUrl === 'https://duckduckgo.com/?q=%s') s.settings.searchUrl = GOOGLE
   s.settings.version = 1
   delete s.settings.shell
-  if (!settingsCatalog.get('tabLayout').enum.includes(s.settings.tabLayout)) s.settings.tabLayout = 'free'
+  for (const id of ['tabLayout', 'buoyOrientation']) if (!settingsCatalog.get(id).enum.includes(s.settings[id])) s.settings[id] = settingsCatalog.get(id).default
   const j = s.settings.shortcuts['CmdOrCtrl+J']
   if (j?.method === 'ui.emit' && j.params?.name === 'toggle-ai') s.settings.shortcuts['CmdOrCtrl+J'] = SHORTCUTS['CmdOrCtrl+J']
   if (s.settings.shortcuts['CmdOrCtrl+Shift+N']?.method === 'incognito.open' && !s.settings.shortcuts['CmdOrCtrl+Shift+N'].params) s.settings.shortcuts['CmdOrCtrl+Shift+N'] = SHORTCUTS['CmdOrCtrl+Shift+N']
@@ -1473,6 +1473,7 @@ function aiSettings(value, current = AI) {
 function setSettings(s, p) {
   const next = {}
   if (p.tabLayout !== undefined) next.tabLayout = settingsCatalog.validate('tabLayout', p.tabLayout)
+  if (p.buoyOrientation !== undefined) next.buoyOrientation = settingsCatalog.validate('buoyOrientation', p.buoyOrientation)
   for (const key of ['downloadAskWhere', 'memorySaver', 'transcriptRecovery']) {
     if (p[key] === undefined) continue
     if (typeof p[key] !== 'boolean') throw bad(`${key} must be true or false`)

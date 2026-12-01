@@ -206,6 +206,15 @@ test('tabLayout is a validated setting that defaults to free', () => {
   assert.throws(() => S.setSettings(s, { tabLayout: 3 }), { code: 'bad_params' })
 })
 
+test('buoyOrientation is a validated setting that defaults to horizontal', () => {
+  const s = S.load()
+  assert.equal(s.settings.buoyOrientation, 'horizontal')
+  S.setSettings(s, { buoyOrientation: 'vertical' })
+  assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).settings.buoyOrientation, 'vertical')
+  assert.equal(S.load({ settings: { buoyOrientation: 'diagonal' } }).settings.buoyOrientation, 'horizontal')
+  for (const gone of ['diagonal', 3, '']) assert.throws(() => S.setSettings(s, { buoyOrientation: gone }), { code: 'bad_params' })
+})
+
 test('in Full a placed or tiled window keeps its own rect, and free finds it where it was', () => {
   const { s, tabs } = desk(2)
   const own = { ...tabs[0].desk }
