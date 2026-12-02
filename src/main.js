@@ -742,7 +742,7 @@ function deskLayout() {
   return tabs.map((t) => {
     const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
     // An agent tab's frame is thicker and holds its conversation, so its page is smaller inside the same window.
-    const a = f && S.agentInsets(t, r.width)
+    const a = f && S.agentInsets(t, r.width, state.settings.agentSide)
     const page = a ? { x: r.x + a.left, y: r.y + a.top, width: Math.max(120, r.width - a.left - a.right), height: Math.max(80, r.height - a.top - a.bottom) } : r
     return { tab: t, bounds: toDip(page), tiled: Boolean(r.tiled), radius: a ? Math.round(6 * win.webContents.getZoomFactor()) : radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
   })

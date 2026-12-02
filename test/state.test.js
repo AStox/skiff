@@ -1254,11 +1254,19 @@ test('an agent tab can name its bb thread; the conversation beside it opens, sur
 
 test('an agent tab\'s frame is thicker: an edge all round and a rail, or the open conversation, on the right', () => {
   assert.equal(S.agentInsets({ url: 'x' }, 800), null)
-  assert.deepEqual(S.agentInsets({ agent: 'Claude' }, 800), { top: 10, left: 10, bottom: 10, right: 44 })
-  assert.deepEqual(S.agentInsets({ agent: 'Claude', agentPanel: true }, 800), { top: 10, left: 10, bottom: 10, right: 44 })
-  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 800).right, 304)
-  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 400).right, 240)
-  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 2000).right, 360)
+  // On the left by default.
+  assert.deepEqual(S.agentInsets({ agent: 'Claude' }, 800), { top: 10, left: 44, bottom: 10, right: 10 })
+  assert.deepEqual(S.agentInsets({ agent: 'Claude', agentPanel: true }, 800), { top: 10, left: 44, bottom: 10, right: 10 })
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 800).left, 304)
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 400).left, 240)
+  assert.equal(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 2000, 'left').left, 360)
+  // Or on the right.
+  assert.deepEqual(S.agentInsets({ agent: 'Claude' }, 800, 'right'), { top: 10, left: 10, bottom: 10, right: 44 })
+  assert.deepEqual(S.agentInsets({ agent: 'Claude', agentThread: 'thr_a', agentPanel: true }, 800, 'right'), { top: 10, left: 10, bottom: 10, right: 304 })
+  const s = S.load()
+  S.setSettings(s, { agentSide: 'right' })
+  assert.equal(s.settings.agentSide, 'right')
+  assert.throws(() => S.setSettings(s, { agentSide: 'top' }), { code: 'bad_params' })
 })
 
 test('a finished agent tab is unseen until it is shown; a tab with no call for two minutes is idle; handed tabs are saved with their agent', () => {

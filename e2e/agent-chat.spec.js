@@ -54,7 +54,7 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
 
   // Folded: a 10px edge and the 44px rail, with the agent's unread messages counted.
   const rect = (await skiff.state()).tabs.find((t) => t.id === tab.id).desk
-  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
   await expect(frame.locator('#agent-rail')).toBeVisible()
   await expect(frame.locator('#rail-label')).toContainText('Claude')
   await expect(frame.locator('.chat-badge')).toHaveText('2')
@@ -63,7 +63,9 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   await frame.locator('#rail-open').click()
   await expect(frame.locator('#convo')).toBeVisible()
   expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentPanel).toBe(true)
-  await expect.poll(async () => (await pageBounds(skiff, url)).width).toBe(rect.width - 10 - Math.round(Math.min(360, Math.max(240, rect.width * 0.38))))
+  const panel = Math.round(Math.min(360, Math.max(240, rect.width * 0.38)))
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + panel, y: rect.y + 10, width: rect.width - 10 - panel, height: rect.height - 20 })
+  await expect(frame.locator('#agent')).toHaveClass(/left/)
   await expect(frame.locator('.msg-user').first()).toContainText('Why does the compose-dash preview deploy fail?')
   await expect(frame.locator('.msg-agent').first().locator('strong')).toHaveText('CI run')
   await expect(frame.locator('.tool-row')).toContainText('gh run view 1188')
@@ -158,7 +160,7 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
 
   // Folded again, the page gets its room back.
   await frame.locator('#convo-close').click()
-  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
   await expect(frame.locator('.chat-badge')).toHaveCount(0)
 })
 
@@ -206,10 +208,19 @@ test('a tab whose agent named no thread keeps the thick frame and rail, with not
   const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
   await expect(frame.locator('#agent-rail')).toBeVisible()
   await expect(frame.locator('#rail-open')).toHaveCount(0)
-  await expect(frame.locator('#rail-take')).toBeVisible()
+  await expect(frame.locator('#rail-take')).toHaveText('Take over')
+  await expect(frame.locator('#rail-take')).toHaveAttribute('title', /Take over: omp stops/)
   await expect(skiff.rpc('tabs.setAgentPanel', { id: tab.id, open: true })).rejects.toThrow(/no agent conversation/)
+  // The rail moves to the right with the setting, and the page to the left.
+  const rect = (await skiff.state()).tabs.find((t) => t.id === tab.id).desk
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await skiff.rpc('settings.set', { agentSide: 'right' })
+  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 10, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect(frame.locator('#agent')).not.toHaveClass(/left/)
   // Taking it over from the rail.
   await frame.locator('#rail-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('user')
   await expect(frame.locator('#rail-label')).toContainText('paused')
+  await expect(frame.locator('#rail-take')).toHaveText('Give back')
+  await expect(frame.locator('#rail-take')).toHaveClass(/held/)
 })

@@ -23,6 +23,8 @@
   let fileHits = []
   let fileQuery = null
   let showMore = false
+  // Whether the rail and conversation are on the left of the page (settings.agentSide).
+  let left = true
   const openGroups = new Set()
 
   const AVATAR = '#7a5af8'
@@ -62,11 +64,14 @@
       return reportHit()
     }
     const open = isOpen(t)
-    const insets = agentInsets(t, innerWidth - IN.left - IN.right)
-    root.style.setProperty('--side', `${insets.right}px`)
+    const insets = agentInsets(t, innerWidth - IN.left - IN.right, state.settings.agentSide)
+    left = state.settings.agentSide !== 'right'
+    const side = left ? insets.left : insets.right
+    root.classList.toggle('left', left)
+    root.style.setProperty('--side', `${side}px`)
     $('agent-rail').hidden = open
     $('convo').hidden = !open
-    $('convo').style.width = `${insets.right}px`
+    $('convo').style.width = `${side}px`
     if (t.agentThread && (watching?.thread !== t.agentThread || watching.open !== open)) watch(t.agentThread, open)
     else if (!t.agentThread && watching) unwatch()
     drawRail(t)
@@ -127,13 +132,16 @@
   function drawRail(t) {
     if (!t?.agent || isOpen(t)) return
     const count = t.agentThread ? unread() : 0
-    const key = JSON.stringify([t.agent, agentState(t), stateText(t), count, Boolean(t.agentThread), avatarColor()])
+    const key = JSON.stringify([t.agent, agentState(t), stateText(t), count, Boolean(t.agentThread), avatarColor(), left])
     if (key === railKey) return
     railKey = key
     const face = avatar(t)
     if (count) face.append(h('span', { class: 'chat-badge', 'aria-label': `${count} new` }, String(count)))
-    const expand = t.agentThread && h('button', { class: 'rail-btn', id: 'rail-open', type: 'button', title: 'Show the conversation', 'aria-label': `Show ${t.agent}'s conversation`, onclick: () => setOpen(true) }, icon('chevron-left'))
-    const take = h('button', { class: 'rail-btn', id: 'rail-take', type: 'button', title: t.agentControl === 'user' ? 'Give back' : 'Take over', 'aria-label': t.agentControl === 'user' ? `Give the tab back to ${t.agent}` : 'Take over this tab', onclick: () => takeOver(t) }, icon(t.agentControl === 'user' ? 'undo' : 'hand'))
+    const expand = t.agentThread && h('button', { class: 'rail-btn', id: 'rail-open', type: 'button', title: 'Show the conversation', 'aria-label': `Show ${t.agent}'s conversation`, onclick: () => setOpen(true) }, icon(left ? 'chevron-right' : 'chevron-left'))
+    // Its words under the icon: an icon alone did not say what it does.
+    const user = t.agentControl === 'user'
+    const take = h('button', { class: `rail-take${user ? ' held' : ''}`, id: 'rail-take', type: 'button', title: user ? `Give the tab back: ${t.agent} carries on` : `Take over: ${t.agent} stops, and the page is yours`, 'aria-label': user ? `Give the tab back to ${t.agent}` : 'Take over this tab' }, icon(user ? 'undo' : 'hand'), h('span', { class: 'rail-take-text' }, user ? 'Give back' : 'Take over'))
+    take.addEventListener('click', () => takeOver(t))
     const label = h('div', { id: 'rail-label', title: `${t.agent}, ${stateText(t)}` }, t.agent, h('span', {}, ` · ${stateText(t)}`))
     const faceBtn = t.agentThread ? h('button', { class: 'rail-face', type: 'button', title: 'Show the conversation', onclick: () => setOpen(true) }, face) : face
     $('agent-rail').replaceChildren(...[expand, faceBtn, label, take].filter(Boolean))
@@ -155,15 +163,15 @@
   function drawHead(t) {
     const c = convo || {}
     const sub = [c.provider?.name, c.status === 'active' || c.running ? 'working' : c.status, c.environment?.path?.replace(/^\/(?:Users|home)\/[^/]+/, '~')].filter(Boolean).join(' · ')
-    const key = JSON.stringify([t.agent, c.title, sub, agentState(t), t.agentControl, avatarColor()])
+    const key = JSON.stringify([t.agent, c.title, sub, agentState(t), t.agentControl, avatarColor(), left])
     if (key === headKey) return
     headKey = key
     const user = t.agentControl === 'user'
     $('convo-head').replaceChildren(
       avatar(t, true),
       h('div', { class: 'convo-who' }, h('div', { class: 'convo-title', title: c.title || t.agent }, user ? `${t.agent} is paused` : c.title || t.agent), h('div', { class: 'convo-sub', title: sub }, user ? 'you have this tab' : sub || 'bb thread')),
-      h('button', { class: `chat-pill${user ? ' solid' : ''}`, type: 'button', id: 'convo-take', onclick: () => (user ? giveBack() : takeOver(t)) }, icon(user ? 'undo' : 'hand'), user ? 'Give back' : 'Take over'),
-      h('button', { class: 'rail-btn', type: 'button', id: 'convo-close', title: 'Fold into the rail', 'aria-label': 'Fold the conversation', onclick: () => setOpen(false) }, icon('chevron-right'))
+      h('button', { class: `chat-pill${user ? ' solid' : ''}`, type: 'button', id: 'convo-take', title: user ? `Give the tab back: ${t.agent} carries on (anything typed below goes with it)` : `Take over: ${t.agent} stops, and the page is yours`, onclick: () => (user ? giveBack() : takeOver(t)) }, icon(user ? 'undo' : 'hand'), user ? 'Give back' : 'Take over'),
+      h('button', { class: 'rail-btn', type: 'button', id: 'convo-close', title: 'Fold into the rail', 'aria-label': 'Fold the conversation', onclick: () => setOpen(false) }, icon(left ? 'chevron-left' : 'chevron-right'))
     )
   }
 

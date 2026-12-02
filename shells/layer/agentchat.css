@@ -11,6 +11,7 @@ html.frame {
   html.frame { --chat-surface: #23221f; --chat-bubble: rgba(255, 255, 255, .07); --chat-deep: color-mix(in srgb, var(--accent) 55%, #fff); --chat-line: rgba(255, 255, 255, .1); }
 }
 #agent { position: fixed; inset: 30px 12px 12px; border-radius: 10px; background: var(--ear); display: flex; justify-content: flex-end; color: var(--ink); }
+#agent.left { justify-content: flex-start; }
 html.frame.tiled #agent { border-radius: 10px; }
 #agent[hidden] { display: none; }
 #agent .icon { width: 14px; height: 14px; }
@@ -34,7 +35,15 @@ html.frame.tiled #agent { border-radius: 10px; }
 .rail-btn:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 #rail-label { writing-mode: vertical-rl; font-size: 11px; font-weight: 600; color: var(--chat-deep); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-height: 50%; }
 #rail-label span { font-weight: 450; opacity: .75; }
-#rail-take { margin-top: auto; }
+/* Take over or Give back, as words under the icon; solid in the space colour while the user holds the tab, so giving it back is plain to see. */
+.rail-take { margin-top: auto; width: 38px; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 2px 5px; border-radius: 9px; color: var(--chat-deep) !important; background: var(--chat-bubble); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chat-deep) 22%, transparent); }
+.rail-take .icon { width: 15px; height: 15px; }
+.rail-take-text { font-size: 9.5px; font-weight: 650; line-height: 1.1; text-align: center; white-space: normal; }
+.rail-take:hover { background: var(--chat-surface); box-shadow: inset 0 0 0 1.5px var(--chat-deep); }
+.rail-take.held { background: var(--accent); color: #fff !important; box-shadow: none; }
+.rail-take.held:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
+#convo-take { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--chat-deep) 22%, transparent); }
+#convo-take:hover { box-shadow: inset 0 0 0 1.5px var(--chat-deep); }
 
 /* the open conversation */
 #convo { flex: none; display: flex; flex-direction: column; min-height: 0; padding: 4px 10px 10px; position: relative; }

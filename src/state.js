@@ -1068,15 +1068,16 @@ function setAgentPanel(s, p) {
   return tab
 }
 
-// An agent tab's frame is thicker than a plain one and its page that much smaller: an edge of AGENT_EDGE all round, and on the right the rail, or the conversation when it is open.
+// An agent tab's frame is thicker than a plain one and its page that much smaller: an edge of AGENT_EDGE all round, and on one side (settings.agentSide, left by default) the rail, or the conversation when it is open.
 // width is the window's page width without them. shells/layer/common.js has the same numbers.
 const AGENT_EDGE = 10
 const AGENT_RAIL = 44
 const agentPanelWidth = (width) => Math.round(Math.min(360, Math.max(240, width * 0.38)))
-function agentInsets(tab, width) {
+// side: settings.agentSide, the frame's side the rail and conversation are on; left unless it says right.
+function agentInsets(tab, width, side) {
   if (!tab?.agent) return null
-  const right = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
-  return { top: AGENT_EDGE, left: AGENT_EDGE, bottom: AGENT_EDGE, right }
+  const panel = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
+  return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
 
 // The agent is done with a tab. watching: the user is looking at it, so there is nothing unseen.
@@ -1541,6 +1542,7 @@ function setSettings(s, p) {
   const next = {}
   if (p.tabLayout !== undefined) next.tabLayout = settingsCatalog.validate('tabLayout', p.tabLayout)
   if (p.buoyOrientation !== undefined) next.buoyOrientation = settingsCatalog.validate('buoyOrientation', p.buoyOrientation)
+  if (p.agentSide !== undefined) next.agentSide = settingsCatalog.validate('agentSide', p.agentSide)
   if (p.driver !== undefined) next.driver = driverSettings({ ...s.settings.driver, ...(isObject(p.driver) ? p.driver : { bad: true }) })
   for (const key of ['downloadAskWhere', 'agentAutoArchive', 'memorySaver', 'transcriptRecovery']) {
     if (p[key] === undefined) continue
