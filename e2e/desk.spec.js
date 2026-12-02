@@ -959,7 +959,7 @@ test.describe('layer panel and Buoy', () => {
   const isHome = (buoy) => buoy.evaluate(() => {
     const el = document.getElementById('buoy')
     const r = el.getBoundingClientRect()
-    const p = buoyRect(state, place)
+    const p = buoyRect(state, places.shared)
     return !el.classList.contains('open') && !el.classList.contains('morphing') && Math.abs(r.x - p.x) < 1 && Math.abs(r.y - p.y) < 1 && Math.abs(r.width - p.width) < 1 && Math.abs(r.height - p.height) < 1
   })
   const cardRect = (buoy) => buoy.evaluate(() => { const r = document.getElementById('buoy').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
@@ -1026,7 +1026,7 @@ test.describe('layer panel and Buoy', () => {
     // Escape closes it into the pill's place and gives the keyboard back to the page.
     await buoy.keyboard.press('Escape')
     await closed()
-    expect(await buoyHit(skiff)).toEqual([await buoy.evaluate(() => buoyRect(state, place))])
+    expect(await buoyHit(skiff)).toEqual([await buoy.evaluate(() => buoyRect(state, places.shared))])
     await expect.poll(() => hasFocus(skiff, pageTwo)).toBe(true)
 
     // Cmd+T and Cmd+S open it, and the same key again closes it; so does the plus.
@@ -1239,7 +1239,7 @@ test.describe('layer panel and Buoy', () => {
     })
     const frames = () => buoy.evaluate(() => { cancelAnimationFrame(window.__tick); return window.__frames })
     const shown = (f) => f.pill * f.shape > 0.02 && f.card * f.shape > 0.02
-    const pill = await buoy.evaluate(() => buoyRect(state, place))
+    const pill = await buoy.evaluate(() => buoyRect(state, places.shared))
     const bounds = async () => (await skiff.audit()).calls.filter((c) => c.method === 'ui.showOverlay' && c.params.name === 'buoy').map((c) => JSON.stringify(c.params.bounds))
 
     await record()
@@ -1318,13 +1318,14 @@ test.describe('layer panel and Buoy', () => {
     await skiff.rpc('spaces.activate', { id: first })
     await skiff.rpc('tabs.activate', { id: plain })
     const buoy = await shellPage(skiff, '/buoy.html')
-    const shownIds = () => buoy.locator('.buoy-fav[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
+    const shownIds = () => buoy.locator('.buoy-seg.active .buoy-fav[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
     const order = async (spaceId) => (await skiff.state()).tabs.filter((t) => t.favorite && t.spaceId === spaceId).map((t) => t.id)
     await expect.poll(shownIds).toEqual(await order(first))
     expect(await order(first)).toEqual(favs)
-    // Each a favicon (the page's icon, or its letter), titled, after the space.
-    await expect(buoy.locator('.buoy-fav .favicon')).toHaveCount(3)
+    // Each a favicon (the page's icon, or its letter), titled, after the space; the other space's favorite has its own segment.
+    await expect(buoy.locator('.buoy-seg.active .buoy-fav .favicon')).toHaveCount(3)
     await expect(buoy.locator('.buoy-fav').first()).toHaveAttribute('title', /\S/)
+    await expect(buoy.locator('.buoy-seg:not(.active) .buoy-fav')).toHaveAttribute('data-tab-id', other)
     const xs = await buoy.evaluate((id) => ['#buoy-main', '.buoy-fav', `.buoy-tab[data-tab-id="${id}"]`].map((s) => document.querySelector(s).getBoundingClientRect().x), plain)
     expect(xs[0]).toBeLessThan(xs[1])
     expect(xs[1]).toBeLessThan(xs[2])
@@ -1358,7 +1359,7 @@ test.describe('layer panel and Buoy', () => {
 
     // A drag that starts on a favicon moves the Buoy and picks nothing.
     const from = await centre(buoy, `.buoy-fav[data-tab-id="${favs[2]}"]`)
-    const where = () => buoy.evaluate(() => buoyRect(state, place))
+    const where = () => buoy.evaluate(() => buoyRect(state, places.shared))
     const before = await where()
     await skiff.app.evaluate(async ({ BrowserWindow }, { from, by }) => {
       const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/buoy.html'))
@@ -1380,7 +1381,7 @@ test.describe('layer panel and Buoy', () => {
     expect((await skiff.state()).activeTabBySpace[first]).toBe(favs[1])
     expect(await isOpen(buoy)).toBe(false)
 
-    // Too many for 60% of the desk: the other space's tab and the ordinary tab fold first, then as many favorites as fit, the rest behind +N, which opens the tab list.
+    // Too many for 60% of the desk: the other space's closed favorite and the ordinary tab fold first, then as many favorites as fit, the rest behind +N, which opens the tab list.
     const more = []
     for (let i = 0; i < 37; i++) more.push(await favorite(`/many${i}`))
     await skiff.rpc('tabs.activate', { id: favs[1] })
@@ -1542,7 +1543,7 @@ test.describe('layer panel and Buoy', () => {
     // Above the Buoy in the lower half of the desk, and only its card takes clicks.
     await list.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished)))
     const card = await list.evaluate(() => { const r = document.getElementById('tablist').getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height } })
-    const pill = await buoy.evaluate(() => buoyRect(state, place))
+    const pill = await buoy.evaluate(() => buoyRect(state, places.shared))
     const at = (await listFloat()).bounds
     const content = (await windowInfo(skiff)).content
     expect(at.y - content.y + card.y + card.height).toBeLessThanOrEqual(pill.y)

@@ -8,6 +8,8 @@ const rows = $('tablist-rows')
 overlayName = 'tabs'
 let state = null
 let drawn = ''
+// The pill the list opened from.
+let listFrom = 'shared'
 
 // The base page closes it, since hiding a floating overlay ends this page before it could say so.
 const close = () => {
@@ -65,7 +67,7 @@ function render() {
 function fit() {
   if (!overlayOpen || !state) return
   const natural = rows.scrollHeight + card.offsetHeight - rows.clientHeight
-  const a = anchor(state, TABLIST_WIDTH, natural)
+  const a = anchor(state, TABLIST_WIDTH, natural, listFrom)
   document.documentElement.classList.toggle('above', a.above)
   document.documentElement.classList.toggle('beside-right', a.beside === 'right')
   document.documentElement.classList.toggle('beside-left', a.beside === 'left')
@@ -95,6 +97,7 @@ addEventListener('blur', close)
 skiff.on('tablist-open', (data) => {
   if (!data?.forwarded) return
   overlayOpen = true
+  listFrom = data.key || 'shared'
   fitted = ''
   render()
   grow(card)

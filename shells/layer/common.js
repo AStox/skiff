@@ -428,12 +428,21 @@ const SHADOW = 32
 const TABLIST_WIDTH = 300
 const POPUP_SIZE = { width: 440, height: 600 }
 
-// The Buoy's place as it last said while being dragged or resized; the stored one until then.
-let buoyPlace = null
-skiff.on('buoy-moved', (place) => { buoyPlace = place || null })
-// Saved against its nearest sides (or centred along the way it runs), so the Buoy keeps its corner when the desk changes size. `width` is remembered for the row, `height` for the column.
+// The Buoy's places as it last said while being dragged or resized, by pill key; the stored ones until then.
+let buoyLive = {}
+skiff.on('buoy-moved', (places) => { buoyLive = places || {} })
 const buoyVertical = (state) => state?.settings?.buoyOrientation === 'vertical'
-function buoyRect(state, place = buoyPlace || readStore('buoy')) {
+const buoyPerSpace = (state) => Boolean(state?.settings?.buoyPerSpace)
+// One pill, keyed 'shared', or with buoyPerSpace one pill per space, keyed by the space's id.
+const buoyKeys = (state) => (buoyPerSpace(state) ? state.spaces.map((s) => s.id) : ['shared'])
+const readPlaces = (state) => (buoyPerSpace(state) ? readStore('buoys') || {} : { shared: readStore('buoy') })
+const writePlaces = (state, places) => (buoyPerSpace(state) ? writeStore('buoys', places) : writeStore('buoy', places.shared))
+function buoyPlaces(state) {
+  const stored = readPlaces(state)
+  return Object.fromEntries(buoyKeys(state).map((key) => [key, buoyLive[key] || stored[key]]).filter(([, place]) => place))
+}
+// Saved against its nearest sides (or centred along the way it runs), so the Buoy keeps its corner when the desk changes size. `width` is remembered for the row, `height` for the column. A place with only a size has not been put anywhere yet.
+function buoyRect(state, place) {
   const { width: W, height: H } = deskSize(state)
   const vertical = buoyVertical(state)
   const width = vertical ? BUOY_THICKNESS : Math.min(place?.width || 200, W - 2 * GAP)
@@ -441,9 +450,42 @@ function buoyRect(state, place = buoyPlace || readStore('buoy')) {
   // A place centred for the other direction falls back to its side (left, bottom).
   const ax = vertical && place?.ax === 'c' ? 'l' : place?.ax
   const ay = !vertical && place?.ay === 'c' ? 'b' : place?.ay
-  const x = !place ? 12 : ax === 'r' ? W - place.x - width : ax === 'c' ? (W - width) / 2 + place.x : place.x
-  const y = !place ? H - height - GAP : ay === 'b' ? H - place.y - height : ay === 'c' ? (H - height) / 2 + place.y : place.y
+  const x = !ax ? 12 : ax === 'r' ? W - place.x - width : ax === 'c' ? (W - width) / 2 + place.x : place.x
+  const y = !ay ? H - height - GAP : ay === 'b' ? H - place.y - height : ay === 'c' ? (H - height) / 2 + place.y : place.y
   return { x: Math.round(clamp(x, GAP, W - GAP - width)), y: Math.round(clamp(y, GAP, H - GAP - height)), width, height }
+}
+const apart = (a, b) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y
+// A new pill goes along the edge of `base`, a pill's width or height further in, until it is clear of the rest.
+function clearSpot(state, rect, base, taken) {
+  const { width: W, height: H } = deskSize(state)
+  const vertical = buoyVertical(state)
+  const far = vertical ? base.x + base.width / 2 >= W / 2 : base.y + base.height / 2 >= H / 2
+  const step = (BUOY_THICKNESS + GAP) * (far ? -1 : 1)
+  const end = vertical ? base.y + base.height / 2 >= H / 2 : base.x + base.width / 2 >= W / 2
+  for (let k = 0; k < 64; k++) {
+    const r = vertical
+      ? { ...rect, x: base.x + k * step, y: end ? base.y + base.height - rect.height : base.y }
+      : { ...rect, x: end ? base.x + base.width - rect.width : base.x, y: base.y + k * step }
+    if (r.x < GAP || r.y < GAP || r.x + r.width > W - GAP || r.y + r.height > H - GAP) break
+    if (taken.every((t) => apart(r, t))) return r
+  }
+  return rect
+}
+// Every pill's rect, in key order; each carries its key. The pills with no place yet start by the first placed one (else where the shared pill was), clear of the others.
+function buoyRects(state, places = buoyPlaces(state)) {
+  const keys = buoyKeys(state)
+  const rects = new Map(keys.filter((key) => places[key]?.ax).map((key) => [key, { key, ...buoyRect(state, places[key]) }]))
+  const loose = keys.filter((key) => !rects.has(key))
+  if (loose.length) {
+    const taken = [...rects.values()]
+    const first = taken[0] || { ...buoyRect(state, buoyPerSpace(state) ? readStore('buoy') : null) }
+    for (const key of loose) {
+      const rect = { key, ...clearSpot(state, buoyRect(state, places[key]), first, taken) }
+      rects.set(key, rect)
+      taken.push(rect)
+    }
+  }
+  return keys.map((key) => rects.get(key))
 }
 const overlapsRect = (p, r) => p.x >= r.x && p.x < r.x + r.width && p.y >= r.y && p.y < r.y + r.height
 
@@ -490,10 +532,11 @@ function stripCellAt(strip, p) {
   return strip.cells.reduce((best, cell) => (Math.abs(p.x - mid(cell)) < Math.abs(p.x - mid(best)) ? cell : best)).name
 }
 
-// A card opening from the Buoy: as a row, above it in the lower half of the desk and below it in the upper half, flush with its side; as a column, beside it, to its right in the left half and to its left in the right half, flush with its top or bottom.
-function anchor(state, width, height) {
+// A card opening from the Buoy (from the pill with that key): as a row, above it in the lower half of the desk and below it in the upper half, flush with its side; as a column, beside it, to its right in the left half and to its left in the right half, flush with its top or bottom.
+function anchor(state, width, height, key) {
   const { width: W, height: H } = deskSize(state)
-  const b = buoyRect(state)
+  const pills = buoyRects(state)
+  const b = pills.find((r) => r.key === key) || pills[0]
   let x, y, w, h, room, side
   const vertical = buoyVertical(state)
   const above = !vertical && b.y + b.height / 2 > H / 2
