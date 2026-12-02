@@ -221,6 +221,7 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
 #buoy-row #buoy-more:hover, #buoy-row #buoy-more[aria-expanded='true'] { color: var(--buoy-ink); }
 #buoy-row #buoy-more[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
 .buoy-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--buoy-rim); }
+.buoy-space { flex: none; width: 6px; height: 6px; margin: 0 3px 0 2px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--buoy-bg); }
 /* Marks: an agent's state (a ring in the pill's colour so it parts from the icon), or the unread dot. */
 #buoy-row .buoy-tab .agent-dot { position: absolute; right: -1px; bottom: -1px; box-shadow: 0 0 0 1.5px var(--buoy-bg); }
 #buoy-row .buoy-tab .agent-dot[data-state='asking'] { background: #e5484d; }
