@@ -1,6 +1,6 @@
 'use strict'
 
-// The Buoy: the space, then the tabs themselves as icons (favorites, open tabs, agent tabs of other spaces), drawn in a floating window as big as the desk that it moves itself, above other apps.
+// The Buoy: the space, then the tabs themselves as icons (this space's favorites and open tabs, then every other space's tabs after a hairline and a dot in that space's colour), drawn in a floating window as big as the desk that it moves itself, above other apps.
 // Open, the pill itself grows into the command bar's card in the middle of the desk and shrinks back when it closes.
 const $ = (id) => document.getElementById(id)
 const pill = $('buoy')
@@ -108,9 +108,9 @@ function dockLabel(tab, by = tab) {
 // Most urgent first: asking, working, idle, done and unseen, done.
 const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?? (t.agentUnseen ? 3 : 4)
 
-// The space's favorites, its other open tabs and the agent tabs of other spaces, as icons; what does not fit folds into a +N that opens the tab list.
-// An agent tab on the host of exactly one favorite rides on that favorite's icon instead of having its own.
-// Folded first: open tabs without an agent, then favorites that are not open, then the rest, each from the last backwards.
+// The space's favorites and open tabs, then each other space's tabs behind its colour dot, as icons; what does not fit folds into a +N that opens the tab list.
+// An agent tab on the host of exactly one favorite of its space rides on that favorite's icon instead of having its own.
+// Folded first: other spaces' tabs without an agent, then open tabs of this space without an agent, then favorites that are not open, then the rest, each from the last backwards.
 function renderDock(space, extra) {
   const active = state.activeTabBySpace[space.id]
   const vertical = buoyVertical(state)
@@ -124,21 +124,26 @@ function renderDock(space, extra) {
     return same.length === 1 ? [[t, same[0]]] : []
   }))
   const item = (group) => (tab) => ({ tab, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
+  const others = state.spaces.filter((s) => s.id !== space.id)
   const items = [
     ...favs.map(item(0)),
     ...tabs.filter((t) => !carrier.has(t)).map(item(1)),
-    ...state.spaces.filter((s) => s.id !== space.id).flatMap((s) => visibleTabs(state, s.id)).filter(agentMarked).map(item(2))
+    ...others.flatMap((s, i) => visibleTabs(state, s.id)
+      .filter((t) => agentMarked(t) || (!t.userPeek && (isPlain(t) || isOpen(t))))
+      .map((t) => ({ ...item(2 + i)(t), space: s })))
   ]
-  const key = JSON.stringify([items.map(({ tab: t, group, riders }) => [group, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, limit, extra])
+  const spaceOf = (it) => (it.space ? [it.space.id, it.space.name, it.space.color] : null)
+  const key = JSON.stringify([items.map((it) => { const { tab: t, group, riders } = it; return [group, spaceOf(it), t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])] }), active, limit, extra])
   if (key === dockKey) return
   dockKey = key
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
+  const away = items.filter((it) => it.space && quiet(it))
   const first = items.filter((it) => it.group === 1 && quiet(it))
   const second = items.filter((it) => it.group === 0 && !isOpen(it.tab) && !it.riders.length)
-  const folding = [...first.reverse(), ...second.reverse(), ...items.filter((it) => !first.includes(it) && !second.includes(it)).reverse()]
-  const button = ({ tab, group, riders }) => {
+  const folding = [...away.reverse(), ...first.reverse(), ...second.reverse(), ...items.filter((it) => !away.includes(it) && !first.includes(it) && !second.includes(it)).reverse()]
+  const button = ({ tab, group, riders, space: from }) => {
     const rider = riders[0]
-    const label = dockLabel(tab, rider)
+    const label = `${dockLabel(tab, rider)}${from ? `, in ${from.name}` : ''}`
     const bring = Boolean(rider)
     const working = agentNameOf(rider || tab) && agentStateOf(rider || tab) === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
@@ -153,9 +158,16 @@ function renderDock(space, extra) {
   const draw = (folded) => {
     const gone = new Set(folding.slice(0, folded))
     const parts = []
-    for (const group of [0, 1, 2]) {
-      const shown = items.filter((it) => it.group === group && !gone.has(it)).map((it) => icons.get(it))
-      if (shown.length) parts.push(...(parts.length ? [h('span', { class: 'buoy-sep', 'aria-hidden': 'true' })] : []), ...shown)
+    for (const group of [0, 1, ...others.map((s, i) => 2 + i)]) {
+      const shown = items.filter((it) => it.group === group && !gone.has(it))
+      if (!shown.length) continue
+      if (parts.length) parts.push(h('span', { class: 'buoy-sep', 'aria-hidden': 'true' }))
+      if (group >= 2) {
+        const marker = h('span', { class: 'buoy-space', 'aria-hidden': 'true' })
+        marker.style.setProperty('background', shown[0].space.color)
+        parts.push(marker)
+      }
+      parts.push(...shown.map((it) => icons.get(it)))
     }
     if (folded) parts.push(more(folded))
     box.hidden = !parts.length

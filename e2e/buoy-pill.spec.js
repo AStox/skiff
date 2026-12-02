@@ -166,9 +166,10 @@ test('a page whose title starts with an unread count marks its icon, favorites i
   expect(marks).toEqual(['agent-dot', 'speaker', 'buoy-unread'])
 })
 
-test('agent tabs of other spaces follow after a hairline while their banner shows, and picking one switches to its space', async ({ skiff }) => {
+test('the tabs of other spaces follow after a hairline and a dot in their space colour, each named by its space, and picking one switches to its space', async ({ skiff }) => {
   const first = (await skiff.state()).activeSpaceId
   const agentTab = await createTab(skiff, '/one?far', { agent: 'omp' })
+  const plain = await createTab(skiff, '/one?plain')
   const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
   await skiff.rpc('spaces.activate', { id: second })
   const fav = await createTab(skiff, '/two?fav')
@@ -176,20 +177,30 @@ test('agent tabs of other spaces follow after a hairline while their banner show
   const mine = await createTab(skiff, '/two?mine')
   const buoy = await skiff.bar()
   const ids = () => buoy.locator('.buoy-tab[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
-  await expect.poll(ids).toEqual([fav, mine, agentTab])
+  const dock = () => buoy.locator('#buoy-dock').evaluate((box) => [...box.children].map((el) => (el.classList.contains('buoy-sep') ? '|' : el.classList.contains('buoy-space') ? 'dot' : el.dataset.tabId)))
+  await expect.poll(ids).toEqual([fav, mine, agentTab, plain])
   await expect(icon(buoy, agentTab).locator('.agent-dot')).toHaveAttribute('data-state', 'working')
-  // A hairline between favorites and open tabs, and another before the agent tabs of other spaces.
-  expect(await buoy.locator('#buoy-dock').evaluate((box) => [...box.children].map((el) => (el.classList.contains('buoy-sep') ? '|' : el.dataset.tabId)))).toEqual([fav, '|', mine, '|', agentTab])
+  // A hairline between favorites and open tabs, and another before the other space's group, which opens with its dot.
+  expect(await dock()).toEqual([fav, '|', mine, '|', 'dot', agentTab, plain])
+  const firstSpace = (await skiff.state()).spaces.find((s) => s.id === first)
+  expect(await buoy.locator('#buoy-dock .buoy-space').evaluate((el) => [el.getAttribute('aria-hidden'), el.style.background])).toEqual(['true', await buoy.evaluate((color) => { const probe = document.createElement('i'); probe.style.background = color; return probe.style.background }, firstSpace.color)])
+  // Only the other space's icons name their space.
+  await expect(icon(buoy, plain)).toHaveAttribute('aria-label', `${(await tabOf(skiff, plain)).title}, in ${firstSpace.name}`)
+  await expect(icon(buoy, agentTab)).toHaveAttribute('aria-label', new RegExp(`, omp working, in ${firstSpace.name}$`))
+  await expect(icon(buoy, mine)).not.toHaveAttribute('aria-label', /, in /)
 
-  await icon(buoy, agentTab).click()
+  await icon(buoy, plain).click()
   await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(first)
-  await expect.poll(async () => (await skiff.state()).activeTabBySpace[first]).toBe(agentTab)
-  // Finished, it is archived, and the other space's pill no longer lists it.
+  await expect.poll(async () => (await skiff.state()).activeTabBySpace[first]).toBe(plain)
+  // Seen from the first space, the second space's tabs follow after its dot instead.
+  await expect.poll(async () => (await dock()).includes('dot')).toBe(true)
+  expect(await icon(buoy, mine).getAttribute('aria-label')).toMatch(/, in Second$/)
+  // Finished, the agent tab is archived and no pill lists it.
   await skiff.rpc('spaces.activate', { id: second })
-  await expect.poll(ids).toEqual([fav, mine, agentTab])
+  await expect.poll(ids).toEqual([fav, mine, agentTab, plain])
   await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'omp', summary: 'done' })
-  await expect.poll(ids).toEqual([fav, mine])
-  expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(1)
+  await expect.poll(ids).toEqual([fav, mine, plain])
+  expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(2)
 })
 
 test('the space\'s name shows beside the dot after a space switch, then goes; its text is set all the while', async ({ skiff }) => {
@@ -251,6 +262,26 @@ test('with more tabs than fit the last quiet tabs fold into +N, which opens the 
   await skiff.rpc('ui.emit', { name: 'buoy', data: { action: 'tabs' }, focus: false })
   await expect.poll(() => floatOpen(skiff, '/tablist.html')).toBe(false)
   await expect(more).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('other spaces\' quiet tabs fold first, and a space\'s dot goes with its last icon', async ({ skiff }) => {
+  const away = []
+  for (let i = 0; i < 3; i++) away.push(await createTab(skiff, `/away${i}`))
+  const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
+  await skiff.rpc('spaces.activate', { id: second })
+  const buoy = await skiff.bar()
+  const ids = () => buoy.locator('.buoy-tab[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
+  await expect.poll(ids).toEqual(expect.arrayContaining(away))
+  await expect(buoy.locator('#buoy-dock .buoy-space')).toHaveCount(1)
+  const { deskSize } = await skiff.state()
+  const total = Math.ceil(deskSize.width * 0.6 / 24) + 8
+  for (let i = 0; i < total; i++) await createTab(skiff, `/mine${i}`)
+  const more = buoy.locator('#buoy-more')
+  await expect(more).toBeVisible()
+  await expect.poll(async () => Number((await more.textContent()).slice(1))).toBeGreaterThan(away.length)
+  expect((await ids()).filter((id) => away.includes(id))).toEqual([])
+  expect(await buoy.locator('#buoy-dock .buoy-space').count()).toBe(0)
+  expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(0)
 })
 
 // A favorite whose page is not open: after a restart a favorite hidden from the desk has no page until it is used.

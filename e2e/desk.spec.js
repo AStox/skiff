@@ -1380,13 +1380,13 @@ test.describe('layer panel and Buoy', () => {
     expect((await skiff.state()).activeTabBySpace[first]).toBe(favs[1])
     expect(await isOpen(buoy)).toBe(false)
 
-    // Too many for 60% of the desk: the ordinary tab folds first, then as many favorites as fit, the rest behind +N, which opens the tab list.
+    // Too many for 60% of the desk: the other space's tab and the ordinary tab fold first, then as many favorites as fit, the rest behind +N, which opens the tab list.
     const more = []
     for (let i = 0; i < 37; i++) more.push(await favorite(`/many${i}`))
     await skiff.rpc('tabs.activate', { id: favs[1] })
     const all = [...favs, ...more]
     await expect.poll(async () => (await skiff.state()).tabs.filter((t) => all.includes(t.id) && !t.lifecycle).length).toBe(0)
-    const others = (await skiff.state()).tabs.filter((t) => t.spaceId === first && !t.favorite).length
+    const others = (await skiff.state()).tabs.filter((t) => (t.spaceId === first && !t.favorite) || t.id === other).length
     await expect(buoy.locator('#buoy-more')).toBeVisible()
     const { deskSize } = await skiff.state()
     const counted = async () => {
@@ -1402,6 +1402,7 @@ test.describe('layer panel and Buoy', () => {
     expect(c.width).toBeLessThanOrEqual(deskSize.width * 0.6)
     await expect.poll(fits).toBe(true)
     await expect(buoy.locator(`.buoy-tab[data-tab-id="${plain}"]`)).toHaveCount(0)
+    await expect(buoy.locator(`.buoy-tab[data-tab-id="${other}"]`)).toHaveCount(0)
     await buoy.locator('#buoy-more').click()
     await expect.poll(async () => (await floats(skiff)).some((f) => f.file === 'tablist.html')).toBe(true)
     expect(await isOpen(buoy)).toBe(false)
