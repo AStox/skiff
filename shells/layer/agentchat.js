@@ -52,7 +52,7 @@
     drawBar()
   }
   const seenKey = () => `chat.seen.${tabId}`
-  const isOpen = (t = tab()) => Boolean(t?.agentThread && t.agentPanel)
+  const isOpen = (t = tab()) => Boolean(t?.agentThread) && t.agentPanel !== false
 
   /* ---------- the frame's shape ---------- */
 

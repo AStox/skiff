@@ -52,20 +52,27 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
   await frame.emulateMedia({ colorScheme: 'light' })
 
-  // Folded: a 10px edge and the 44px rail, with the agent's unread messages counted.
+  // Open from the start: the page is narrower and the conversation is there from its first message.
   const rect = (await skiff.state()).tabs.find((t) => t.id === tab.id).desk
-  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
-  await expect(frame.locator('#agent-rail')).toBeVisible()
-  await expect(frame.locator('#rail-label')).toContainText('Claude')
-  await expect(frame.locator('.chat-badge')).toHaveText('2')
-
-  // Open: the page narrows and the conversation is there from its first message.
-  await frame.locator('#rail-open').click()
-  await expect(frame.locator('#convo')).toBeVisible()
-  expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentPanel).toBe(true)
   const panel = Math.round(Math.min(360, Math.max(240, rect.width * 0.38)))
-  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + panel, y: rect.y + 10, width: rect.width - 10 - panel, height: rect.height - 20 })
+  const open = { x: rect.x + panel, y: rect.y + 10, width: rect.width - 10 - panel, height: rect.height - 20 }
+  const folded = { x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 }
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(open)
+  await expect(frame.locator('#convo')).toBeVisible()
   await expect(frame.locator('#agent')).toHaveClass(/left/)
+
+  await expect(frame.locator('.msg-agent')).toHaveCount(2)
+  // Folded by hand: a 10px edge and the 44px rail, which counts what the agent says meanwhile; opened again by hand.
+  await frame.locator('#convo-close').click()
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
+  expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentPanel).toBe(false)
+  await expect(frame.locator('#rail-label')).toContainText('Claude')
+  await expect(frame.locator('.chat-badge')).toHaveCount(0)
+  bb.change((s) => { s.events.push({ seq: 99, type: 'item/completed', createdAt: Date.now(), data: { item: { type: 'agentMessage', id: 'a9', text: 'Still looking.' } } }) })
+  await expect(frame.locator('.chat-badge')).toHaveText('1', { timeout: 12_000 })
+  await frame.locator('#rail-open').click()
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(open)
+  expect((await skiff.state()).tabs.find((t) => t.id === tab.id).agentPanel).toBeUndefined()
   await expect(frame.locator('.msg-user').first()).toContainText('Why does the compose-dash preview deploy fail?')
   await expect(frame.locator('.msg-agent').first().locator('strong')).toHaveText('CI run')
   await expect(frame.locator('.tool-row')).toContainText('gh run view 1188')
@@ -149,18 +156,29 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   await expect(frame.locator('.chat-card')).toHaveCount(0)
   expect(bb.calls().at(-1).args).toEqual(['thread', 'interactions', 'approve', 'int_1', THREAD, '--json'])
 
-  // Take over from the header: the agent is paused, and giving back with a note sends the note first.
+  // Take over from the header: the agent is paused and the conversation folds, giving the page its room.
   await frame.locator('#convo-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('user')
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
+  await expect(frame.locator('#rail-take')).toHaveText('Give back')
+  // Giving back from the rail opens it again.
+  await frame.locator('#rail-take').click()
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('agent')
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(open)
+  // Opened by hand while the user has the tab, giving back with a note sends the note first.
+  await frame.locator('#convo-take').click()
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
+  await frame.locator('#rail-open').click()
   await expect(frame.locator('.convo-title')).toHaveText('Claude is paused')
   await frame.locator('#composer-text').fill('Added both, carry on')
   await frame.locator('#convo-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('agent')
   expect(bb.tells().at(-1).input).toBe('Added both, carry on')
+  await expect(frame.locator('#convo')).toBeVisible()
 
   // Folded again, the page gets its room back.
   await frame.locator('#convo-close').click()
-  await expect.poll(() => pageBounds(skiff, url)).toEqual({ x: rect.x + 44, y: rect.y + 10, width: rect.width - 54, height: rect.height - 20 })
+  await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
   await expect(frame.locator('.chat-badge')).toHaveCount(0)
 })
 

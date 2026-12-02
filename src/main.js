@@ -2449,9 +2449,9 @@ command('conversation.transcribe', 'Turn recorded speech (data, base64; type, de
   const file = conversations.store(`speech.${type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'}`, Buffer.from(p.data, 'base64'))
   try { return await conversations.transcribe(file, type.split(';')[0]) } finally { fs.rm(path.dirname(file), { recursive: true, force: true }, () => {}) }
 })
-command('tabs.setAgentPanel', 'Open the conversation beside an agent tab whose agent named its bb thread, or fold it into the rail; the page is narrower while it is open', { id: string, open: boolean }, ['id', 'open'], (p) => {
+command('tabs.setAgentPanel', 'Open the conversation beside an agent tab whose agent named its bb thread, or fold it into the rail; the page is narrower while it is open. It is open unless folded, folds when the user takes the tab over and opens again when they give it back', { id: string, open: boolean }, ['id', 'open'], (p) => {
   const tab = mutate(S.setAgentPanel)(p)
-  return { tabId: tab.id, open: Boolean(tab.agentPanel) }
+  return { tabId: tab.id, open: tab.agentPanel !== false }
 })
 command('profiles.list', 'List browsing profiles', {}, [], () => state.profiles)
 command('links.rules', 'List external link routing rules', {}, [], () => state.linkRules)

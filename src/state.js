@@ -226,7 +226,8 @@ function load(raw = {}) {
     if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: 0 })
     else { delete tab.agent; delete tab.agentHanded }
     if (!tab.agent || !THREAD.test(tab.agentThread)) delete tab.agentThread
-    if (!tab.agentThread || tab.agentPanel !== true) delete tab.agentPanel
+    // The conversation is open unless folded (agentPanel false).
+    if (!tab.agentThread || tab.agentPanel !== false) delete tab.agentPanel
   }
   for (const item of [...s.tabs, ...s.archive]) {
     const chat = chatOf(item)
@@ -1053,18 +1054,22 @@ function agentControl(s, p, now, control) {
   tab.agentControl = control
   // Handing the tab back leaves the agent's next call to start work again.
   if (control === 'agent') Object.assign(tab, { agentState: 'idle', agentAt: now })
+  // The conversation folds away while the user has the page, and opens again when they give it back.
+  if (tab.agentThread && control === 'user') tab.agentPanel = false
+  else delete tab.agentPanel
   return tab
 }
 const takeOver = (s, p, now) => agentControl(s, p, now, 'user')
 const giveBack = (s, p, now) => agentControl(s, p, now, 'agent')
 
-// The conversation beside an agent tab, open or folded into its rail. Only a tab whose agent named its conversation has one.
+// The conversation beside an agent tab, open (the default) or folded into its rail (agentPanel false). Only a tab whose agent named its conversation has one.
+const panelOpen = (tab) => Boolean(tab?.agentThread) && tab.agentPanel !== false
 function setAgentPanel(s, p) {
   const tab = getTab(s, p.id)
   if (!tab.agentThread) throw bad(`Tab ${tab.id} has no agent conversation`)
   if (typeof p.open !== 'boolean') throw bad('open must be true or false')
-  if (p.open) tab.agentPanel = true
-  else delete tab.agentPanel
+  if (p.open) delete tab.agentPanel
+  else tab.agentPanel = false
   return tab
 }
 
@@ -1076,7 +1081,7 @@ const agentPanelWidth = (width) => Math.round(Math.min(360, Math.max(240, width 
 // side: settings.agentSide, the frame's side the rail and conversation are on; left unless it says right.
 function agentInsets(tab, width, side) {
   if (!tab?.agent) return null
-  const panel = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
+  const panel = panelOpen(tab) ? agentPanelWidth(width) : AGENT_RAIL
   return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
 

@@ -114,7 +114,8 @@ const agentPanelWidth = (width) => Math.round(Math.min(360, Math.max(240, width 
 // side: settings.agentSide, the frame's side the rail and conversation are on; left unless it says right.
 function agentInsets(tab, width, side) {
   if (!tab?.agent) return null
-  const panel = tab.agentThread && tab.agentPanel ? agentPanelWidth(width) : AGENT_RAIL
+  // Open unless folded (agentPanel false).
+  const panel = tab.agentThread && tab.agentPanel !== false ? agentPanelWidth(width) : AGENT_RAIL
   return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
 const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState === 'working')))
