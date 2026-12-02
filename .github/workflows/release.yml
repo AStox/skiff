@@ -52,3 +52,8 @@ jobs:
         env:
           TAG: ${{ steps.bump.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      # Tells running apps at once; a failed post must never fail the release.
+      - if: steps.bump.outputs.tag
+        run: curl -fsS -m 20 -d "$TAG" https://ntfy.sh/skiff-releases-f76bfa9498d438db || true
+        env:
+          TAG: ${{ steps.bump.outputs.tag }}

@@ -21,6 +21,7 @@ const { createAgentBrowser } = require('./agent-browser')
 const { shell } = require('electron')
 const { autoUpdater } = require('electron-updater')
 const { createQuit, createUpdates } = require('./updates')
+const { createReleaseWatch } = require('./release-watch')
 const { spawn } = require('node:child_process')
 const { createRegistry, schemaFor, validateSchema } = require('./commands')
 const settingsCatalog = require('./settings-catalog')
@@ -3085,6 +3086,16 @@ function startUpdates() {
   check()
   setInterval(check, updates.HOUR)
   app.on('browser-window-focus', () => updates.checkIfStale()?.catch(console.error))
+  // Told the moment a release is published; the hourly and focus checks stay as the fallback.
+  const watch = createReleaseWatch({
+    check: async () => {
+      const before = updates.state()
+      const after = await updates.check()
+      return after.status === 'downloading' || (after.status === 'ready' && after.version !== before?.version)
+    }
+  })
+  watch.start()
+  app.on('will-quit', watch.stop)
 }
 
 app.on('login', createHttpAuth({ BrowserWindow, ipcMain, fallbackWindow: () => win }))
