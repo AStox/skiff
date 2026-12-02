@@ -199,6 +199,19 @@ html[data-gesture='ne'] *, html[data-gesture='sw'] * { cursor: nesw-resize !impo
 :is(#buoy, .bx) { position: fixed; width: max-content; height: 30px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1; white-space: nowrap; }
 :is(#buoy-row, .bx-row) { display: flex; align-items: center; width: max-content; height: 30px; padding: 0 3px 0 0; touch-action: none; }
 html.dragging :is(#buoy, .bx), html.dragging :is(#buoy, .bx) * { cursor: grabbing !important; }
+/* Its free end (both, when centred) resizes how far it runs; never how thick it is. */
+.buoy-grip { position: absolute; z-index: 3; top: 0; bottom: 0; width: 6px; cursor: ew-resize; touch-action: none; }
+.buoy-grip[data-end='start'] { left: 0; }
+.buoy-grip[data-end='end'] { right: 0; }
+.buoy-grip::after { content: ''; position: absolute; top: 9px; bottom: 9px; left: 2px; width: 2px; border-radius: 1px; background: color-mix(in srgb, var(--buoy-ink) 35%, transparent); opacity: 0; transition: opacity 120ms ease-out; }
+.buoy-grip:hover::after, html.resizing .buoy-grip::after { opacity: 1; }
+:is(#buoy, .bx).vertical .buoy-grip { top: auto; bottom: auto; left: 0; right: 0; width: auto; height: 6px; cursor: ns-resize; }
+:is(#buoy, .bx).vertical .buoy-grip[data-end='start'] { top: 0; }
+:is(#buoy, .bx).vertical .buoy-grip[data-end='end'] { bottom: 0; }
+:is(#buoy, .bx).vertical .buoy-grip::after { top: 2px; bottom: auto; left: 9px; right: 9px; width: auto; height: 2px; }
+:is(#buoy, .bx)[data-ends='end'] .buoy-grip[data-end='start'], :is(#buoy, .bx)[data-ends='start'] .buoy-grip[data-end='end'], #buoy.open .buoy-grip, #buoy.morphing .buoy-grip { display: none; }
+html.resizing-h, html.resizing-h * { cursor: ew-resize !important; }
+html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 /* Spaces: a segment of the shared pill, or with a pill per space the pill itself, is tinted in its space's colour, the active space's more strongly. */
 .buoy-seg { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); display: flex; flex: none; align-items: center; gap: 2px; height: 26px; padding: 0 3px; border-radius: 13px; background: var(--seg-bg); }
 .buoy-seg.active { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); }
@@ -309,17 +322,30 @@ html.dragging :is(#buoy, .bx), html.dragging :is(#buoy, .bx) * { cursor: grabbin
 
 #sidebar { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 2px; overflow-x: clip; }
 
-/* The tab list opens from the count in the Buoy, placed like the panel, its rows as the panel's. */
-#tablist { --ox: 50%; --oy: calc(100% + 20px); position: fixed; display: flex; flex-direction: column; padding: 6px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); transform-origin: var(--ox) var(--oy); }
+/* The tab list opens from the count in the Buoy, placed like the panel and dressed like the pill: each space a block tinted in its colour, the active one stronger, the current tab ringed in it. */
+#tablist { --ox: 50%; --oy: calc(100% + 20px); position: fixed; display: flex; flex-direction: column; padding: 6px; border-radius: 16px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 10px 28px rgba(0, 0, 0, .22), 0 1px 3px rgba(0, 0, 0, .12); transform-origin: var(--ox) var(--oy); }
 html.tablist:not(.above) #tablist { --oy: -20px; }
 html.tablist.beside-right #tablist { --ox: -20px; --oy: 50%; }
 html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #tablist-rows { flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; list-style: none; }
-#tablist .row { padding-right: 10px; }
-#tablist .row-main { min-height: 32px; }
-#tablist .empty { padding: 8px 10px; color: var(--soft); }
-#tablist .desk-head { padding: 10px 10px 4px; color: var(--soft); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+#tablist .row { min-height: 30px; padding: 0 4px 0 calc(4px + var(--trail, 0) * 12px); border-radius: 0; }
+#tablist .row, #tablist .row:hover, #tablist .row.current { background: var(--seg-bg, transparent); }
+#tablist .row-main { min-height: 30px; padding-left: 8px; gap: 9px; border-radius: 8px; }
+#tablist .row-main:hover { background: color-mix(in srgb, var(--buoy-ink) 7%, transparent); }
+#tablist .row.current .row-main { background: color-mix(in srgb, var(--buoy-ink) 6%, transparent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+#tablist .row-main .favicon { width: 16px; height: 16px; border-radius: 4px; }
+#tablist .row-main .favicon.letter { background: color-mix(in srgb, var(--buoy-ink) 14%, transparent); color: var(--buoy-ink); font-size: 9px; }
+#tablist .row-main .speaker { color: var(--accent); }
+#tablist .empty { padding: 8px 10px; color: var(--buoy-soft); }
+#tablist .desk-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 3px; color: var(--buoy-soft); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
+#tablist .desk-head[data-space] { padding-top: 9px; color: var(--buoy-ink); font-size: 12px; letter-spacing: .005em; }
 #tablist .desk-head:first-child { padding-top: 4px; }
+#tablist .seg { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); background: var(--seg-bg); }
+#tablist .seg.on { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); }
+#tablist .seg-first { margin-top: 6px; padding-top: 8px; border-radius: 12px 12px 0 0; }
+#tablist .seg-first:first-child { margin-top: 0; }
+#tablist .seg-last { padding-bottom: 4px; border-radius: 0 0 12px 12px; }
+#tablist .seg-first.seg-last { border-radius: 12px; }
 
 #favorites { flex: none; display: flex; flex-wrap: wrap; gap: 8px 12px; margin-top: 6px; padding: 0 10px; }
 #favorites.spread { justify-content: space-between; }

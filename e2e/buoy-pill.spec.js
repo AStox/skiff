@@ -311,6 +311,56 @@ test('with more tabs than fit the last quiet tabs fold into +N, which opens the 
   await expect(more).toHaveAttribute('aria-expanded', 'false')
 })
 
+test('a tab playing sound never folds into +N, and the pill\'s free end drags it longer or shorter, never thicker, kept across a restart', async ({ skiff }) => {
+  const { deskSize } = await skiff.state()
+  const total = Math.ceil(deskSize.width * 0.6 / 24) + 4
+  const ids = []
+  for (let i = 0; i < total; i++) ids.push(await createTab(skiff, `/many${i}`))
+  // The last tab would be the first to fold; playing sound, it stays.
+  const loud = await createTab(skiff, '/tone-fixture?loud')
+  expect(await (await skiff.page('/tone-fixture?loud')).evaluate(() => window.tone.start())).toBe('running')
+  await skiff.rpc('tabs.activate', { id: ids[0] })
+  await expect.poll(async () => (await tabOf(skiff, loud)).protections?.audible).toBe(true)
+  const buoy = await skiff.bar()
+  const more = buoy.locator('#buoy-more')
+  await expect(more).toBeVisible()
+  await expect(icon(buoy, loud)).toBeVisible()
+  await expect(icon(buoy, ids.at(-1))).toHaveCount(0)
+
+  // Unplaced, the pill keeps to the left, so only its right end resizes.
+  const box = () => buoy.locator('#buoy').evaluate((el) => { const r = el.getBoundingClientRect(); return { x: r.x, width: r.width, height: r.height } })
+  const folded = async () => ((await more.isVisible()) ? Number((await more.textContent()).slice(1)) : 0)
+  await expect(buoy.locator('#buoy .buoy-grip[data-end="start"]')).toBeHidden()
+  const drag = async (dx) => {
+    const grip = await buoy.locator('#buoy .buoy-grip[data-end="end"]').boundingBox()
+    await buoy.mouse.move(grip.x + 3, grip.y + 15)
+    await buoy.mouse.down()
+    await buoy.mouse.move(grip.x + 3 + dx / 2, grip.y + 15)
+    await buoy.mouse.move(grip.x + 3 + dx, grip.y + 15)
+    await buoy.mouse.up()
+  }
+  const before = await box()
+  const hidden = await folded()
+  await drag(200)
+  await expect.poll(async () => (await box()).width).toBeGreaterThan(before.width + 150)
+  const longer = await box()
+  expect(longer.height).toBe(before.height)
+  expect(longer.x).toBe(before.x)
+  expect(await folded()).toBeLessThan(hidden)
+
+  await drag(-500)
+  await expect.poll(async () => (await box()).width).toBeLessThan(longer.width - 450)
+  const shorter = await box()
+  expect(shorter.height).toBe(before.height)
+  expect(await folded()).toBeGreaterThan(hidden)
+  await expect(icon(buoy, loud)).toBeVisible()
+
+  await skiff.restart()
+  const again = await skiff.bar()
+  await expect(again.locator('#buoy-more')).toBeVisible()
+  await expect.poll(() => again.locator('#buoy').evaluate((el) => el.getBoundingClientRect().width)).toBeLessThan(shorter.width + 30)
+})
+
 test('other spaces\' quiet tabs fold first, and a segment goes with its last icon', async ({ skiff }) => {
   const away = []
   for (let i = 0; i < 3; i++) away.push(await createTab(skiff, `/away${i}`))

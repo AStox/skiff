@@ -108,6 +108,7 @@ function makeExtra(space) {
   const row = h('div', { class: 'bx-row' }, main, dock)
   const el = h('div', { class: 'bx buoy-pill tinted', role: 'group', 'data-key': space.id }, row)
   wire(row)
+  addGrips(el)
   resizer.observe(row)
   document.body.append(el)
   return { el, row, main, dock }
@@ -165,7 +166,7 @@ const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?
 
 // Each space's favorites, then its open tabs, as icons. The shared pill holds every space as a segment tinted in its colour (the active space's stronger); what does not fit folds into a +N that opens the tab list.
 // An agent tab on the host of exactly one favorite of its space rides on that favorite's icon instead of having its own.
-// Folded first: quiet open tabs of other spaces (the last space first), then of the active space, then closed favorites of other spaces, then of the active one, then the rest, each from the last backwards.
+// Folded first: quiet open tabs of other spaces (the last space first), then of the active space, then closed favorites of other spaces, then of the active one, then the rest, each from the last backwards. A tab playing sound never folds.
 const dockKeys = new WeakMap()
 function renderDock(box, spaces, extra) {
   const row = box.parentElement
@@ -173,7 +174,7 @@ function renderDock(box, spaces, extra) {
   const active = state.activeTabBySpace[home]
   const vertical = buoyVertical(state)
   const segmented = !buoyPerSpace(state) && state.spaces.length > 1
-  const limit = Math.floor(deskSize(state)[vertical ? 'height' : 'width'] * DOCK_SHARE)
+  const limit = pillLimit(row.parentElement.dataset.key)
   const items = spaces.flatMap((space) => {
     const mine = visibleTabs(state, space.id)
     const favs = mine.filter((t) => t.favorite)
@@ -196,7 +197,7 @@ function renderDock(box, spaces, extra) {
   const away = spaces.filter((s) => s.id !== home).reverse()
   const here = spaces.filter((s) => s.id === home)
   const first = [...backwards(away, quietOpen), ...backwards(here, quietOpen), ...backwards(away, closedFav), ...backwards(here, closedFav)]
-  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()]
+  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tab.protections?.audible)
   const button = ({ tab, group, riders, space: from }) => {
     const rider = riders[0]
     const label = `${dockLabel(tab, rider)}${from.id !== home ? `, in ${from.name}` : ''}`
@@ -269,9 +270,59 @@ function placeAt(x, y, width, height, was) {
   return {
     ax: centredX ? 'c' : left ? 'l' : 'r', x: centredX ? 0 : left ? x : W - x - width,
     ay: centredY ? 'c' : top ? 't' : 'b', y: centredY ? 0 : top ? y : H - y - height,
-    width: vertical ? was?.width : width, height: vertical ? height : was?.height
+    width: vertical ? was?.width : width, height: vertical ? height : was?.height,
+    maxWidth: was?.maxWidth, maxHeight: was?.maxHeight
   }
 }
+
+// How far a pill may run before its icons fold into +N: where its end was dragged to, else a share of the desk; it never gets thicker.
+const MIN_LENGTH = 120
+function pillLimit(key) {
+  const vertical = buoyVertical(state)
+  const along = deskSize(state)[vertical ? 'height' : 'width']
+  return Math.floor(clamp(places[key]?.[vertical ? 'maxHeight' : 'maxWidth'] ?? along * DOCK_SHARE, MIN_LENGTH, along - 2 * GAP))
+}
+// The ends a pill resizes from: the one away from the side it keeps to, or both when it is centred.
+function freeEnds(place) {
+  const side = buoyVertical(state) ? (place?.ay === 'c' ? 'c' : place?.ay || 'b') : (place?.ax || 'l')
+  return side === 'c' ? 'both' : side === 'l' || side === 't' ? 'end' : 'start'
+}
+let sizing = null
+function addGrips(el) {
+  for (const end of ['start', 'end']) {
+    const grip = h('span', { class: 'buoy-grip', 'data-end': end, 'aria-hidden': 'true' })
+    grip.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !state || open) return
+      e.stopPropagation()
+      const vertical = buoyVertical(state)
+      const key = el.dataset.key
+      const r = buoyRects(state, places).find((p) => p.key === key)
+      sizing = { id: e.pointerId, key, end, both: el.dataset.ends === 'both', p0: vertical ? e.screenY : e.screenX, from: vertical ? r.height : r.width }
+      document.documentElement.classList.add('resizing', vertical ? 'resizing-v' : 'resizing-h')
+      skiff.call('ui.setDesk', { capture: true }).catch(() => {})
+    })
+    el.append(grip)
+  }
+}
+// On the document, as a move is, since the pointer soon leaves the grip.
+document.addEventListener('pointermove', (e) => {
+  if (sizing?.id !== e.pointerId) return
+  const vertical = buoyVertical(state)
+  const along = deskSize(state)[vertical ? 'height' : 'width']
+  const d = (vertical ? e.screenY : e.screenX) - sizing.p0
+  const length = sizing.from + (sizing.end === 'end' ? d : -d) * (sizing.both ? 2 : 1)
+  places[sizing.key] = { ...places[sizing.key], [vertical ? 'maxHeight' : 'maxWidth']: Math.round(clamp(length, MIN_LENGTH, along - 2 * GAP)) }
+  renderPill()
+})
+function endSizing(e) {
+  if (sizing?.id !== e.pointerId) return
+  sizing = null
+  document.documentElement.classList.remove('resizing', 'resizing-v', 'resizing-h')
+  writePlaces(state, places)
+  skiff.call('ui.setDesk', { capture: false }).catch(() => {})
+}
+document.addEventListener('pointerup', endSizing)
+document.addEventListener('pointercancel', endSizing)
 
 // The window covers the desk and only the pills, or the open card, take clicks, so what lies around them stays clickable.
 let shownAt = ''
@@ -303,12 +354,13 @@ function fit() {
       dirty = true
     }
   }
-  if (dirty && !press?.moved) writePlaces(state, places)
+  if (dirty && !press?.moved && !sizing) writePlaces(state, places)
   const half = deskSize(state).width / 2
   for (const r of rects) {
     const el = r.key === activeKey() ? pill : extras.get(r.key)?.el
     if (!el) continue
     el.classList.toggle('right-half', r.x + r.width / 2 >= half)
+    el.dataset.ends = freeEnds(places[r.key])
     if (el === pill && (open || closing)) continue
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px` })
   }
@@ -416,6 +468,7 @@ document.addEventListener('pointerup', release)
 document.addEventListener('pointercancel', release)
 
 wire(row)
+addGrips(pill)
 $('buoy-main').addEventListener('click', () => { if (!press?.moved) openCard('new') })
 $('update-pill').addEventListener('click', () => { if (!press?.moved) skiff.call('updates.install').catch((error) => notice(error.message || 'Update failed')) })
 appearance.addEventListener('change', renderPill)

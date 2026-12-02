@@ -26,7 +26,7 @@ function row(tab, current) {
     children && h('button', { id: `trail-toggle-${tab.id}`, class: 'skiff-trail', type: 'button', 'aria-expanded': String(!tab.trailCollapsed), 'aria-label': `${tab.trailCollapsed ? 'Expand' : 'Collapse'} trail for ${tab.title || tab.url}`, onclick: () => skiff.call('tabs.setTrailCollapsed', { id: tab.id, collapsed: !tab.trailCollapsed }).catch((error) => rows.prepend(h('li', { role: 'alert', class: 'empty' }, error.message))) }))
   const seen = new Set()
   for (let parent = state.tabs.find((t) => t.id === tab.parentId); parent && !seen.has(parent.id); parent = state.tabs.find((t) => t.id === parent.parentId)) seen.add(parent.id)
-  item.style.paddingInlineStart = `${Math.min(seen.size, 8) * 12}px`
+  item.style.setProperty('--trail', String(Math.min(seen.size, 8)))
   return item
 }
 
@@ -49,14 +49,26 @@ function render() {
   // Headings by space where there are two or more, and by desktop within a space where there are two or more desktops.
   const named = state.spaces.length > 1
   const desktops = state.desktops?.list.length > 1 ? state.desktops : null
-  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), state.activeSpaceId, active, desktops])
+  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), state.activeSpaceId, active, desktops])
   if (key !== drawn) {
     drawn = key
     const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
     const line = (space, t) => row(t, space.id === state.activeSpaceId && t.id === active)
     const group = (space, tabs, d) => [h('li', { class: 'desk-head', 'data-desktop': String(d.number) }, `Desktop ${d.number}${d.id === desktops.current ? ' · this desktop' : ''}`), ...tabs.filter((t) => t.desktopId === d.id).map((t) => line(space, t))]
     const body = (space, tabs) => (desktops ? desktops.list.filter((d) => tabs.some((t) => t.desktopId === d.id)).flatMap((d) => group(space, tabs, d)) : tabs.map((t) => line(space, t)))
-    const items = spaces.flatMap(({ space, tabs }) => [...(named ? [h('li', { class: 'desk-head', 'data-space': space.id }, `${space.name}${space.id === state.activeSpaceId ? ' · this space' : ''}`)] : []), ...body(space, tabs)])
+    // As on the Buoy, each space is a block tinted in its colour, the active one more strongly; with one space the list stays plain.
+    const items = spaces.flatMap(({ space, tabs }) => {
+      const block = [...(named ? [h('li', { class: 'desk-head', 'data-space': space.id }, h('span', { class: 'space-dot', 'aria-hidden': 'true' }), `${space.name}${space.id === state.activeSpaceId ? ' · this space' : ''}`)] : []), ...body(space, tabs)]
+      if (!named) return block
+      for (const li of block) {
+        li.classList.add('seg')
+        li.classList.toggle('on', space.id === state.activeSpaceId)
+        li.style.setProperty('--accent', space.color)
+      }
+      block[0].classList.add('seg-first')
+      block.at(-1).classList.add('seg-last')
+      return block
+    })
     rows.replaceChildren(...(items.length ? items : [h('li', { class: 'empty' }, 'No open tabs')]))
     if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true })
   }
