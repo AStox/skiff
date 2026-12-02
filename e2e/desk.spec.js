@@ -1230,7 +1230,7 @@ test.describe('layer panel and Buoy', () => {
         const r = el.getBoundingClientRect()
         const row = getComputedStyle(document.getElementById('buoy-row'))
         const card = getComputedStyle(document.getElementById('card'))
-        const dot = document.getElementById('buoy-dot').getBoundingClientRect()
+        const dot = document.getElementById('buoy-logo').getBoundingClientRect()
         const style = getComputedStyle(el)
         window.__frames.push({ t, x: r.x, y: r.y, width: r.width, height: r.height, pill: row.visibility === 'visible' ? Number(row.opacity) : 0, card: card.visibility === 'visible' ? Number(card.opacity) : 0, shape: Number(style.opacity), dx: dot.x - r.x, dy: dot.y - r.y, radius: parseFloat(style.borderTopLeftRadius), morphing: el.classList.contains('morphing') })
         window.__tick = requestAnimationFrame(tick)
@@ -1269,7 +1269,7 @@ test.describe('layer panel and Buoy', () => {
     expect(order('width', true) && order('height', true)).toBe(true)
     expect(order('x', true) === (target.x >= pill.x) || order('x', false)).toBe(true)
     expect(order('y', false) || order('y', true)).toBe(true)
-    // The radius goes from the pill's to the card's, and the dot stays inside the shape from the first frame to the last.
+    // The radius goes from the pill's to the card's, and the logo stays inside the shape from the first frame to the last.
     expect(opening[0].radius).toBeCloseTo(15, 0)
     expect(opening.at(-1).radius).toBeCloseTo(18, 0)
     expect(run.filter((f) => f.pill * f.shape > 0.02 || f.card * f.shape > 0.02).every((f) => f.dx >= 0 && f.dy >= 0 && f.dx <= f.width && f.dy <= f.height)).toBe(true)

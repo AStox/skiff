@@ -5,6 +5,7 @@ const path = require('node:path')
 const http = require('node:http')
 const crypto = require('node:crypto')
 const { fileURLToPath, pathToFileURL } = require('node:url')
+const { AsyncLocalStorage } = require('node:async_hooks')
 const S = require('./state')
 const F = require('./favicons')
 const { createImporter } = require('./importer')
@@ -58,6 +59,8 @@ let safeMode = process.argv.includes('--safe-mode')
 const previewMode = process.argv.includes('--component-preview')
 if (previewMode) process.on('SIGTERM', () => app.quit())
 const trustedFiles = new WeakMap()
+// The shell page whose call is running, carried through component bridges, so ui.menu opens over that page's window.
+const shellCaller = new AsyncLocalStorage()
 const surfaceLoads = new WeakMap()
 const previews = new Map()
 let commandNotice = false
@@ -1929,6 +1932,14 @@ def('ui.setWindowButtons', '{visible}', 'Shell only: show or hide the macOS wind
   setWindowButtons(p.visible)
   return null
 })
+def('ui.menu', '{items}', "Shell only: show a native menu at the pointer, over the caller's window; items are {id, label, enabled?} or {type: 'separator'}; answers the picked id, or null when it closes without a pick", (p) => new Promise((resolve) => {
+  const caller = shellCaller.getStore()
+  const window = (caller && !caller.isDestroyed() && BrowserWindow.fromWebContents(caller)) || win
+  if (!window || window.isDestroyed()) throw S.err('not_found', 'No window is open')
+  const template = p.items.map((item) => (item.type === 'separator' ? { type: 'separator' } : { label: item.label, enabled: item.enabled !== false, click: () => resolve(item.id) }))
+  // Some platforms report the close before the click.
+  Menu.buildFromTemplate(template).popup({ window, callback: () => setTimeout(() => resolve(null)) })
+}))
 def('ui.hideOverlay', '{name?}', "Remove an overlay page, 'main' by default, closing a float overlay's window; hiding 'main', or one that has keyboard focus, returns focus to the page or the shell", (p) => {
   if (p.name !== undefined && (typeof p.name !== 'string' || !p.name)) throw S.err('bad_params', 'name must be a non-empty string')
   hideOverlay(p.name)
@@ -2965,7 +2976,8 @@ async function start() {
   ai = createAi({ dir: path.join(dataDir, 'ai'), version: app.getVersion(), state: () => state, changed, favicon: F.storeIcon(faviconDir, 'https://skiff.invalid/agent.svg', Buffer.from(SPARKLE)), api: agentApi, revokeAccess: (selector) => access.revoke(selector), transcripts, pageText, pageGeneration: (id) => runtime.get(id)?.generation, push: pushAi, watching: looking, skills: createAgentSkill({ source: process.env.SKIFF_AGENT_SKILL_SOURCE || undefined }), machines: createMachines({ bb: process.env.SKIFF_BB || undefined }) })
   conversations = createConversations({ bb: process.env.SKIFF_BB || undefined, dir: path.join(dataDir, 'conversations'), push: pushConversation })
   extensions.start()
-  ipcMain.handle('skiff:call', async (e, method, params) => {
+  ipcMain.handle('skiff:call', (e, method, params) => shellCaller.run(e.sender, shellCall, e, method, params))
+  async function shellCall(e, method, params) {
     const source = trustedFiles.get(e.sender)
     if (!win || !source || source.invalid || e.senderFrame?.parent || filePath(e.senderFrame?.url) !== source.file) return { ok: false, error: { code: 'forbidden', message: 'Only a current registered local surface may call' } }
     if (source.owner !== 'host') {
@@ -2993,7 +3005,7 @@ async function start() {
       } catch (error) { return { ok: false, error: { code: error.code || 'forbidden', message: error.message } } }
     }
     return rpc(method, params ?? undefined, { owner: source.owner, trusted: true, surface: roleOf(e.sender) })
-  })
+  }
   const pageTab = (e) => e.senderFrame && !e.senderFrame.parent && tabOfContents(e.sender.id)
   ipcMain.on('skiff:page-state', (e, payload) => {
     const id = tabOfContents(e.sender.id)

@@ -225,8 +225,26 @@ function favoriteTile(tab, current) {
   return h('div', {
     class: `tile${current ? ' current' : ''}${tab.loading ? ' loading' : ''}`, 'data-tab-id': tab.id, draggable: 'true',
     ondragstart: (event) => startDrag(event, 'tab', tab.id),
-    onkeydown: (event) => moveTabWithKeyboard(event, tab)
+    onkeydown: (event) => moveTabWithKeyboard(event, tab),
+    oncontextmenu: (event) => favoriteMenu(event, tab)
   }, h('button', { class: 'tile-main', title: `${tab.title || tab.url}\n${MOVE_HINT}`, 'aria-label': tab.title || tab.url, 'aria-keyshortcuts': MOVE_KEYS, 'aria-current': current ? 'true' : null, onclick: () => show(tab) }, favicon(tab, icon('globe')), speaker(tab), agentDot(tab)))
+}
+
+// A native menu, since the Buoy's window takes clicks only on the pill. Removing a closed favorite archives it; an open one stays as a plain tab.
+async function favoriteMenu(event, tab) {
+  event.preventDefault()
+  const open = isOpen(tab)
+  const pick = await skiff.call('ui.menu', { items: [
+    { id: 'copy', label: 'Copy Link' },
+    ...(open ? [{ id: 'close', label: 'Close' }] : []),
+    { type: 'separator' },
+    { id: 'remove', label: 'Remove from Favorites' }
+  ] }).catch(() => null)
+  if (pick === 'copy') call('tabs.copyUrl', { id: tab.id })
+  if (pick === 'close') call('tabs.close', { id: tab.id })
+  if (pick !== 'remove') return
+  await call('tabs.setFavorite', { id: tab.id, favorite: false })
+  if (!open) call('tabs.close', { id: tab.id })
 }
 
 function archiveRows() {

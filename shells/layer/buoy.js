@@ -101,7 +101,9 @@ function renderPill() {
 const extras = new Map()
 const resizer = new ResizeObserver(() => { if (state && !open) fit() })
 function makeExtra(space) {
-  const main = h('button', { class: 'bx-main', type: 'button', onclick: () => { if (!press?.moved) enter(space.id) } }, h('span', { class: 'space-dot', 'aria-hidden': 'true' }))
+  const mark = icon('skiff')
+  mark.setAttribute('class', 'buoy-mark')
+  const main = h('button', { class: 'bx-main', type: 'button', onclick: () => { if (!press?.moved) enter(space.id) } }, mark)
   const dock = h('span', { class: 'bx-dock', role: 'group', 'aria-label': 'Tabs', hidden: true })
   const row = h('div', { class: 'bx-row' }, main, dock)
   const el = h('div', { class: 'bx buoy-pill tinted', role: 'group', 'data-key': space.id }, row)
@@ -203,7 +205,8 @@ function renderDock(box, spaces, extra) {
     const current = tab.id === active || riders.some((r) => r.id === active)
     return h('button', {
       class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, title: label, 'aria-label': label, 'aria-current': current ? 'true' : null,
-      onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) }
+      onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
+      oncontextmenu: group === 0 ? (event) => favoriteMenu(event, tab) : null
     }, favicon(tab), dockMark(rider || tab))
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
@@ -476,14 +479,14 @@ function openCard(mode = 'new') {
   at = { x: Math.round((W - width) / 2), y: Math.round((H - height) / 2), width }
   syncAvoid()
   const from = pill.getBoundingClientRect()
-  const dot = corner(card.querySelector('.palette-field .space-dot'))
+  const mark = corner(card.querySelector('.palette-field .buoy-mark'))
   renderPill()
   grab()
   if (reduced.matches) {
     Object.assign(pill.style, { left: `${at.x}px`, top: `${at.y}px`, width: '', height: '' })
     pill.classList.add('open')
     bar.focus()
-    Object.assign($('buoy-dot').style, dot)
+    Object.assign($('buoy-logo').style, mark)
     fade = pill.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 120 })
     return
   }
@@ -493,7 +496,7 @@ function openCard(mode = 'new') {
   pill.classList.add('open')
   bar.focus()
   Object.assign(pill.style, { left: `${at.x}px`, top: `${at.y}px`, width: `${width}px`, height: `${height}px` })
-  Object.assign($('buoy-dot').style, dot)
+  Object.assign($('buoy-logo').style, mark)
   settling = setTimeout(arrive, MORPH + 30)
 }
 
@@ -515,7 +518,7 @@ function closeCard(back = true) {
     closing = false
     pill.classList.remove('morphing', 'open', 'ext')
     Object.assign(pill.style, { left: `${r.x}px`, top: `${r.y}px`, width: '', height: '' })
-    $('buoy-dot').removeAttribute('style')
+    $('buoy-logo').removeAttribute('style')
   }
   if (reduced.matches) {
     fade = pill.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 90 })
@@ -529,7 +532,7 @@ function closeCard(back = true) {
     void pill.offsetWidth
     pill.classList.remove('open')
     Object.assign(pill.style, { left: `${r.x}px`, top: `${r.y}px`, width: `${r.width}px`, height: `${r.height}px` })
-    $('buoy-dot').removeAttribute('style')
+    $('buoy-logo').removeAttribute('style')
     settling = setTimeout(() => {
       settling = null
       done()
@@ -637,7 +640,7 @@ function backToBar(mode = 'new') {
     openBar(mode)
     const height = card.offsetHeight
     at = { x: Math.round((W - width) / 2), y: Math.round((H - height) / 2), width }
-    Object.assign($('buoy-dot').style, corner(card.querySelector('.palette-field .space-dot')))
+    Object.assign($('buoy-logo').style, corner(card.querySelector('.palette-field .buoy-mark')))
     syncAvoid()
     return { x: at.x, y: at.y, width, height }
   })

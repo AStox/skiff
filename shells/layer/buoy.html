@@ -30,18 +30,19 @@
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2z"/></symbol>
   <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-skiff" viewBox="0 0 16 16"><path d="M7.5 1.25C5.6 3.6 3.8 6.6 2.75 9.75H7.5zM8.75 3.75v6H13c-1.1-2.35-2.5-4.35-4.25-6zM1.25 11h13.5l-1.65 2.9a1.2 1.2 0 0 1-1.05.6h-8.1a1.2 1.2 0 0 1-1.05-.6z"/></symbol>
 </svg>
 
 <div id="buoy" class="buoy-pill" role="group" aria-label="Skiff">
   <div id="buoy-row">
-    <button id="buoy-main" type="button" aria-haspopup="dialog" aria-expanded="false" title="Open the command bar. Drag to move"><span class="space-dot" aria-hidden="true"></span><span id="buoy-name" hidden></span><span id="buoy-notice" hidden></span></button>
+    <button id="buoy-main" type="button" aria-haspopup="dialog" aria-expanded="false" title="Open the command bar. Drag to move"><svg class="buoy-mark" aria-hidden="true"><use href="#i-skiff"/></svg><span id="buoy-name" hidden></span><span id="buoy-notice" hidden></span></button>
     <span id="buoy-dock" role="group" aria-label="Tabs" hidden></span>
     <button id="update-pill" class="update-pill" type="button" hidden><span class="update-text">Update</span><svg class="icon update-arrow" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
   </div>
-  <span id="buoy-dot" class="space-dot" aria-hidden="true"></span>
+  <svg id="buoy-logo" class="buoy-mark" aria-hidden="true"><use href="#i-skiff"/></svg>
   <div id="card" role="dialog" aria-label="Command bar">
     <div class="palette-field">
-      <span class="space-dot" aria-hidden="true"></span>
+      <svg class="buoy-mark" aria-hidden="true"><use href="#i-skiff"/></svg>
       <span id="palette-site" hidden></span>
       <span id="palette-ask" hidden></span>
       <input id="palette-input" type="text" role="combobox" aria-label="Search or enter address" placeholder="Search or enter address" spellcheck="false" autocomplete="off" autocapitalize="off" aria-autocomplete="both" aria-expanded="false" aria-controls="palette-results">

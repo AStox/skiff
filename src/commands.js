@@ -289,6 +289,7 @@ const schemas = {
   'ui.setFrame': shape({ id, hit: array(rectSchema) }, ['id', 'hit']),
   'ui.showOverlay': shape({ file: id, bounds: rectSchema, name: id, focus: boolean, float: boolean, hit: array(rectSchema), under: id }, ['file']),
   'ui.setWindowButtons': shape({ visible: boolean }, ['visible']),
+  'ui.menu': shape({ items: array({ anyOf: [shape({ type: { const: 'separator' } }, ['type']), shape({ id, label: id, enabled: boolean }, ['id', 'label'])] }, { minItems: 1, maxItems: 40 }) }, ['items']),
   'ui.hideOverlay': shape({ name: id }),
   'extensions.list': shape(),
   'extensions.add': shape({ path: id }, ['path']),

@@ -43,6 +43,40 @@ test('a favorite is grey until its page is open and in colour after; an ordinary
   expect((await skiff.state()).activeSpaceId).toBe(space)
 })
 
+// The menu is native, so the spec plays the person: the next ui.menu records its labels and picks one.
+const pickFromMenu = (skiff, label) => skiff.app.evaluate(({ Menu }, label) => {
+  const popup = Menu.prototype.popup
+  Menu.prototype.popup = function (options) {
+    Menu.prototype.popup = popup
+    global.__menuLabels = this.items.filter((item) => item.type !== 'separator').map((item) => item.label)
+    this.items.find((item) => item.label === label).click()
+    options.callback()
+  }
+}, label)
+
+test('a right click on a favorite opens its menu; Remove from Favorites keeps an open one as a tab and archives a closed one', async ({ skiff }) => {
+  const open = await createTab(skiff, '/one?open')
+  await skiff.rpc('tabs.setFavorite', { id: open, favorite: true })
+  const shut = await createTab(skiff, '/two?shut')
+  await skiff.rpc('tabs.setFavorite', { id: shut, favorite: true })
+  await skiff.rpc('tabs.close', { id: shut })
+  const buoy = await skiff.bar()
+  await expect(icon(buoy, shut)).toHaveClass(/closed/)
+  await expect(icon(buoy, open)).not.toHaveClass(/closed/)
+
+  await pickFromMenu(skiff, 'Remove from Favorites')
+  await icon(buoy, open).click({ button: 'right' })
+  await expect.poll(async () => (await tabOf(skiff, open)).favorite).toBe(false)
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Close', 'Remove from Favorites'])
+  await expect(icon(buoy, open)).not.toHaveClass(/buoy-fav/)
+
+  await pickFromMenu(skiff, 'Remove from Favorites')
+  await icon(buoy, shut).click({ button: 'right' })
+  await expect.poll(() => tabOf(skiff, shut)).toBeUndefined()
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Remove from Favorites'])
+  expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/two?shut'))).toBe(true)
+})
+
 test('an agent tab\'s icon is marked only while its banner shows: working, taken over or asked for; idle and done look ordinary', async ({ skiff }) => {
   await skiff.rpc('settings.set', { agentAutoArchive: false })
   const id = await createTab(skiff, '/one?agent', { agent: 'omp' })
@@ -216,7 +250,7 @@ test('every space has a segment on a background in its colour, the active one st
   expect((await segments(buoy)).map((s) => s.ids)).toEqual([[plain], [fav, '|', mine]])
 })
 
-test('the space\'s name shows beside the dot after a space switch, then goes; its text is set all the while', async ({ skiff }) => {
+test('the space\'s name shows beside the logo after a space switch, then goes; its text is set all the while', async ({ skiff }) => {
   const first = (await skiff.state()).activeSpaceId
   const buoy = await skiff.bar()
   const name = buoy.locator('#buoy-name')
@@ -227,8 +261,8 @@ test('the space\'s name shows beside the dot after a space switch, then goes; it
   await skiff.rpc('spaces.activate', { id: second })
   await expect(name).toBeVisible()
   await expect(name).toHaveText('Second')
-  const [dot, label] = await buoy.evaluate(() => ['#buoy-dot', '#buoy-name'].map((s) => document.querySelector(s).getBoundingClientRect().x))
-  expect(dot).toBeLessThan(label)
+  const [logo, label] = await buoy.evaluate(() => ['#buoy-logo', '#buoy-name'].map((s) => document.querySelector(s).getBoundingClientRect().x))
+  expect(logo).toBeLessThan(label)
   await expect(buoy.locator('#buoy-main')).toHaveAttribute('aria-label', 'Second. Open the command bar')
   await expect(name).toBeHidden({ timeout: 4000 })
   await expect(name).toHaveText('Second')
@@ -558,7 +592,7 @@ test('a Buoy for each space puts a pill for every space on the desk, each with o
   expect([pills[first].rect.x, pills[first].rect.y]).toEqual([shared.x, shared.y])
   const rects = Object.values(pills).map((p) => p.rect)
   for (const [i, r] of rects.entries()) for (const o of rects.slice(i + 1)) expect(overlap(r, o)).toBe(false)
-  await expect(buoy.locator(`.bx[data-key="${third}"] .bx-main .space-dot`)).toBeVisible()
+  await expect(buoy.locator(`.bx[data-key="${third}"] .bx-main .buoy-mark`)).toBeVisible()
   await expect(buoy.locator(`.bx[data-key="${third}"] .bx-dock`)).toBeHidden()
   await expect(buoy.locator('.bx-main').first()).toHaveAttribute('aria-label', /Switch to it and open the command bar/)
   // Each pill is its own click area.
