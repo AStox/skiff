@@ -115,7 +115,7 @@ function clearOf(box, rects) {
 
 // Each window's ear where its frame draws it, from the windows back to front.
 function placeEars(list) {
-  const slots = earLayout(list.map((c) => ({ id: c.tab.id, rect: c.rect, natural: earNatural(c.tab) })), [buoyRect(state)], deskSize(state).width)
+  const slots = earLayout(list.map((c) => ({ id: c.tab.id, rect: c.rect, natural: earNatural(c.tab) })), buoyRects(state), deskSize(state).width)
   for (const c of list) {
     const ear = c.el?.querySelector('.ear')
     if (!ear) continue
@@ -189,7 +189,7 @@ async function plan() {
   const elsewhere = visibleTabs(st, st.activeSpaceId).filter((t) => !t.userPeek && !onDesktop(st, t) && desktopOf(st, t)).map((tab) => ({ tab, rect: rectOf(st, tab), z: 0, hidden: true, group: desktopOf(st, tab) })).sort((a, b) => a.group.number - b.group.number)
   const shelf = [...hidden, ...elsewhere]
   const room = shelf.length ? SHELF + LABEL + CARD_GAP + (elsewhere.length ? TAG : 0) : 0
-  const box = clearOf({ x: PAD.side, y: PAD.top, width: innerWidth - 2 * PAD.side, height: innerHeight - PAD.top - PAD.bottom }, [buoyRect(st)])
+  const box = clearOf({ x: PAD.side, y: PAD.top, width: innerWidth - 2 * PAD.side, height: innerHeight - PAD.top - PAD.bottom }, buoyRects(st))
   const cards = [...arrange(wins, { ...box, height: box.height - room }), ...shelve(shelf, box)]
   const slots = placeEars(wins)
   const holes = wins.flatMap((c) => [{ ...c.rect, rx: RADIUS }, ...(slots[c.tab.id] ? [{ ...slots[c.tab.id], y: c.rect.y - EAR_HEIGHT, height: EAR_HEIGHT }] : [])])

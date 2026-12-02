@@ -1,6 +1,6 @@
 'use strict'
 
-// The Buoy: the space, then the tabs themselves as icons (this space's favorites and open tabs, then every other space's tabs after a hairline and a dot in that space's colour), drawn in a floating window as big as the desk that it moves itself, above other apps.
+// The Buoy: the space, then the tabs themselves as icons (favorites and open tabs, grouped by space on a tinted background, or one pill per space), drawn in a floating window as big as the desk that it moves itself, above other apps.
 // Open, the pill itself grows into the command bar's card in the middle of the desk and shrinks back when it closes.
 const $ = (id) => document.getElementById(id)
 const pill = $('buoy')
@@ -21,8 +21,10 @@ const MORPH = 280
 const reduced = matchMedia('(prefers-reduced-motion: reduce)')
 
 let state = null
-let place = readStore('buoy')
-let list = false
+// Each pill's place by key: 'shared', or a space's id with a pill for each space.
+let places = {}
+let placesMode = null
+let list = null
 let open = false
 // The space the name was last shown for, and whether it shows now.
 let named = null
@@ -36,11 +38,11 @@ let settling
 let fade
 let blurred
 let focusedAt = 0
-let hiding = false
+// The key of the pill a window being dragged is over.
+let hiding = null
 let noticeText = ''
 let noticeTimer
 let press = null
-let dockKey = ''
 // Whether the pill was last laid out as a column; null before the first state.
 let facing = null
 // The extension panel: the card turned into an extension's popup, with a header to drag it by. The popup's own view, in this window but made by the main process, lies over #ext-body.
@@ -53,10 +55,14 @@ let extDrag = null
 // Where the panel was put, before the desk's edges moved it in for a size it has not kept.
 let extWant = null
 
+const activeKey = () => (buoyPerSpace(state) ? state.activeSpaceId : 'shared')
+
 function renderPill() {
   if (!state) return
   const space = paintSpace(state)
-  const note = hiding ? 'Drop to hide' : noticeText
+  const per = buoyPerSpace(state)
+  const key = activeKey()
+  const note = hiding === key ? 'Drop to hide' : noticeText
   if (named !== space.id) {
     if (named) {
       nameShown = true
@@ -79,12 +85,59 @@ function renderPill() {
   $('update-pill').hidden = !update
   $('update-pill').title = update
   $('update-pill').setAttribute('aria-label', update)
-  pill.classList.toggle('drop', hiding)
+  pill.classList.toggle('drop', hiding === key)
+  pill.classList.toggle('tinted', per)
+  pill.dataset.key = key
+  syncPlaces()
   const vertical = buoyVertical(state)
   if (vertical !== facing) turn(vertical)
-  renderDock(space, `${nameShown}|${space.name}|${note}|${update}|${vertical}`)
-  $('buoy-more')?.setAttribute('aria-expanded', String(list))
+  renderDock($('buoy-dock'), per ? [space] : state.spaces, `${nameShown}|${space.name}|${note}|${update}|${vertical}`)
+  renderExtras(vertical)
+  for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(list === more.closest('.buoy-pill').dataset.key))
   fit()
+}
+
+// With a pill per space, the active space's pill is #buoy (the card grows out of it); these are the others.
+const extras = new Map()
+const resizer = new ResizeObserver(() => { if (state && !open) fit() })
+function makeExtra(space) {
+  const main = h('button', { class: 'bx-main', type: 'button', onclick: () => { if (!press?.moved) enter(space.id) } }, h('span', { class: 'space-dot', 'aria-hidden': 'true' }))
+  const dock = h('span', { class: 'bx-dock', role: 'group', 'aria-label': 'Tabs', hidden: true })
+  const row = h('div', { class: 'bx-row' }, main, dock)
+  const el = h('div', { class: 'bx buoy-pill tinted', role: 'group', 'data-key': space.id }, row)
+  wire(row)
+  resizer.observe(row)
+  document.body.append(el)
+  return { el, row, main, dock }
+}
+function renderExtras(vertical) {
+  const want = buoyPerSpace(state) ? state.spaces.filter((s) => s.id !== state.activeSpaceId) : []
+  for (const [key, x] of extras) {
+    if (want.some((s) => s.id === key)) continue
+    resizer.unobserve(x.row)
+    x.el.remove()
+    extras.delete(key)
+  }
+  for (const s of want) {
+    if (!extras.has(s.id)) extras.set(s.id, makeExtra(s))
+    const x = extras.get(s.id)
+    x.el.style.setProperty('--accent', s.color)
+    x.el.classList.toggle('vertical', vertical)
+    x.el.classList.toggle('drop', hiding === s.id)
+    x.el.setAttribute('aria-label', s.name)
+    x.main.setAttribute('aria-label', `${s.name}. Switch to it and open the command bar`)
+    x.main.title = `${s.name}. Switch to it and open the command bar. Drag to move`
+    renderDock(x.dock, [s], String(vertical))
+  }
+}
+// A click on another space's pill: that space becomes the active one and the card grows out of its pill.
+async function enter(id) {
+  try {
+    await skiff.call('spaces.activate', { id })
+    state = await skiff.call('state.get')
+  } catch { return }
+  renderPill()
+  openCard('new')
 }
 
 const AGENT_WORDS = { working: 'working', idle: 'idle', done: 'done', asking: 'asks for this tab' }
@@ -108,42 +161,43 @@ function dockLabel(tab, by = tab) {
 // Most urgent first: asking, working, idle, done and unseen, done.
 const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?? (t.agentUnseen ? 3 : 4)
 
-// The space's favorites and open tabs, then each other space's tabs behind its colour dot, as icons; what does not fit folds into a +N that opens the tab list.
+// Each space's favorites, then its open tabs, as icons. The shared pill holds every space as a segment tinted in its colour (the active space's stronger); what does not fit folds into a +N that opens the tab list.
 // An agent tab on the host of exactly one favorite of its space rides on that favorite's icon instead of having its own.
-// Folded first: other spaces' tabs without an agent, then open tabs of this space without an agent, then favorites that are not open, then the rest, each from the last backwards.
-function renderDock(space, extra) {
-  const active = state.activeTabBySpace[space.id]
+// Folded first: quiet open tabs of other spaces (the last space first), then of the active space, then closed favorites of other spaces, then of the active one, then the rest, each from the last backwards.
+const dockKeys = new WeakMap()
+function renderDock(box, spaces, extra) {
+  const row = box.parentElement
+  const home = state.activeSpaceId
+  const active = state.activeTabBySpace[home]
   const vertical = buoyVertical(state)
+  const segmented = !buoyPerSpace(state) && state.spaces.length > 1
   const limit = Math.floor(deskSize(state)[vertical ? 'height' : 'width'] * DOCK_SHARE)
-  const mine = visibleTabs(state, space.id)
-  const favs = mine.filter((t) => t.favorite)
-  const tabs = mine.filter((t) => !t.favorite && !t.userPeek && (isPlain(t) || isOpen(t)))
-  const carrier = new Map(tabs.flatMap((t) => {
-    const host = hostOf(t.url)
-    const same = agentMarked(t) && host ? favs.filter((f) => hostOf(f.url) === host) : []
-    return same.length === 1 ? [[t, same[0]]] : []
-  }))
-  const item = (group) => (tab) => ({ tab, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
-  const others = state.spaces.filter((s) => s.id !== space.id)
-  const items = [
-    ...favs.map(item(0)),
-    ...tabs.filter((t) => !carrier.has(t)).map(item(1)),
-    ...others.flatMap((s, i) => visibleTabs(state, s.id)
-      .filter((t) => agentMarked(t) || (!t.userPeek && (isPlain(t) || isOpen(t))))
-      .map((t) => ({ ...item(2 + i)(t), space: s })))
-  ]
-  const spaceOf = (it) => (it.space ? [it.space.id, it.space.name, it.space.color] : null)
-  const key = JSON.stringify([items.map((it) => { const { tab: t, group, riders } = it; return [group, spaceOf(it), t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])] }), active, limit, extra])
-  if (key === dockKey) return
-  dockKey = key
+  const items = spaces.flatMap((space) => {
+    const mine = visibleTabs(state, space.id)
+    const favs = mine.filter((t) => t.favorite)
+    const tabs = mine.filter((t) => !t.favorite && (agentMarked(t) || (!t.userPeek && (isPlain(t) || isOpen(t)))))
+    const carrier = new Map(tabs.flatMap((t) => {
+      const host = hostOf(t.url)
+      const same = agentMarked(t) && host ? favs.filter((f) => hostOf(f.url) === host) : []
+      return same.length === 1 ? [[t, same[0]]] : []
+    }))
+    const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
+    return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
+  })
+  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), home, active, segmented, limit, extra])
+  if (key === dockKeys.get(box)) return
+  dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
-  const away = items.filter((it) => it.space && quiet(it))
-  const first = items.filter((it) => it.group === 1 && quiet(it))
-  const second = items.filter((it) => it.group === 0 && !isOpen(it.tab) && !it.riders.length)
-  const folding = [...away.reverse(), ...first.reverse(), ...second.reverse(), ...items.filter((it) => !away.includes(it) && !first.includes(it) && !second.includes(it)).reverse()]
+  const quietOpen = (it) => it.group === 1 && quiet(it)
+  const closedFav = (it) => it.group === 0 && !isOpen(it.tab) && !it.riders.length
+  const backwards = (list, test) => list.flatMap((s) => items.filter((it) => it.space === s && test(it)).reverse())
+  const away = spaces.filter((s) => s.id !== home).reverse()
+  const here = spaces.filter((s) => s.id === home)
+  const first = [...backwards(away, quietOpen), ...backwards(here, quietOpen), ...backwards(away, closedFav), ...backwards(here, closedFav)]
+  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()]
   const button = ({ tab, group, riders, space: from }) => {
     const rider = riders[0]
-    const label = `${dockLabel(tab, rider)}${from ? `, in ${from.name}` : ''}`
+    const label = `${dockLabel(tab, rider)}${from.id !== home ? `, in ${from.name}` : ''}`
     const bring = Boolean(rider)
     const working = agentNameOf(rider || tab) && agentStateOf(rider || tab) === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
@@ -153,21 +207,22 @@ function renderDock(space, extra) {
     }, favicon(tab), dockMark(rider || tab))
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
-  const more = (n) => h('button', { id: 'buoy-more', class: 'buoy-tab', type: 'button', title: `${n} more tabs. Show the tab list`, 'aria-label': `${n} more tabs. Show the tab list`, 'aria-haspopup': 'dialog', onclick: () => { if (!press?.moved) buoyAction('tabs') } }, `+${n}`)
-  const box = $('buoy-dock')
+  const more = (n) => h('button', { id: box.id === 'buoy-dock' ? 'buoy-more' : null, class: 'buoy-tab bx-more', type: 'button', title: `${n} more tabs. Show the tab list`, 'aria-label': `${n} more tabs. Show the tab list`, 'aria-haspopup': 'dialog', onclick: () => { if (!press?.moved) buoyAction('tabs', { key: row.parentElement.dataset.key }) } }, `+${n}`)
+  const segment = (space, inner) => {
+    const seg = h('span', { class: `buoy-seg${space.id === home ? ' active' : ''}`, role: 'group', 'aria-label': space.name, 'data-space-id': space.id }, ...inner)
+    seg.style.setProperty('--accent', space.color)
+    return seg
+  }
   const draw = (folded) => {
     const gone = new Set(folding.slice(0, folded))
     const parts = []
-    for (const group of [0, 1, ...others.map((s, i) => 2 + i)]) {
-      const shown = items.filter((it) => it.group === group && !gone.has(it))
+    for (const space of spaces) {
+      const shown = items.filter((it) => it.space === space && !gone.has(it))
       if (!shown.length) continue
-      if (parts.length) parts.push(h('span', { class: 'buoy-sep', 'aria-hidden': 'true' }))
-      if (group >= 2) {
-        const marker = h('span', { class: 'buoy-space', 'aria-hidden': 'true' })
-        marker.style.setProperty('background', shown[0].space.color)
-        parts.push(marker)
-      }
-      parts.push(...shown.map((it) => icons.get(it)))
+      const favs = shown.filter((it) => it.group === 0).map((it) => icons.get(it))
+      const tabs = shown.filter((it) => it.group === 1).map((it) => icons.get(it))
+      const inner = [...favs, ...(favs.length && tabs.length ? [h('span', { class: 'buoy-sep', 'aria-hidden': 'true' })] : []), ...tabs]
+      parts.push(...(segmented ? [segment(space, inner)] : inner))
     }
     if (folded) parts.push(more(folded))
     box.hidden = !parts.length
@@ -178,19 +233,30 @@ function renderDock(space, extra) {
   while (folded < folding.length && (vertical ? row.offsetHeight : row.offsetWidth) > limit) draw(++folded)
 }
 
-// The pill turns as a whole: it keeps the sides it was nearest to, now laid out the other way.
+// Where each pill is kept, by key; read again when the setting turns the one pill into one per space or back.
+function syncPlaces() {
+  const per = buoyPerSpace(state)
+  if (per === placesMode) return
+  placesMode = per
+  places = readPlaces(state)
+}
+
+// The pills turn as a whole: each keeps the sides it was nearest to, now laid out the other way.
 function turn(vertical) {
   const first = facing === null
   facing = vertical
   pill.classList.toggle('vertical', vertical)
-  if (first || !place) return
-  const r = buoyRect(state, place)
-  place = placeAt(r.x, r.y, r.width, r.height)
-  writeStore('buoy', place)
+  if (first) return
+  for (const key of Object.keys(places)) {
+    if (!places[key]?.ax) continue
+    const r = buoyRect(state, places[key])
+    places[key] = placeAt(r.x, r.y, r.width, r.height, places[key])
+  }
+  writePlaces(state, places)
 }
 
 // Remembered against the nearest sides, so a smaller desk keeps the Buoy in its corner; centred only along the way it runs. The size is kept for the direction it was measured in.
-function placeAt(x, y, width, height) {
+function placeAt(x, y, width, height, was) {
   const { width: W, height: H } = deskSize(state)
   const vertical = buoyVertical(state)
   const centredX = !vertical && Math.abs(x - (W - width) / 2) < 1
@@ -200,26 +266,50 @@ function placeAt(x, y, width, height) {
   return {
     ax: centredX ? 'c' : left ? 'l' : 'r', x: centredX ? 0 : left ? x : W - x - width,
     ay: centredY ? 'c' : top ? 't' : 'b', y: centredY ? 0 : top ? y : H - y - height,
-    width: vertical ? place?.width : width, height: vertical ? height : place?.height
+    width: vertical ? was?.width : width, height: vertical ? height : was?.height
   }
 }
 
-// The window covers the desk and only the pill, or the open card, takes clicks, so what lies around it stays clickable.
+// The window covers the desk and only the pills, or the open card, take clicks, so what lies around them stays clickable.
 let shownAt = ''
 let movedAt = ''
 function fit() {
+  syncPlaces()
   const vertical = buoyVertical(state)
-  const size = Math.ceil(vertical ? row.offsetHeight : row.offsetWidth)
   const along = vertical ? 'height' : 'width'
-  if (!place) place = { ax: 'l', x: 12, ay: 'b', y: GAP, [along]: size }
-  if (place[along] !== size) {
-    place = { ...place, [along]: size }
-    if (!press?.moved) writeStore('buoy', place)
+  const perSpace = buoyPerSpace(state)
+  const keys = buoyKeys(state)
+  let dirty = false
+  for (const key of Object.keys(places)) {
+    if (keys.includes(key)) continue
+    delete places[key]
+    dirty = true
   }
-  const r = buoyRect(state, place)
-  pill.classList.toggle('right-half', r.x + r.width / 2 >= deskSize(state).width / 2)
-  if (!open && !closing) Object.assign(pill.style, { left: `${r.x}px`, top: `${r.y}px` })
-  sync(r)
+  for (const [key, { row: r }] of [[activeKey(), { row }], ...extras]) {
+    const size = Math.ceil(vertical ? r.offsetHeight : r.offsetWidth)
+    if (places[key]?.[along] === size) continue
+    places[key] = { ...places[key], [along]: size }
+    dirty = true
+  }
+  const rects = buoyRects(state, places)
+  // A pill of its own is kept where it first stood, so it stays there whatever is placed next to it.
+  if (perSpace) {
+    for (const r of rects) {
+      if (places[r.key]?.ax) continue
+      places[r.key] = placeAt(r.x, r.y, r.width, r.height, places[r.key])
+      dirty = true
+    }
+  }
+  if (dirty && !press?.moved) writePlaces(state, places)
+  const half = deskSize(state).width / 2
+  for (const r of rects) {
+    const el = r.key === activeKey() ? pill : extras.get(r.key)?.el
+    if (!el) continue
+    el.classList.toggle('right-half', r.x + r.width / 2 >= half)
+    if (el === pill && (open || closing)) continue
+    Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px` })
+  }
+  sync(rects)
 }
 
 const cardRect = () => ({ x: at.x, y: at.y, width: at.width, height: (extPanel ? extEl : card).offsetHeight })
@@ -232,21 +322,21 @@ function syncAvoid() {
   avoided = key
   skiff.call('ui.setDesk', { avoid }).catch(() => {})
 }
-function sync(r = buoyRect(state, place)) {
+function sync(rects = buoyRects(state, places)) {
   const { width, height } = deskSize(state)
   syncAvoid()
   // The import dialog is modal over the whole desk.
-  const hit = [open ? (importer ? { x: 0, y: 0, width, height } : cardRect()) : r]
+  const hit = open ? [importer ? { x: 0, y: 0, width, height } : cardRect()] : rects.map(({ x, y, width, height }) => ({ x, y, width, height }))
   const key = JSON.stringify([width, height, hit])
   if (key !== shownAt) {
     shownAt = key
     skiff.call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, width, height }, hit, float: true, focus: false }).catch(() => {})
   }
-  const moved = JSON.stringify(r)
+  const moved = JSON.stringify(rects)
   if (moved === movedAt) return
   movedAt = moved
-  // The frames move their ears out from under it.
-  skiff.call('ui.emit', { name: 'buoy-moved', data: place, focus: false }).catch(() => {})
+  // The frames move their ears out from under them.
+  skiff.call('ui.emit', { name: 'buoy-moved', data: places, focus: false }).catch(() => {})
 }
 
 function notice(text) {
@@ -261,10 +351,28 @@ function notice(text) {
 
 /* ---------- dragging: the window moves under the pointer, so only screen positions count ---------- */
 
-row.addEventListener('pointerdown', (e) => {
-  if (e.button !== 0 || !state) return
-  press = { id: e.pointerId, p0: { x: e.screenX, y: e.screenY }, r0: buoyRect(state, place), moved: false }
-})
+// Each pill is pressed, dragged and swiped on its own: a press names the pill, and only that one moves.
+function wire(rowEl) {
+  rowEl.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0 || !state) return
+    const el = rowEl.parentElement
+    const key = el.dataset.key
+    press = { id: e.pointerId, key, el, p0: { x: e.screenX, y: e.screenY }, r0: buoyRects(state, places).find((r) => r.key === key), moved: false }
+  })
+  rowEl.addEventListener('wheel', (e) => {
+    e.preventDefault()
+    if (e.ctrlKey) return
+    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? rowEl.clientWidth : 1
+    const delta = swipe.step(e.timeStamp, e.deltaX * unit, e.deltaY * unit)
+    if (!delta) return
+    const main = rowEl.firstElementChild
+    main.classList.remove('swipe-next', 'swipe-prev')
+    void main.offsetWidth
+    main.classList.add(delta > 0 ? 'swipe-next' : 'swipe-prev')
+  }, { passive: false })
+  rowEl.firstElementChild.addEventListener('animationend', (e) => e.currentTarget.classList.remove('swipe-next', 'swipe-prev'))
+}
+const swipe = spaceSwiper(true)
 // On the document, since the first move past the threshold can already be off the pill.
 document.addEventListener('pointermove', (e) => {
   if (open || press?.id !== e.pointerId) return
@@ -273,7 +381,7 @@ document.addEventListener('pointermove', (e) => {
   if (!press.moved) {
     if (Math.hypot(dx, dy) < 4) return
     press.moved = true
-    pill.setPointerCapture(e.pointerId)
+    press.el.setPointerCapture(e.pointerId)
     document.documentElement.classList.add('dragging')
     skiff.call('ui.setDesk', { capture: true }).catch(() => {})
   }
@@ -287,7 +395,7 @@ document.addEventListener('pointermove', (e) => {
   const sy = pull(y, vertical ? [GAP, (H - height) / 2, H - GAP - height] : [GAP, H - GAP - height])
   if (Math.abs(sx - x) <= PULL) x = sx
   if (Math.abs(sy - y) <= PULL) y = sy
-  place = placeAt(clamp(x, GAP, W - GAP - width), clamp(y, GAP, H - GAP - height), width, height)
+  places[press.key] = placeAt(clamp(x, GAP, W - GAP - width), clamp(y, GAP, H - GAP - height), width, height, places[press.key])
   fit()
 })
 function release(e) {
@@ -295,7 +403,7 @@ function release(e) {
   const moved = press.moved
   if (moved) {
     document.documentElement.classList.remove('dragging')
-    writeStore('buoy', place)
+    writePlaces(state, places)
     skiff.call('ui.setDesk', { capture: false }).catch(() => {})
     // The click that follows a drag must not also open the card or pick a favorite.
     setTimeout(() => { press = null })
@@ -304,24 +412,11 @@ function release(e) {
 document.addEventListener('pointerup', release)
 document.addEventListener('pointercancel', release)
 
+wire(row)
 $('buoy-main').addEventListener('click', () => { if (!press?.moved) openCard('new') })
 $('update-pill').addEventListener('click', () => { if (!press?.moved) skiff.call('updates.install').catch((error) => notice(error.message || 'Update failed')) })
 appearance.addEventListener('change', renderPill)
-
-const swipe = spaceSwiper(true)
-row.addEventListener('wheel', (e) => {
-  e.preventDefault()
-  if (e.ctrlKey) return
-  const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? row.clientWidth : 1
-  const delta = swipe.step(e.timeStamp, e.deltaX * unit, e.deltaY * unit)
-  if (!delta) return
-  const main = $('buoy-main')
-  main.classList.remove('swipe-next', 'swipe-prev')
-  void main.offsetWidth
-  main.classList.add(delta > 0 ? 'swipe-next' : 'swipe-prev')
-}, { passive: false })
-$('buoy-main').addEventListener('animationend', (e) => e.currentTarget.classList.remove('swipe-next', 'swipe-prev'))
-new ResizeObserver(() => { if (state && !open) fit() }).observe(row)
+resizer.observe(row)
 // The card's height follows its content, and so does the area that takes clicks.
 // A card that grew past the desk's bottom moves up rather than off it.
 function keepOnDesk() {
@@ -415,7 +510,7 @@ function closeCard(back = true) {
   clearTimeout(settling)
   settling = null
   bar.blur()
-  const r = buoyRect(state, place)
+  const r = buoyRects(state, places).find((p) => p.key === activeKey())
   const done = () => {
     closing = false
     pill.classList.remove('morphing', 'open', 'ext')
@@ -441,7 +536,7 @@ function closeCard(back = true) {
     }, MORPH + 30)
   }
   renderPill()
-  sync(r)
+  sync()
   skiff.call(back ? 'ui.raise' : 'ui.focusPage').catch(() => {})
 }
 
@@ -622,14 +717,15 @@ addEventListener('blur', () => {
 })
 
 skiff.on('buoy-state', (data) => {
-  list = Boolean(data?.list)
+  list = data?.list || null
   renderPill()
 })
 skiff.on('buoy-notice', (data) => { if (data?.text) notice(String(data.text)) })
 // A window dragged over the Buoy is hidden when it is let go there.
 skiff.on('desk-guides', (data) => {
-  if (Boolean(data?.overBuoy) === hiding) return
-  hiding = Boolean(data?.overBuoy)
+  const over = data?.overBuoy || null
+  if (over === hiding) return
+  hiding = over
   renderPill()
 })
 skiff.on('state', (next) => {

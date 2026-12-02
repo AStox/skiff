@@ -166,7 +166,9 @@ test('a page whose title starts with an unread count marks its icon, favorites i
   expect(marks).toEqual(['agent-dot', 'speaker', 'buoy-unread'])
 })
 
-test('the tabs of other spaces follow after a hairline and a dot in their space colour, each named by its space, and picking one switches to its space', async ({ skiff }) => {
+const segments = (buoy) => buoy.locator('#buoy-dock').evaluate((box) => [...box.children].map((seg) => ({ space: seg.dataset.spaceId, active: seg.classList.contains('active'), ids: [...seg.children].map((el) => (el.classList.contains('buoy-sep') ? '|' : el.dataset.tabId)) })))
+
+test('every space has a segment on a background in its colour, the active one stronger, each icon of another space names it, and picking one switches to its space', async ({ skiff }) => {
   const first = (await skiff.state()).activeSpaceId
   const agentTab = await createTab(skiff, '/one?far', { agent: 'omp' })
   const plain = await createTab(skiff, '/one?plain')
@@ -177,14 +179,22 @@ test('the tabs of other spaces follow after a hairline and a dot in their space 
   const mine = await createTab(skiff, '/two?mine')
   const buoy = await skiff.bar()
   const ids = () => buoy.locator('.buoy-tab[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
-  const dock = () => buoy.locator('#buoy-dock').evaluate((box) => [...box.children].map((el) => (el.classList.contains('buoy-sep') ? '|' : el.classList.contains('buoy-space') ? 'dot' : el.dataset.tabId)))
-  await expect.poll(ids).toEqual([fav, mine, agentTab, plain])
+  // The spaces keep their order whichever is active; each segment is its favorites, a hairline, then its open tabs.
+  await expect.poll(ids).toEqual([agentTab, plain, fav, mine])
   await expect(icon(buoy, agentTab).locator('.agent-dot')).toHaveAttribute('data-state', 'working')
-  // A hairline between favorites and open tabs, and another before the other space's group, which opens with its dot.
-  expect(await dock()).toEqual([fav, '|', mine, '|', 'dot', agentTab, plain])
-  const firstSpace = (await skiff.state()).spaces.find((s) => s.id === first)
-  expect(await buoy.locator('#buoy-dock .buoy-space').evaluate((el) => [el.getAttribute('aria-hidden'), el.style.background])).toEqual(['true', await buoy.evaluate((color) => { const probe = document.createElement('i'); probe.style.background = color; return probe.style.background }, firstSpace.color)])
+  expect(await segments(buoy)).toEqual([{ space: first, active: false, ids: [agentTab, plain] }, { space: second, active: true, ids: [fav, '|', mine] }])
+  expect(await buoy.locator('#buoy-dock .buoy-space').count()).toBe(0)
+  const spaces = (await skiff.state()).spaces
+  const paint = () => buoy.evaluate(({ first, second }) => {
+    const color = (el) => getComputedStyle(el).backgroundColor
+    const seg = (id) => document.querySelector(`.buoy-seg[data-space-id="${id}"]`)
+    return { pill: color(document.querySelector('#buoy')), first: color(seg(first)), second: color(seg(second)), accents: [first, second].map((id) => seg(id).style.getPropertyValue('--accent')) }
+  }, { first, second })
+  const looks = await paint()
+  expect(looks.accents).toEqual(spaces.filter((s) => [first, second].includes(s.id)).map((s) => s.color))
+  expect(new Set([looks.pill, looks.first, looks.second]).size).toBe(3)
   // Only the other space's icons name their space.
+  const firstSpace = spaces.find((s) => s.id === first)
   await expect(icon(buoy, plain)).toHaveAttribute('aria-label', `${(await tabOf(skiff, plain)).title}, in ${firstSpace.name}`)
   await expect(icon(buoy, agentTab)).toHaveAttribute('aria-label', new RegExp(`, omp working, in ${firstSpace.name}$`))
   await expect(icon(buoy, mine)).not.toHaveAttribute('aria-label', /, in /)
@@ -192,15 +202,18 @@ test('the tabs of other spaces follow after a hairline and a dot in their space 
   await icon(buoy, plain).click()
   await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(first)
   await expect.poll(async () => (await skiff.state()).activeTabBySpace[first]).toBe(plain)
-  // Seen from the first space, the second space's tabs follow after its dot instead.
-  await expect.poll(async () => (await dock()).includes('dot')).toBe(true)
+  // Seen from the first space the order is the same and the stronger tint moved with the active space.
+  await expect.poll(async () => (await segments(buoy)).map((s) => s.active)).toEqual([true, false])
+  expect(await ids()).toEqual([agentTab, plain, fav, mine])
   expect(await icon(buoy, mine).getAttribute('aria-label')).toMatch(/, in Second$/)
+  // A favorite of another space works as a pick too.
+  await icon(buoy, fav).click()
+  await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(second)
+  await expect.poll(async () => (await skiff.state()).activeTabBySpace[second]).toBe(fav)
   // Finished, the agent tab is archived and no pill lists it.
-  await skiff.rpc('spaces.activate', { id: second })
-  await expect.poll(ids).toEqual([fav, mine, agentTab, plain])
   await skiff.rpc('agent.finish', { tabId: agentTab, agent: 'omp', summary: 'done' })
-  await expect.poll(ids).toEqual([fav, mine, plain])
-  expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(2)
+  await expect.poll(ids).toEqual([plain, fav, mine])
+  expect((await segments(buoy)).map((s) => s.ids)).toEqual([[plain], [fav, '|', mine]])
 })
 
 test('the space\'s name shows beside the dot after a space switch, then goes; its text is set all the while', async ({ skiff }) => {
@@ -264,7 +277,7 @@ test('with more tabs than fit the last quiet tabs fold into +N, which opens the 
   await expect(more).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('other spaces\' quiet tabs fold first, and a space\'s dot goes with its last icon', async ({ skiff }) => {
+test('other spaces\' quiet tabs fold first, and a segment goes with its last icon', async ({ skiff }) => {
   const away = []
   for (let i = 0; i < 3; i++) away.push(await createTab(skiff, `/away${i}`))
   const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
@@ -272,7 +285,7 @@ test('other spaces\' quiet tabs fold first, and a space\'s dot goes with its las
   const buoy = await skiff.bar()
   const ids = () => buoy.locator('.buoy-tab[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
   await expect.poll(ids).toEqual(expect.arrayContaining(away))
-  await expect(buoy.locator('#buoy-dock .buoy-space')).toHaveCount(1)
+  await expect(buoy.locator('#buoy-dock .buoy-seg')).toHaveCount(1)
   const { deskSize } = await skiff.state()
   const total = Math.ceil(deskSize.width * 0.6 / 24) + 8
   for (let i = 0; i < total; i++) await createTab(skiff, `/mine${i}`)
@@ -280,7 +293,7 @@ test('other spaces\' quiet tabs fold first, and a space\'s dot goes with its las
   await expect(more).toBeVisible()
   await expect.poll(async () => Number((await more.textContent()).slice(1))).toBeGreaterThan(away.length)
   expect((await ids()).filter((id) => away.includes(id))).toEqual([])
-  expect(await buoy.locator('#buoy-dock .buoy-space').count()).toBe(0)
+  expect((await segments(buoy)).map((s) => s.space)).toEqual([second])
   expect(await buoy.locator('#buoy-dock .buoy-sep').count()).toBe(0)
 })
 
@@ -450,7 +463,7 @@ test('the Buoy direction setting turns the pill into a column that drags, opens 
   const tops = await buoy.locator('#buoy-dock .buoy-tab').evaluateAll((els) => els.map((el) => el.getBoundingClientRect().y))
   expect(tops).toEqual([...tops].sort((a, b) => a - b))
   expect(new Set(await buoy.locator('#buoy-dock .buoy-tab').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().x)))).size).toBe(1)
-  expect(await buoy.evaluate(() => JSON.stringify(buoyRect(state)))).toBe(JSON.stringify({ ...column, x: column.x, y: column.y }))
+  expect(await buoy.evaluate(() => JSON.stringify(buoyRects(state)[0]))).toBe(JSON.stringify({ key: 'shared', ...column }))
 
   // Dragged to the right edge and the centre line it snaps to both.
   const main = await buoy.locator('#buoy-main').boundingBox()
@@ -460,7 +473,7 @@ test('the Buoy direction setting turns the pill into a column that drags, opens 
   await buoy.mouse.move(from.x + 200, from.y - 100, { steps: 4 })
   await buoy.mouse.move(desk.width - 30, desk.height / 2 - column.height / 2 + 6, { steps: 8 })
   await buoy.mouse.up()
-  await expect.poll(() => buoy.evaluate(() => [place.ax, place.ay])).toEqual(['r', 'c'])
+  await expect.poll(() => buoy.evaluate(() => [places.shared.ax, places.shared.ay])).toEqual(['r', 'c'])
   const dragged = await pillBox(buoy)
   expect(dragged.x + dragged.width).toBe(desk.width - 8)
   expect(Math.abs(dragged.y + dragged.height / 2 - desk.height / 2)).toBeLessThanOrEqual(1)
@@ -500,4 +513,166 @@ test('the Buoy direction setting turns the pill into a column that drags, opens 
   expect(again.height).toBe(30)
   expect(again.x + again.width).toBe(desk.width - 8)
   expect(again.y + again.height).toBe(desk.height - 8)
+})
+
+// A Buoy for each space: one pill per space on the desk, each with its own place.
+const pillsOf = (buoy) => buoy.locator('.buoy-pill').evaluateAll((els) => Object.fromEntries(els.map((el) => {
+  const r = el.getBoundingClientRect()
+  return [el.dataset.key, { ids: [...el.querySelectorAll('.buoy-tab[data-tab-id]')].map((t) => t.dataset.tabId), rect: { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }, main: el.matches('#buoy'), tinted: el.classList.contains('tinted'), background: getComputedStyle(el).backgroundColor }]
+})))
+const overlap = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+const dragBy = async (buoy, selector, dx, dy) => {
+  const box = await buoy.locator(selector).boundingBox()
+  const from = { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+  await buoy.mouse.move(from.x, from.y)
+  await buoy.mouse.down()
+  await buoy.mouse.move(from.x + dx / 2, from.y + dy / 2, { steps: 4 })
+  await buoy.mouse.move(from.x + dx, from.y + dy, { steps: 4 })
+  await buoy.mouse.up()
+}
+const buoyHit = async (skiff) => (await skiff.audit()).calls.filter((c) => c.method === 'ui.showOverlay' && c.params.name === 'buoy').at(-1).params.hit
+
+test('a Buoy for each space puts a pill for every space on the desk, each with only its own tabs, its own tint and its own click area; off again, the one shared pill is back', async ({ skiff }) => {
+  const first = (await skiff.state()).activeSpaceId
+  const a = await createTab(skiff, '/one?a')
+  const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
+  await skiff.rpc('spaces.activate', { id: second })
+  const b = await createTab(skiff, '/two?b')
+  const third = (await skiff.rpc('spaces.create', { name: 'Third' })).id
+  const buoy = await skiff.bar()
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(1)
+  expect((await skiff.state()).settings.buoyPerSpace).toBe(false)
+  const shared = await pillBox(buoy)
+
+  await skiff.rpc('settings.set', { buoyPerSpace: true })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(3)
+  const pills = await pillsOf(buoy)
+  expect(Object.keys(pills).sort()).toEqual([first, second, third].sort())
+  expect([pills[first].ids, pills[second].ids, pills[third].ids]).toEqual([[a], [b], []])
+  // The active space's pill is the one the card grows out of.
+  expect([pills[first].main, pills[second].main, pills[third].main]).toEqual([false, true, false])
+  expect(Object.values(pills).every((p) => p.tinted)).toBe(true)
+  expect(new Set(Object.values(pills).map((p) => p.background)).size).toBe(3)
+  await expect(buoy.locator('#buoy.tinted')).toHaveCSS('box-shadow', /rgb/)
+  // The first starts where the shared pill stood; the rest are stacked clear of it. A space without tabs still has its dot.
+  expect([pills[first].rect.x, pills[first].rect.y]).toEqual([shared.x, shared.y])
+  const rects = Object.values(pills).map((p) => p.rect)
+  for (const [i, r] of rects.entries()) for (const o of rects.slice(i + 1)) expect(overlap(r, o)).toBe(false)
+  await expect(buoy.locator(`.bx[data-key="${third}"] .bx-main .space-dot`)).toBeVisible()
+  await expect(buoy.locator(`.bx[data-key="${third}"] .bx-dock`)).toBeHidden()
+  await expect(buoy.locator('.bx-main').first()).toHaveAttribute('aria-label', /Switch to it and open the command bar/)
+  // Each pill is its own click area.
+  const hit = await buoyHit(skiff)
+  expect(hit).toHaveLength(3)
+  for (const r of rects) expect(hit).toContainEqual(r)
+  await expect(buoy.locator('#buoy-dock .buoy-seg')).toHaveCount(0)
+
+  // A new space gets a pill, a removed one loses it and its place.
+  const fourth = (await skiff.rpc('spaces.create', { name: 'Fourth' })).id
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(4)
+  expect(Object.keys(await pillsOf(buoy))).toContain(fourth)
+  await skiff.rpc('spaces.remove', { id: fourth })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(3)
+  await expect.poll(() => buoy.evaluate(() => Object.keys(readStore('buoys') || {}).sort())).toEqual([first, second, third].sort())
+
+  await skiff.rpc('settings.set', { buoyPerSpace: false })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(1)
+  await expect(buoy.locator('.bx')).toHaveCount(0)
+  expect(await pillBox(buoy)).toEqual(shared)
+  expect((await segments(buoy)).map((s) => s.ids)).toEqual([[a], [b]])
+})
+
+test('each pill is dragged on its own and keeps its place across a restart; turned off, the shared pill is where it was left', async ({ skiff }) => {
+  const first = (await skiff.state()).activeSpaceId
+  await createTab(skiff, '/one?a')
+  const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
+  await skiff.rpc('spaces.activate', { id: second })
+  await createTab(skiff, '/two?b')
+  let buoy = await skiff.bar()
+  await dragBy(buoy, '#buoy-main', 300, -200)
+  const shared = await pillBox(buoy)
+  expect(shared.x).toBeGreaterThan(200)
+  expect(shared.y).toBeLessThan((await buoy.evaluate(() => innerHeight)) - 150)
+
+  await skiff.rpc('settings.set', { buoyPerSpace: true })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(2)
+  let pills = await pillsOf(buoy)
+  expect([pills[first].rect.x, pills[first].rect.y]).toEqual([shared.x, shared.y])
+  const before = pills[second].rect
+
+  // Only the dragged pill moves.
+  await dragBy(buoy, `.bx[data-key="${first}"] .bx-main`, 250, -120)
+  await expect.poll(async () => (await pillsOf(buoy))[first].rect.x).toBeGreaterThan(shared.x + 100)
+  pills = await pillsOf(buoy)
+  expect(pills[first].rect.y).toBeLessThan(shared.y - 60)
+  expect(pills[second].rect).toEqual(before)
+  const moved = pills[first].rect
+  // The active space's own pill moves alone too.
+  await dragBy(buoy, '#buoy-main', -100, -100)
+  await expect.poll(async () => (await pillsOf(buoy))[second].rect.y).toBeLessThan(before.y - 50)
+  const lifted = (await pillsOf(buoy))[second].rect
+  expect((await pillsOf(buoy))[first].rect).toEqual(moved)
+
+  await skiff.restart()
+  buoy = await skiff.bar()
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(2)
+  await expect.poll(async () => (await pillsOf(buoy))[first]?.rect).toEqual(moved)
+  await expect.poll(async () => { const r = (await pillsOf(buoy))[second].rect; return [r.x, r.y] }).toEqual([lifted.x, lifted.y])
+
+  await skiff.rpc('settings.set', { buoyPerSpace: false })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(1)
+  const back = await pillBox(buoy)
+  expect([back.x, back.y]).toEqual([shared.x, shared.y])
+})
+
+test('a click on another space\'s pill switches to it and the card grows out of that pill; the tab list opens beside the pill whose +N was pressed', async ({ skiff }) => {
+  const first = (await skiff.state()).activeSpaceId
+  const { deskSize } = await skiff.state()
+  const total = Math.ceil(deskSize.width * 0.6 / 24) + 4
+  for (let i = 0; i < total; i++) await createTab(skiff, `/many${i}`)
+  const second = (await skiff.rpc('spaces.create', { name: 'Second' })).id
+  await skiff.rpc('spaces.activate', { id: second })
+  await createTab(skiff, '/two?b')
+  const buoy = await skiff.bar()
+  await skiff.rpc('settings.set', { buoyPerSpace: true })
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(2)
+  const pills = await pillsOf(buoy)
+  const more = buoy.locator(`.bx[data-key="${first}"] .bx-more`)
+  await expect(more).toBeVisible()
+  expect(pills[second].main).toBe(true)
+
+  // The list opens level with its own pill, not the other one.
+  await more.click()
+  const list = await shellPage(skiff, '/tablist.html')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await expect(list.locator('#tablist .row')).not.toHaveCount(0)
+  const where = await skiff.app.evaluate(({ BrowserWindow }, names) => names.map((name) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith(name))?.getBounds()), ['/tablist.html', '/buoy.html'])
+  const listBox = await list.locator('#tablist').boundingBox()
+  const edge = { top: where[0].y + listBox.y, bottom: where[0].y + listBox.y + listBox.height }
+  const pill = pills[first].rect
+  const near = (value, to) => Math.abs(value - to) <= 12
+  expect(near(edge.bottom, where[1].y + pill.y) || near(edge.top, where[1].y + pill.y + pill.height)).toBe(true)
+  await more.click()
+  await expect.poll(() => floatOpen(skiff, '/tablist.html')).toBe(false)
+
+  // The card opens out of the pill that was clicked, which becomes the active space's; the pill left behind keeps its place.
+  await buoy.emulateMedia({ reducedMotion: 'no-preference' })
+  // The pill's rect at the moment the card starts to open, before any frame of the growth is drawn.
+  await buoy.evaluate(() => {
+    window.__start = null
+    const pill = document.querySelector('#buoy')
+    new MutationObserver(() => { if (!window.__start && pill.classList.contains('open')) window.__start = pill.getBoundingClientRect().toJSON() }).observe(pill, { attributes: true, attributeFilter: ['class'] })
+  })
+  await buoy.locator(`.bx[data-key="${first}"] .bx-main`).click()
+  await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(first)
+  await expect(buoy.locator('#buoy.open:not(.morphing)')).toHaveCount(1)
+  await expect(buoy.locator('#buoy')).toHaveAttribute('data-key', first)
+  await expect(buoy.locator('#buoy-name')).toHaveText((await skiff.state()).spaces.find((s) => s.id === first).name)
+  const start = await buoy.evaluate(() => window.__start)
+  expect([start.x, start.y, start.height]).toEqual([pill.x, pill.y, pill.height])
+  await closeCard(buoy)
+  const after = await pillsOf(buoy)
+  expect([after[first].rect.x, after[first].rect.y]).toEqual([pill.x, pill.y])
+  expect(after[first].main).toBe(true)
+  expect([after[second].rect.x, after[second].rect.y]).toEqual([pills[second].rect.x, pills[second].rect.y])
 })

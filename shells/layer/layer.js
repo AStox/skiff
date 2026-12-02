@@ -7,8 +7,8 @@ const deskEl = $('desk')
 let state = null
 // Set while exposé is open.
 let exposed = false
-// The tab list floats in its own overlay, 'tabs', above other apps; the count in the Buoy toggles it.
-let list = false
+// The tab list floats in its own overlay, 'tabs', above other apps; the count in the Buoy toggles it. Set to the key of the pill it opened from.
+let list = null
 
 const call = (method, params) => skiff.call(method, params).catch(() => {})
 const quietly = (name, data) => call('ui.emit', { name, data, focus: false })
@@ -37,16 +37,16 @@ function drawGuides(data) {
 function showBuoy() {
   if (!state) return
   const { width, height } = deskSize(state)
-  call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, width, height }, hit: [buoyRect(state)], float: true, focus: false }).then(tellBuoy)
+  call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, width, height }, hit: buoyRects(state).map(({ x, y, width, height }) => ({ x, y, width, height })), float: true, focus: false }).then(tellBuoy)
 }
 
 // Opened as tall as the room beside the Buoy, letting every click through until the list trims itself and takes its own.
-function openList() {
+function openList(key = 'shared') {
   if (!state) return
-  list = true
+  list = key
   tellBuoy()
-  call('ui.showOverlay', { name: 'tabs', file: 'tablist.html', bounds: anchor(state, TABLIST_WIDTH, Infinity).bounds, hit: [], float: true, focus: false })
-    .then(() => quietly('tablist-open', { forwarded: true }))
+  call('ui.showOverlay', { name: 'tabs', file: 'tablist.html', bounds: anchor(state, TABLIST_WIDTH, Infinity, key).bounds, hit: [], float: true, focus: false })
+    .then(() => quietly('tablist-open', { forwarded: true, key }))
 }
 const closeList = () => (list ? closeOverlay('tabs') : null)
 
@@ -66,7 +66,7 @@ skiff.on('desk-guides', drawGuides)
 skiff.on('overlay-closed', (data) => {
   if (data?.name === 'expose') return void (exposed = false)
   if (data?.name !== 'tabs' || !list) return
-  list = false
+  list = null
   tellBuoy()
 })
 // Exposé covers the whole window and closes itself; while it is open it also takes this event as a close. It shows every window, so a foreground set ends first.
@@ -103,7 +103,7 @@ skiff.on('desk-activated', () => {
   closeList()
 })
 skiff.on('buoy', (data) => {
-  if (data?.action === 'tabs') return list ? closeList() : openList()
+  if (data?.action === 'tabs') return list === (data.key || 'shared') ? closeList() : openList(data.key || 'shared')
   if (data?.action === 'pick') return pickTab(data.id)
   if (data?.action === 'list-close') return closeList()
   // Any other press on the Buoy, or the card opening, is a click outside the tab list.

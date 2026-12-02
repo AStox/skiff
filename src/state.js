@@ -202,7 +202,7 @@ function load(raw = {}) {
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
     collapsed: { ...raw.collapsed },
-    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', agentAutoArchive: true, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
+    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: true, downloadDirectory: '', agentAutoArchive: true, buoyPerSpace: false, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
     window: { width: 1280, height: 800, ...raw.window },
     deskHosts: Object.fromEntries(Object.entries(isObject(raw.deskHosts) ? raw.deskHosts : {}).map(([host, rect]) => [host, deskRect(rect)]).filter(([, rect]) => rect).slice(-HOSTS))
   }
@@ -1544,7 +1544,7 @@ function setSettings(s, p) {
   if (p.buoyOrientation !== undefined) next.buoyOrientation = settingsCatalog.validate('buoyOrientation', p.buoyOrientation)
   if (p.agentSide !== undefined) next.agentSide = settingsCatalog.validate('agentSide', p.agentSide)
   if (p.driver !== undefined) next.driver = driverSettings({ ...s.settings.driver, ...(isObject(p.driver) ? p.driver : { bad: true }) })
-  for (const key of ['downloadAskWhere', 'agentAutoArchive', 'memorySaver', 'transcriptRecovery']) {
+  for (const key of ['downloadAskWhere', 'agentAutoArchive', 'buoyPerSpace', 'memorySaver', 'transcriptRecovery']) {
     if (p[key] === undefined) continue
     if (typeof p[key] !== 'boolean') throw bad(`${key} must be true or false`)
     next[key] = p[key]

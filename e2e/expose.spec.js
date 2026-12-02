@@ -136,7 +136,7 @@ test('a two finger swipe up on the Buoy spreads the windows out with live pictur
   expect(opened).toEqual([['ui.showOverlay', 'expose'], ['ui.setPageVisible', false]])
   expect(await spaceCalls(skiff), 'A vertical swipe never switches spaces').toBe(switches)
   // The Buoy stays above exposé, as the Dock does over Mission Control, and no card lies under it.
-  const pill = await expose.evaluate(() => buoyRect(state))
+  const pill = await expose.evaluate(() => buoyRects(state)[0])
   for (const box of await expose.locator('.slot').evaluateAll((slots) => slots.map((s) => s.getBoundingClientRect().toJSON()))) {
     expect(box.x >= pill.x + pill.width || box.x + box.width <= pill.x || box.y + box.height <= pill.y || box.y >= pill.y + pill.height).toBe(true)
   }

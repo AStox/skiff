@@ -42,6 +42,7 @@
   --buoy-ink: #1c1a16;
   --buoy-soft: #625d54;
   --buoy-rim: color-mix(in srgb, var(--buoy-ink) 14%, transparent);
+  --tint: 30%; --tint-on: 56%;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
@@ -49,6 +50,7 @@
     --canvas: #161614; --ink: #ece7db; --soft: #a39d8f; --faint: #7b766b; --danger: #ffb3b7;
     --ear: color-mix(in srgb, var(--accent) 34%, #1a1a18); --ear-ink: #ece8df;
     --buoy-bg: #1d1c1a; --buoy-ink: #ece7db; --buoy-soft: #a39d8f; --buoy-rim: rgba(236, 232, 223, .2);
+    --tint: 38%; --tint-on: 62%;
   }
 }
 :root.incognito { --canvas: #1d1d1f; --ink: #ececee; --soft: color-mix(in srgb, var(--ink) 68%, var(--bg)); --faint: #7d7d83; --accent: #8e8e93 !important; --danger: #ffb3b7; color-scheme: dark; --buoy-bg: #1d1d1f; --buoy-ink: #ececee; --buoy-soft: #a8a8ad; --buoy-rim: rgba(236, 236, 238, .2); }
@@ -193,50 +195,58 @@ html[data-gesture='ne'] *, html[data-gesture='sw'] * { cursor: nesw-resize !impo
 @keyframes strip-in { from { opacity: 0; transform: translateY(-6px); } }
 
 /* The Buoy: Quiet's pill in a window of its own, wherever it was dragged. Open, the same shape grows into the card in the middle of the desk. */
-#buoy { position: fixed; width: max-content; height: 30px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1; white-space: nowrap; }
-#buoy-row { display: flex; align-items: center; width: max-content; height: 30px; padding: 0 3px 0 0; touch-action: none; }
-html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
-#buoy.drop { background: var(--accent); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 4px 10px rgba(0, 0, 0, .2); transform: scale(1.06); }
-#buoy.drop #buoy-notice, #buoy.drop #buoy-more { color: #fff; }
-#buoy-row button { color: inherit; }
-#buoy-row :focus-visible { outline-offset: 2px; }
-#buoy-main { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px 0 11px; border-radius: 999px; }
-#buoy-main:hover { background: color-mix(in srgb, var(--buoy-ink) 5%, transparent); }
-#buoy-main[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
+:is(#buoy, .bx) { position: fixed; width: max-content; height: 30px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1; white-space: nowrap; }
+:is(#buoy-row, .bx-row) { display: flex; align-items: center; width: max-content; height: 30px; padding: 0 3px 0 0; touch-action: none; }
+html.dragging :is(#buoy, .bx), html.dragging :is(#buoy, .bx) * { cursor: grabbing !important; }
+/* Spaces: a segment of the shared pill, or with a pill per space the pill itself, is tinted in its space's colour, the active space's more strongly. */
+.buoy-seg { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); display: flex; flex: none; align-items: center; gap: 2px; height: 26px; padding: 0 3px; border-radius: 13px; background: var(--seg-bg); }
+.buoy-seg.active { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); }
+:is(#buoy-dock, .bx-dock):has(.buoy-seg) { gap: 4px; padding-right: 2px; }
+:is(#buoy, .bx).vertical .buoy-seg { flex-direction: column; width: 26px; height: auto; padding: 3px 0; }
+:is(#buoy, .bx).vertical :is(#buoy-dock, .bx-dock):has(.buoy-seg) { padding: 0 0 2px; }
+:is(#buoy, .bx).tinted { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); background: var(--seg-bg); }
+#buoy.tinted { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px var(--accent), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); }
+:is(#buoy, .bx).drop { background: var(--accent); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 4px 10px rgba(0, 0, 0, .2); transform: scale(1.06); }
+:is(#buoy, .bx).drop #buoy-notice, :is(#buoy, .bx).drop :is(#buoy-more, .bx-more) { color: #fff; }
+:is(#buoy-row, .bx-row) button { color: inherit; }
+:is(#buoy-row, .bx-row) :focus-visible { outline-offset: 2px; }
+:is(#buoy-main, .bx-main) { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px 0 11px; border-radius: 999px; }
+:is(#buoy-main, .bx-main):hover { background: color-mix(in srgb, var(--buoy-ink) 5%, transparent); }
+:is(#buoy-main, .bx-main)[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
 #buoy-name { max-width: 200px; overflow: hidden; font-weight: 600; letter-spacing: .005em; text-overflow: ellipsis; }
 #buoy-notice { font-size: 11px; color: var(--buoy-soft); }
-#buoy-row .update-pill { flex: none; height: 22px; margin: 0 4px 0 3px; padding: 0 9px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
-#buoy-row .update-pill[hidden] { display: none; }
-#buoy-row .update-pill:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
-#buoy-dock { display: flex; align-items: center; gap: 2px; padding: 0 3px 0 0; }
-#buoy-dock[hidden] { display: none; }
-#buoy-row .buoy-tab { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 6px; }
-#buoy-row .buoy-tab:hover { background: color-mix(in srgb, var(--buoy-ink) 8%, transparent); }
-#buoy-row .buoy-tab.current { box-shadow: inset 0 0 0 1.5px var(--accent); }
+:is(#buoy-row, .bx-row) .update-pill { flex: none; height: 22px; margin: 0 4px 0 3px; padding: 0 9px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
+:is(#buoy-row, .bx-row) .update-pill[hidden] { display: none; }
+:is(#buoy-row, .bx-row) .update-pill:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
+:is(#buoy-dock, .bx-dock) { display: flex; align-items: center; gap: 2px; padding: 0 3px 0 0; }
+:is(#buoy-dock, .bx-dock)[hidden] { display: none; }
+:is(#buoy-row, .bx-row) .buoy-tab { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 22px; height: 22px; border-radius: 6px; }
+:is(#buoy-row, .bx-row) .buoy-tab:hover { background: color-mix(in srgb, var(--buoy-ink) 8%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.current { box-shadow: inset 0 0 0 1.5px var(--accent); }
 .buoy-tab .favicon { width: 16px; height: 16px; border-radius: 4px; }
 .buoy-tab .favicon.letter { background: color-mix(in srgb, var(--buoy-ink) 14%, transparent); color: var(--buoy-ink); font-size: 9px; }
 /* A favorite whose page is not loaded. */
 .buoy-tab.closed .favicon { filter: grayscale(1); opacity: .42; }
-#buoy-row #buoy-more { padding: 0 5px; font-size: 11px; color: var(--buoy-soft); }
-#buoy-row #buoy-more:hover, #buoy-row #buoy-more[aria-expanded='true'] { color: var(--buoy-ink); }
-#buoy-row #buoy-more[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
+:is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more) { padding: 0 5px; font-size: 11px; color: var(--buoy-soft); }
+:is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more):hover, :is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more)[aria-expanded='true'] { color: var(--buoy-ink); }
+:is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more)[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
 .buoy-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--buoy-rim); }
-.buoy-space { flex: none; width: 6px; height: 6px; margin: 0 3px 0 2px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--buoy-bg); }
+
 /* Marks: an agent's state (a ring in the pill's colour so it parts from the icon), or the unread dot. */
-#buoy-row .buoy-tab .agent-dot { position: absolute; right: -1px; bottom: -1px; box-shadow: 0 0 0 1.5px var(--buoy-bg); }
-#buoy-row .buoy-tab .agent-dot[data-state='asking'] { background: #e5484d; }
-#buoy-row .buoy-tab .agent-dot[data-unseen] { box-shadow: 0 0 0 1.5px var(--buoy-bg), 0 0 0 3px rgba(47, 158, 91, .4); }
+:is(#buoy-row, .bx-row) .buoy-tab .agent-dot { position: absolute; right: -1px; bottom: -1px; box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)); }
+:is(#buoy-row, .bx-row) .buoy-tab .agent-dot[data-state='asking'] { background: #e5484d; }
+:is(#buoy-row, .bx-row) .buoy-tab .agent-dot[data-unseen] { box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)), 0 0 0 3px rgba(47, 158, 91, .4); }
 /* An agent acting on a tab: its icon sits in a purple tint ringed by an arc that circles it (a steady ring with reduced motion). */
 @property --ring-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-#buoy-row .buoy-tab.agent-working { background: color-mix(in srgb, #7a5af8 16%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 38%, transparent); }
-#buoy-row .buoy-tab.agent-working::before { content: ''; position: absolute; inset: 0; padding: 1.5px; border-radius: 6px; background: #7a5af8; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #7a5af8 16%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 38%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { content: ''; position: absolute; inset: 0; padding: 1.5px; border-radius: 6px; background: #7a5af8; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 @media (prefers-reduced-motion: no-preference) {
-  #buoy-row .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #7a5af8 200deg, #b3a1ff 320deg, transparent 360deg); animation: agent-ring 1.3s linear infinite; }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #7a5af8 200deg, #b3a1ff 320deg, transparent 360deg); animation: agent-ring 1.3s linear infinite; }
 }
 @keyframes agent-ring { to { --ring-turn: 360deg; } }
 @media (prefers-color-scheme: dark) {
-  #buoy-row .buoy-tab.agent-working { background: color-mix(in srgb, #9b82fb 22%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 45%, transparent); }
-  #buoy-row .buoy-tab.agent-working::before { background: #9b82fb; }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #9b82fb 22%, transparent); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 45%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: #9b82fb; }
 }
 @media (prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference) {
   #buoy-row .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #9b82fb 200deg, #d6cbff 320deg, transparent 360deg); }
@@ -273,21 +283,21 @@ html.dragging #buoy, html.dragging #buoy * { cursor: grabbing !important; }
 #ext-body { margin: 0 6px; border-radius: 12px; background: var(--hover); }
 /* A column: the same parts stacked top to bottom, upright. The space's name and a notice show in a bubble beside the pill, on the side the desk lies. */
 .update-arrow { display: none; }
-#buoy.vertical:not(.open) { width: 30px; height: max-content; }
-#buoy.vertical #buoy-row { flex-direction: column; width: 30px; height: max-content; padding: 0 0 3px; }
-#buoy.vertical #buoy-main { justify-content: center; width: 30px; padding: 0; }
-#buoy.vertical #buoy-name, #buoy.vertical #buoy-notice { position: absolute; top: 0; left: calc(100% + 8px); display: flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); pointer-events: none; }
-#buoy.vertical #buoy-notice { color: var(--buoy-soft); }
-#buoy.vertical #buoy-name:not([hidden]) ~ #buoy-notice { top: 36px; }
-#buoy.vertical #buoy-name[hidden], #buoy.vertical #buoy-notice[hidden] { display: none; }
-#buoy.vertical.right-half #buoy-name, #buoy.vertical.right-half #buoy-notice { left: auto; right: calc(100% + 8px); }
-#buoy.vertical.drop #buoy-notice { background: var(--accent); color: #fff; }
-#buoy.vertical #buoy-dock { flex-direction: column; padding: 0 0 3px; }
-#buoy.vertical .buoy-sep { width: 14px; height: 1px; margin: 4px 0; }
-#buoy.vertical #buoy-row #buoy-more { width: 22px; padding: 0; font-size: 10px; }
-#buoy.vertical #buoy-row .update-pill { width: 22px; margin: 0 4px 4px; padding: 0; }
-#buoy.vertical .update-text { display: none; }
-#buoy.vertical .update-arrow { display: block; width: 14px; height: 14px; margin: auto; }
+:is(#buoy, .bx).vertical:not(.open) { width: 30px; height: max-content; }
+:is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) { flex-direction: column; width: 30px; height: max-content; padding: 0 0 3px; }
+:is(#buoy, .bx).vertical :is(#buoy-main, .bx-main) { justify-content: center; width: 30px; padding: 0; }
+:is(#buoy, .bx).vertical #buoy-name, :is(#buoy, .bx).vertical #buoy-notice { position: absolute; top: 0; left: calc(100% + 8px); display: flex; align-items: center; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); pointer-events: none; }
+:is(#buoy, .bx).vertical #buoy-notice { color: var(--buoy-soft); }
+:is(#buoy, .bx).vertical #buoy-name:not([hidden]) ~ #buoy-notice { top: 36px; }
+:is(#buoy, .bx).vertical #buoy-name[hidden], :is(#buoy, .bx).vertical #buoy-notice[hidden] { display: none; }
+:is(#buoy, .bx).vertical.right-half #buoy-name, :is(#buoy, .bx).vertical.right-half #buoy-notice { left: auto; right: calc(100% + 8px); }
+:is(#buoy, .bx).vertical.drop #buoy-notice { background: var(--accent); color: #fff; }
+:is(#buoy, .bx).vertical :is(#buoy-dock, .bx-dock) { flex-direction: column; padding: 0 0 3px; }
+:is(#buoy, .bx).vertical .buoy-sep { width: 14px; height: 1px; margin: 4px 0; }
+:is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more) { width: 22px; padding: 0; font-size: 10px; }
+:is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .update-pill { width: 22px; margin: 0 4px 4px; padding: 0; }
+:is(#buoy, .bx).vertical .update-text { display: none; }
+:is(#buoy, .bx).vertical .update-arrow { display: block; width: 14px; height: 14px; margin: auto; }
 @media (prefers-reduced-motion: no-preference) {
   #buoy.morphing { transition: left var(--morph) var(--settle), top var(--morph) var(--settle), width var(--morph) var(--settle), height var(--morph) var(--settle), border-radius var(--morph) var(--settle), background-color var(--morph) var(--settle), box-shadow var(--morph) var(--settle); }
   #buoy.morphing #buoy-dot { transition: left var(--morph) var(--settle), top var(--morph) var(--settle); }

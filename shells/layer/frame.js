@@ -77,7 +77,7 @@ function placeEar() {
     if (!own && live && 'ear' in live) entry.slot = live.ear && { x: rect.x + live.ear.dx, width: live.ear.width, room: live.ear.room }
     return entry
   })
-  const slots = earLayout(wins, [buoyRect(state)], deskSize(state).width)
+  const slots = earLayout(wins, buoyRects(state), deskSize(state).width)
   const r = wins[me].rect
   const s = slots[id]
   ear = s && { dx: s.x - r.x, width: s.width, room: s.room }
@@ -357,7 +357,7 @@ function begin(kind, screen, at) {
   if (gesture || pinch || !w) return false
   const g = gesture = {
     kind, start: frameOf(w.rect), p0: screen, at0: at,
-    others: deskWindows(state).filter((o) => o.tab.id !== id).map((o) => frameOf(o.rect)), buoy: buoyRect(state), moved: false, zone: null, cell: null, over: false, strip: null, rects: null
+    others: deskWindows(state).filter((o) => o.tab.id !== id).map((o) => frameOf(o.rect)), buoys: buoyRects(state), moved: false, zone: null, cell: null, over: false, strip: null, rects: null
   }
   layouts().then((rects) => {
     if (gesture !== g) return
@@ -405,7 +405,7 @@ function step(ev) {
   if (g.kind === 'move') {
     ;({ rect: f, guides } = snap({ ...st, x: st.x + dx, y: st.y + dy }, g.others, 'move'))
     const p = { x: g.at0.x + dx, y: g.at0.y + dy }
-    g.over = overlapsRect(p, g.buoy)
+    g.over = g.buoys.find((r) => overlapsRect(p, r))?.key ?? null
     const zone = g.over ? null : zoneAt(p)
     g.cell = g.over ? null : stripStep(g, p, zone === 'strip')
     g.zone = g.cell || zone === 'strip' ? null : zone
