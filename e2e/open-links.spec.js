@@ -56,7 +56,14 @@ test('a skiff://tab link shows that tab and brings Skiff in front', async ({ ski
   await (await skiff.page('/links-page')).evaluate((url) => location.assign(url), `skiff://tab/${agent.id}`)
   await expect.poll(shown).toBe(agent.id)
 
-  // A tab that is gone still brings Skiff in front and opens nothing.
+  // A tab its agent has finished with went to the archive: the link brings it back.
+  await skiff.rpc('agent.finish', { tabId: agent.id, agent: 'bb' })
+  await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.id === agent.id))).toBe(false)
+  await skiff.app.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), `skiff://tab/${agent.id}`)
+  await expect.poll(shown).toBe(agent.id)
+  expect((await skiff.state()).tabs.find((t) => t.id === agent.id).url).toBe(`${skiff.origin}/agent/sign-in`)
+
+  // A tab that is gone for good still brings Skiff in front and opens nothing.
   await skiff.app.evaluate(({ BrowserWindow }) => { global.__away?.destroy(); global.__away = null })
   await putOtherAppInFront(skiff, deskId)
   await skiff.app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'skiff://tab/tgone0000'))

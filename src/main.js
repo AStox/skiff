@@ -2750,7 +2750,13 @@ function updateMenuItems() {
 }
 
 // A link another app opens is the user's own action, so Skiff comes in front of that app; agent tabs (tabs.create) never come here and stay behind.
-const openLink = (url) => tabLink(url) ? rpc('tabs.activate', { id: tabLink(url) }) : rpc('links.open', { url })
+const openLink = async (url) => {
+  const id = tabLink(url)
+  if (!id) return rpc('links.open', { url })
+  // A tab that went to the archive since (its agent finished with it, say) comes back.
+  const shown = await rpc('tabs.activate', { id })
+  return shown.ok ? shown : rpc('archive.restore', { id })
+}
 
 async function openExternalUrl(url) {
   await openLink(url)
