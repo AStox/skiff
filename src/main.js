@@ -74,10 +74,13 @@ const toolSections = ['settings', 'history', 'downloads', 'profiles', 'folders',
 let splitBounds = null
 let roleSpace = null
 let installingShell = false
-const pendingUrls = process.argv.filter((arg) => /^https?:\/\//i.test(arg))
+// skiff://tab/<id> links to one of Skiff's own tabs, so an agent can send the user straight to the tab it needs them in (to sign in, say).
+const tabLink = (url) => /^skiff:\/\/tab\/([\w-]+)\/?$/i.exec(url)?.[1] ?? null
+const isLink = (url) => /^https?:\/\//i.test(url) || tabLink(url) !== null
+const pendingUrls = process.argv.filter(isLink)
 app.on('open-url', (event, url) => {
   event.preventDefault()
-  if (!/^https?:\/\//i.test(url)) return
+  if (!isLink(url)) return
   if (state && win) openExternalUrl(url)
   else pendingUrls.push(url)
 })
@@ -611,7 +614,10 @@ function createView(tab) {
     Menu.buildFromTemplate(menu).popup({ window: win })
   })
   wc.on('will-navigate', (e) => {
-    if (!/^(https?|chrome-extension):/.test(e.url)) e.preventDefault()
+    if (/^(https?|chrome-extension):/.test(e.url)) return
+    e.preventDefault()
+    // bb in a Skiff tab opens an app link by navigating to it.
+    if (tabLink(e.url)) openExternalUrl(e.url).catch(console.error)
   })
   const openWindow = ({ url, disposition }) => {
     // A sign-in popup (window.open with features) is a real child window, so the page keeps its handle and opener; any other new window is a tab.
@@ -2744,8 +2750,10 @@ function updateMenuItems() {
 }
 
 // A link another app opens is the user's own action, so Skiff comes in front of that app; agent tabs (tabs.create) never come here and stay behind.
+const openLink = (url) => tabLink(url) ? rpc('tabs.activate', { id: tabLink(url) }) : rpc('links.open', { url })
+
 async function openExternalUrl(url) {
-  await rpc('links.open', { url })
+  await openLink(url)
   await rpc('ui.raise')
 }
 
@@ -3038,8 +3046,7 @@ async function start() {
   for (const url of pendingUrls.splice(0)) openExternalUrl(url)
   app.on('second-instance', async (_event, argv) => {
     if (!win) await createWindow().catch(console.error)
-    const urls = argv.filter((arg) => /^https?:\/\//i.test(arg))
-    for (const url of urls) await rpc('links.open', { url })
+    for (const url of argv.filter(isLink)) await openLink(url)
     await rpc('ui.raise')
   })
   rpc('archive.sweep')

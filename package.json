@@ -89,6 +89,13 @@
           "https"
         ],
         "role": "Viewer"
+      },
+      {
+        "name": "Skiff tab link",
+        "schemes": [
+          "skiff"
+        ],
+        "role": "Viewer"
       }
     ],
     "publish": {

@@ -36,3 +36,31 @@ test('a link another app opens brings Skiff in front; an agent tab stays behind'
   await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.url === `${skiff.origin}/from-second`))).toBe(true)
   await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
 })
+
+test('a skiff://tab link shows that tab and brings Skiff in front', async ({ skiff }) => {
+  const deskId = await skiff.onDesk((win) => win.id)
+  const shown = async () => { const s = await skiff.state(); return s.activeTabBySpace[s.activeSpaceId] }
+  const agent = await skiff.rpc('tabs.create', { url: `${skiff.origin}/agent/sign-in`, agent: 'bb', activate: false })
+  expect(await shown()).not.toBe(agent.id)
+  await putOtherAppInFront(skiff, deskId)
+
+  // From another app (bb), as macOS hands it over.
+  await skiff.app.evaluate(({ app }, url) => app.emit('open-url', { preventDefault() {} }, url), `skiff://tab/${agent.id}`)
+  await expect.poll(shown).toBe(agent.id)
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+  const tabs = (await skiff.state()).tabs.length
+
+  // From a page in Skiff (bb's web app opens app links with location.assign).
+  const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/links-page` })
+  await expect.poll(shown).toBe(other.id)
+  await (await skiff.page('/links-page')).evaluate((url) => location.assign(url), `skiff://tab/${agent.id}`)
+  await expect.poll(shown).toBe(agent.id)
+
+  // A tab that is gone still brings Skiff in front and opens nothing.
+  await skiff.app.evaluate(({ BrowserWindow }) => { global.__away?.destroy(); global.__away = null })
+  await putOtherAppInFront(skiff, deskId)
+  await skiff.app.evaluate(({ app }) => app.emit('open-url', { preventDefault() {} }, 'skiff://tab/tgone0000'))
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+  expect(await shown()).toBe(agent.id)
+  expect((await skiff.state()).tabs.length).toBe(tabs + 1)
+})
