@@ -152,6 +152,38 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   await expect.poll(() => frameOf(skiff, one.id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
 })
 
+test('in the full layout a page keeps its half as it opens more tabs, they share the other half, and one moved to another space stays where it was', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { tabLayout: 'full' })
+  const one = await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })
+  const area = await areaOf(skiff)
+  const links = async () => (await views(skiff)).filter((v) => v.path === '/next/one').map(({ path, ...r }) => r).sort((a, b) => a.y - b.y)
+  const page = await skiff.page('/one')
+  await page.locator('a[target=_blank]').click()
+  await expect.poll(async () => (await links()).length).toBe(1)
+  await expect.poll(async () => (await byPath(skiff))['/one']?.width).toBeLessThan(area.width)
+  const left = (await byPath(skiff))['/one']
+  expect(left).toMatchObject({ x: area.x, y: area.y, height: area.height })
+
+  // A second link from the same page splits the other half, not the page.
+  await page.locator('a[target=_blank]').click()
+  await expect.poll(async () => (await links()).length).toBe(2)
+  const stacked = (r) => r.length === 2 && r[0].x === left.x + left.width + 1 && r[0].y === area.y && r[1].x === r[0].x && r[1].width === r[0].width && r[1].y === r[0].y + r[0].height + area.top + 1 && r[1].y + r[1].height === area.y + area.height
+  await expect.poll(async () => stacked(await links())).toBe(true)
+  expect((await byPath(skiff))['/one']).toEqual(left)
+  const before = await links()
+  await grab(skiff, '06-two-links-from-one-page')
+
+  // Moving the newer link to another space and following it there moves no window.
+  const newer = (await skiff.state()).tabs.filter((t) => t.parentId === one.id).at(-1)
+  const away = await skiff.rpc('spaces.create', { name: 'Away', color: '#2f9e5b' })
+  await skiff.rpc('tabs.move', { id: newer.id, spaceId: away.id })
+  await skiff.rpc('tabs.activate', { id: newer.id })
+  await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(away.id)
+  await expect.poll(() => links()).toEqual(before)
+  expect((await byPath(skiff))['/one']).toEqual(left)
+  await grab(skiff, '07-link-moved-to-another-space')
+})
+
 test('in the full layout, raising a window leaves every ear where it was; windows that are not aligned still bring the raised ear first', async ({ skiff }) => {
   const created = []
   for (const name of ['one', 'two', 'three', 'four']) created.push(await skiff.rpc('tabs.create', { url: `${skiff.origin}/agent/${name}` }))

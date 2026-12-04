@@ -90,6 +90,8 @@ const visibleTabs = (s, spaceId = s.activeSpaceId) => {
 const isIncognito = (s, spaceId) => !!findSpace(s, spaceId)?.incognito
 // One desk holds every ordinary space's windows; the incognito space has a desk of its own.
 const sameDesk = (s, a, b) => isIncognito(s, a) === isIncognito(s, b)
+// The window a tab's window splits in Full: its trail parent, or deskParentId, which keeps the split when a move to another space ends the trail.
+const deskParentOf = (t) => t.deskParentId || t.parentId
 // z is one order across the spaces of a desk; windows saved with equal z from separate spaces fall back to last use.
 const byZ = (a, b) => a.desk.z - b.desk.z || a.lastActiveAt - b.lastActiveAt
 const deskTabs = (s, spaceId = s.activeSpaceId) => s.tabs.filter((t) => t.desk && sameDesk(s, t.spaceId, spaceId)).sort(byZ)
@@ -260,12 +262,16 @@ function load(raw = {}) {
   for (const tab of s.tabs) {
     const parent = findTab(s, tab.parentId)
     if (!parent || parent.spaceId !== tab.spaceId || !isPlain(parent) || !isPlain(tab)) delete tab.parentId
+    const deskParent = findTab(s, tab.deskParentId)
+    if (!deskParent || !sameDesk(s, deskParent.spaceId, tab.spaceId) || !isPlain(deskParent) || !isPlain(tab)) delete tab.deskParentId
   }
-  for (const tab of s.tabs) {
-    const seen = new Set([tab.id])
-    for (let t = findTab(s, tab.parentId); t; t = findTab(s, t.parentId)) {
-      if (seen.has(t.id)) { delete tab.parentId; break }
-      seen.add(t.id)
+  for (const [key, of] of [['parentId', (t) => t.parentId], ['deskParentId', deskParentOf]]) {
+    for (const tab of s.tabs) {
+      const seen = new Set([tab.id])
+      for (let t = findTab(s, of(tab)); t; t = findTab(s, of(t))) {
+        if (seen.has(t.id)) { delete tab[key]; break }
+        seen.add(t.id)
+      }
     }
   }
   for (const [spaceId, tabId] of Object.entries(s.activeTabBySpace)) {
@@ -296,7 +302,12 @@ function detach(s, tab) {
     if (tab.parentId) child.parentId = tab.parentId
     else delete child.parentId
   }
+  for (const child of s.tabs.filter((t) => t.deskParentId === tab.id)) {
+    if (deskParentOf(tab)) child.deskParentId = deskParentOf(tab)
+    else delete child.deskParentId
+  }
   delete tab.parentId
+  delete tab.deskParentId
 }
 
 function dropTab(s, tab) {
@@ -911,9 +922,14 @@ function moveTab(s, p, now) {
   if (p.spaceId !== undefined && getSpace(s, p.spaceId).id !== tab.spaceId) {
     if (isIncognito(s, p.spaceId) !== isIncognito(s, tab.spaceId)) throw bad('Tabs cannot move into or out of the incognito space')
     const destinationFolder = tab.folderId ? ensureFolder(s, p.spaceId, tab.folder) : null
+    const opener = deskParentOf(tab)
+    const opened = s.tabs.filter((t) => deskParentOf(t) === tab.id)
     cleanupSplit(s, tab.id)
     release(s, tab)
     detach(s, tab)
+    // The spaces share one desk, so the move leaves the trail but moves no window: the tab stays split from its opener, and the tabs opened from it stay split from it.
+    if (opener) tab.deskParentId = opener
+    for (const child of opened) child.deskParentId = tab.id
     tab.spaceId = p.spaceId
     if (destinationFolder) tab.folderId = destinationFolder.id
     joinSession(s, tab, getSpace(s, p.spaceId))
@@ -1171,7 +1187,7 @@ function deskRect(p) {
 function splitGroup(s, tab) {
   const shown = shownTabs(s, tab.spaceId).filter((t) => t.desk)
   const rootOf = (t) => {
-    for (let parent = shown.find((p) => p.id === t.parentId); parent; parent = shown.find((p) => p.id === t.parentId)) t = parent
+    for (let parent = shown.find((p) => p.id === deskParentOf(t)); parent; parent = shown.find((p) => p.id === deskParentOf(t))) t = parent
     return t
   }
   const root = rootOf(tab)
@@ -1259,7 +1275,8 @@ function tileDesk(s, p) {
 const SEAM = 1
 
 // Rect of every shown window of the active space by tab id, as the desk draws it in this layout mode; free is each window's own rect.
-// Full: a window with no shown parent takes the whole desk area inside its margin; each child halves its parent's cell along the longer side, the parent keeping the first half.
+// Full: a window with no shown parent takes the whole desk area inside its margin. Its first child halves its cell along the longer side and the parent keeps the first half for good;
+// each later child halves the cell of the child before it, so the windows opened from one page share the other half.
 // A window's frame inset is taken from the top of its cell. `tiled` marks a window that shares the area, so its frame goes under every page.
 function arrange(s, mode) {
   const shown = new Set(shownTabs(s))
@@ -1269,23 +1286,33 @@ function arrange(s, mode) {
   const { width: W, height: H, top: T } = deskOf(s)
   const area = { x: MARGIN, y: MARGIN, w: Math.round(W - 2 * MARGIN), h: Math.round(H - 2 * MARGIN) }
   const fits = (c) => c.w >= 240 && c.h - T >= 160
+  const halve = (cell) => {
+    const across = cell.w >= cell.h
+    const half = Math.floor(((across ? cell.w : cell.h) - SEAM) / 2)
+    const halves = across
+      ? [{ ...cell, w: half }, { ...cell, x: cell.x + half + SEAM, w: cell.w - half - SEAM }]
+      : [{ ...cell, h: half }, { ...cell, y: cell.y + half + SEAM, h: cell.h - half - SEAM }]
+    return halves.every(fits) ? halves : null
+  }
   const place = (tab, cell) => {
-    for (const child of tabs.filter((t) => t.parentId === tab.id)) {
-      const across = cell.w >= cell.h
-      const half = Math.floor(((across ? cell.w : cell.h) - SEAM) / 2)
-      const [first, second] = across
-        ? [{ ...cell, w: half }, { ...cell, x: cell.x + half + SEAM, w: cell.w - half - SEAM }]
-        : [{ ...cell, h: half }, { ...cell, y: cell.y + half + SEAM, h: cell.h - half - SEAM }]
+    const children = tabs.filter((t) => deskParentOf(t) === tab.id)
+    const cells = []
+    for (const child of children) {
+      const last = cells.at(-1) || cell
+      const halves = halve(last)
       // ponytail: a cell too small to halve is shared like browser tabs; a smaller minimum or a third axis would pack more windows
-      if (fits(first) && fits(second)) {
-        cell = first
-        place(child, second)
-      } else place(child, cell)
+      if (!halves) cells.push(last)
+      else {
+        if (cells.length) cells[cells.length - 1] = halves[0]
+        else cell = halves[0]
+        cells.push(halves[1])
+      }
     }
+    children.forEach((child, i) => place(child, cells[i]))
     rects[tab.id] = { x: cell.x, y: cell.y + T, width: cell.w, height: cell.h - T, ...((cell.w !== area.w || cell.h !== area.h) && { tiled: true }) }
   }
   const ids = new Set(tabs.map((t) => t.id))
-  for (const tab of tabs.filter((t) => !ids.has(t.parentId))) place(tab, area)
+  for (const tab of tabs.filter((t) => !ids.has(deskParentOf(t)))) place(tab, area)
   return rects
 }
 

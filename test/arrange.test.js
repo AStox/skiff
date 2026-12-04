@@ -49,14 +49,21 @@ test('a child opened from a child splits that child, and the split goes across t
   assert.deepEqual(rc, [500, 430, 492, 362])
 })
 
-test('children of one parent split its cell in tab order, each taking the second half of what is left', () => {
+test('a parent keeps its half however many tabs it opens; they share the other half in tab order, each new one halving the last', () => {
   const { s, tabs: [a] } = desk(1)
+  const half = [8, 38, 491, 754]
   const b = open(s, a)
   const c = open(s, b)
   const d = open(s, a)
-  assert.deepEqual(rects(s, [a, d, b, c]), [[8, 38, 491, 361], [8, 430, 491, 362], [500, 38, 492, 361], [500, 430, 492, 362]])
+  assert.deepEqual(rects(s, [a, b, c, d]), [half, [500, 38, 245, 361], [746, 38, 246, 361], [500, 430, 492, 362]])
   const e = open(s, a)
-  assert.deepEqual(rects(s, [a, d, e]), [[8, 38, 245, 361], [8, 430, 491, 362], [254, 38, 245, 361]])
+  assert.deepEqual(rects(s, [a, b, d, e]), [half, [500, 38, 245, 361], [500, 430, 245, 362], [746, 430, 246, 362]])
+  const f = open(s, a)
+  assert.deepEqual(rects(s, [a, e, f]), [half, [746, 430, 246, 165], [746, 626, 246, 166]])
+  // Past the smallest window the newest shares the last cell, never the parent's.
+  const g = open(s, a)
+  assert.deepEqual(rects(s, [a, g]), [half, rects(s, [f])[0]])
+  assert.ok(apart(rects(s, [a, b, c, d, e, f])))
 })
 
 test('windows in a split touch with a 1px seam and never overlap', () => {
@@ -68,11 +75,52 @@ test('windows in a split touch with a 1px seam and never overlap', () => {
   assert.ok(apart(list))
   const [ra, rb, rc, rd] = list
   assert.equal(rb[0], ra[0] + ra[2] + 1)
-  assert.equal(rd[1] - (ra[1] + ra[3]), 30 + 1)
-  assert.equal(rc[1] - (rb[1] + rb[3]), 30 + 1)
+  assert.equal(rc[0], rb[0] + rb[2] + 1)
+  assert.equal(rd[1] - (rb[1] + rb[3]), 30 + 1)
   for (const [x, y, w, h] of list) assert.ok(x >= 8 && y >= 38 && x + w <= 992 && y + h <= 792)
-  assert.equal(rb[0] + rb[2], 992)
-  assert.equal(rc[1] + rc[3], 792)
+  assert.equal(rc[0] + rc[2], 992)
+  assert.equal(rd[1] + rd[3], 792)
+  assert.equal(ra[1] + ra[3], 792)
+})
+
+test('a split tab moved to another space keeps its place, and so do the tabs opened from it, after a restart too', () => {
+  const { s, tabs: [a] } = desk(1)
+  const other = S.createSpace(s, { name: 'Other' })
+  S.activateSpace(s, { id: s.spaces[0].id })
+  const b = open(s, a)
+  const c = open(s, b)
+  const before = rects(s, [a, b, c])
+  S.moveTab(s, { id: b.id, spaceId: other.id }, 2)
+  assert.deepEqual(['parentId' in b, c.parentId], [false, a.id], 'the list trail still ends at the space')
+  assert.deepEqual(rects(s, [a, b, c]), before)
+  S.activateSpace(s, { id: other.id })
+  assert.deepEqual(rects(s, [a, b, c]), before)
+  const loaded = Object.assign(S.load(JSON.parse(JSON.stringify(S.persistable(s)))), { deskSize: s.deskSize, deskTop: 30 })
+  assert.deepEqual(rects(loaded, [a, b, c].map((t) => S.findTab(loaded, t.id))), before)
+  // Moving the opener after it moves no window either, and activating one raises the whole split.
+  S.moveTab(s, { id: a.id, spaceId: other.id }, 3)
+  assert.deepEqual(rects(s, [a, b, c]), before)
+  S.setSettings(s, { tabLayout: 'full' })
+  const x = S.createTab(s, { url: 'https://other.example/' }, 4)
+  S.activateTab(s, { id: c.id }, 5)
+  assert.deepEqual(order(s), [x, a, b, c].map((t) => t.id))
+  // Closing the moved tab hands its child to its opener; favoriting a moved tab takes it out of the split.
+  S.closeTab(s, { id: b.id }, 6)
+  assert.deepEqual(rects(s, [a, c]), [[8, 38, 491, 754], [500, 38, 492, 754]])
+  S.setFavorite(s, { id: c.id, favorite: true }, 7)
+  assert.deepEqual(rects(s, [a]), [FILL])
+})
+
+test('load drops a desk parent that is missing, incognito, pinned or in a loop', () => {
+  const tab = (id, fields) => ({ id, spaceId: 'home', url: `https://${id}.example/`, ...fields })
+  const s = S.load({
+    spaces: [{ id: 'home', name: 'Home', color: '#4f6bed' }, { id: 'work', name: 'Work', color: '#4f6bed' }],
+    tabs: [
+      tab('root'), tab('far', { spaceId: 'work', deskParentId: 'root' }), tab('orphan', { deskParentId: 'missing' }),
+      tab('pin', { pinned: true }), tab('underPin', { deskParentId: 'pin' }), tab('x', { deskParentId: 'y' }), tab('y', { parentId: 'x' })
+    ]
+  })
+  assert.deepEqual(s.tabs.filter((t) => t.deskParentId).map((t) => [t.id, t.deskParentId]), [['far', 'root']])
 })
 
 test('a cell too small to halve is shared with the child like browser tabs', () => {
