@@ -741,13 +741,16 @@ function pageFetch(url, { signal }) {
 
 const prefetchIcons = F.createPrefetch({ dir: faviconDir, fetch: pageFetch, tabs: () => S.storedTabs(state), changed })
 
+// The frame's insets around a page, and the room `ear` it keeps free above it; with the ear hidden nothing stands there, so the top inset is as thin as the bottom one.
+const frameInsets = () => frameSpec && (state.settings.hideEars ? { ...frameSpec, top: frameSpec.bottom, ear: 0 } : { ...frameSpec, ear: frameSpec.top })
+
 function deskLayout() {
   if (!pageVisible) return []
   const tabs = S.shownTabs(state).filter((t) => !desk.only || desk.only.includes(t.id))
   const preview = desk.preview && S.findTab(state, desk.preview.id)
   if (preview && preview.spaceId === state.activeSpaceId && !tabs.includes(preview)) tabs.push(preview)
   const radius = Math.round(10 * win.webContents.getZoomFactor())
-  const f = frameSpec
+  const f = frameInsets()
   const rects = S.arrange(state, state.settings.tabLayout)
   return tabs.map((t) => {
     const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
@@ -783,12 +786,14 @@ function syncView() {
     const zoom = win.webContents.getZoomFactor()
     const [width, height] = win.getContentSize()
     state.deskSize = { width: width / zoom, height: height / zoom }
-    state.deskTop = frameSpec?.top || 0
+    state.deskTop = frameInsets()?.ear || 0
+    state.deskFramed = Boolean(frameSpec)
     if (desk.avoid) state.deskAvoid = desk.avoid
     else delete state.deskAvoid
   } else {
     delete state.deskSize
     delete state.deskTop
+    delete state.deskFramed
     delete state.deskAvoid
   }
   const spaceChanged = deskMode && laidOutSpace !== null && laidOutSpace !== state.activeSpaceId

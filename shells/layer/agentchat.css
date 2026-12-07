@@ -10,6 +10,7 @@ html.frame {
 @media (prefers-color-scheme: dark) {
   html.frame { --chat-surface: #23221f; --chat-bubble: rgba(255, 255, 255, .07); --chat-deep: color-mix(in srgb, var(--accent) 55%, #fff); --chat-line: rgba(255, 255, 255, .1); }
 }
+html.hide-ears #agent { inset: 12px; }
 #agent { position: fixed; inset: 30px 12px 12px; border-radius: 10px; background: var(--ear); display: flex; justify-content: flex-end; color: var(--ink); }
 #agent.left { justify-content: flex-start; }
 html.frame.tiled #agent { border-radius: 10px; }

@@ -3,10 +3,12 @@
 // One per desk window, lying right under its page: the ear, the border ring, the shadow and the resize handles.
 const $ = (id) => document.getElementById(id)
 const id = new URLSearchParams(location.search).get('tab')
-// The insets shell.json gives this view around its page; the ear stands in the top one.
+// The insets shell.json gives this view around its page; the ear stands in the top one. With hideEars the top is as thin as the bottom (the core's frameInsets) and its strip moves the window.
 const IN = { top: 30, right: 12, bottom: 12, left: 12 }
-// Windows snap and tile as their page plus the ear above it.
-const EAR = 26
+// Windows snap and tile as their page plus the ear above it; TOP is the least a page's top may be from the desk's.
+let EAR = 26
+let TOP = 26
+let earsHidden = false
 const MAGNET = 8
 const EDGE = 18
 const CORNER = 90
@@ -34,11 +36,29 @@ const pageOf = (f) => ({ x: Math.round(f.x), y: Math.round(f.y + EAR), width: Ma
 const desk = () => { const { width, height } = deskSize(state); return { x: 0, y: 0, w: width, h: height } }
 const root = document.documentElement
 const sameRect = (a, b) => ['x', 'y', 'width', 'height'].every((k) => Math.abs(a[k] - b[k]) < 2)
+// What a press on a resize piece does; with no ear the straight top edge moves the window instead.
+const kindOf = (el) => {
+  const edge = el?.closest('.rz')?.dataset.edge
+  return earsHidden && edge === 'n' ? 'move' : edge
+}
+
+function fitEars() {
+  const hide = Boolean(state.settings.hideEars)
+  if (hide === earsHidden) return
+  earsHidden = hide
+  root.classList.toggle('hide-ears', hide)
+  IN.top = hide ? IN.bottom : 30
+  EAR = hide ? 0 : 26
+  TOP = hide ? IN.top : 26
+  notches = []
+  drawGrips()
+}
 
 function render() {
   const w = mine()
   const tab = w?.tab || state?.tabs.find((t) => t.id === id)
   if (!tab) return
+  fitEars()
   // A window wears its own space's colour, whichever space is active.
   paintSpace(state, tab.spaceId)
   document.documentElement.classList.toggle('active', Boolean(w?.active))
@@ -65,7 +85,7 @@ function render() {
 // Every frame works out every ear from the same state, so they agree without talking.
 function placeEar() {
   // A window being moved keeps its ear where it was on it.
-  if (!state || gesture?.kind === 'move') return
+  if (!state || gesture?.kind === 'move' || earsHidden) return
   const list = deskWindows(state)
   const me = list.findIndex((w) => w.tab.id === id)
   if (me < 0) return
@@ -99,7 +119,6 @@ function placeEar() {
 
 const BAND = 12
 const SQUARE = 22
-const BAND_TOP = 18
 // What stays of an edge zone against the page where an ear stands over it.
 const THIN = 4
 let notches = []
@@ -128,15 +147,16 @@ function cut(a, b) {
 function pieces() {
   const W = innerWidth
   const H = innerHeight
+  const top = IN.top - BAND
   // limit: the part of an ear that may cut the zone; none for a corner, which gives way whole.
   const zone = (edge, x, y, width, height, limit) => ({ edge, x, y, width, height, limit })
   return [
-    zone('n', SQUARE, BAND_TOP, W - 2 * SQUARE, BAND, { x: 0, y: 0, width: W, height: IN.top - THIN }),
+    zone('n', SQUARE, top, W - 2 * SQUARE, BAND, { x: 0, y: 0, width: W, height: IN.top - THIN }),
     zone('s', SQUARE, H - BAND, W - 2 * SQUARE, BAND, { x: 0, y: H - IN.bottom + THIN, width: W, height: H }),
-    zone('e', W - BAND, 40, BAND, H - 40 - SQUARE, { x: W - IN.right + THIN, y: 0, width: W, height: H }),
-    zone('w', 0, 40, BAND, H - 40 - SQUARE, { x: 0, y: 0, width: IN.left - THIN, height: H }),
-    zone('nw', 0, BAND_TOP, SQUARE, SQUARE),
-    zone('ne', W - SQUARE, BAND_TOP, SQUARE, SQUARE),
+    zone('e', W - BAND, top + SQUARE, BAND, H - top - 2 * SQUARE, { x: W - IN.right + THIN, y: 0, width: W, height: H }),
+    zone('w', 0, top + SQUARE, BAND, H - top - 2 * SQUARE, { x: 0, y: 0, width: IN.left - THIN, height: H }),
+    zone('nw', 0, top, SQUARE, SQUARE),
+    zone('ne', W - SQUARE, top, SQUARE, SQUARE),
     zone('sw', 0, H - SQUARE, SQUARE, SQUARE),
     zone('se', W - SQUARE, H - SQUARE, SQUARE, SQUARE)
   ].flatMap((z) => notches.reduce((rest, n) => rest.flatMap((p) => cut(p, z.limit ? meet(n, z.limit) : n)), [z]))
@@ -297,6 +317,8 @@ function layouts() {
 // Magnetic within 8px to the desk's edges and to other windows' edges, abutting with an 8px gap.
 function snap(rect, others, mode, edges = 'nesw', min = { w: 0, h: 0 }) {
   const s = desk()
+  s.y = TOP - EAR
+  s.h -= s.y
   const r = { ...rect }
   const guides = []
   const near = (a0, a1, b0, b1) => a0 <= b1 + 24 && b0 <= a1 + 24
@@ -344,8 +366,8 @@ function snap(rect, others, mode, edges = 'nesw', min = { w: 0, h: 0 }) {
 function within(r) {
   const s = desk()
   const width = clamp(Math.round(r.width), 240, s.w)
-  const height = clamp(Math.round(r.height), 160, Math.max(160, s.h - EAR))
-  return { x: clamp(Math.round(r.x), 0, Math.max(0, s.w - width)), y: clamp(Math.round(r.y), EAR, Math.max(EAR, s.h - height)), width, height }
+  const height = clamp(Math.round(r.height), 160, Math.max(160, s.h - TOP))
+  return { x: clamp(Math.round(r.x), 0, Math.max(0, s.w - width)), y: clamp(Math.round(r.y), TOP, Math.max(TOP, s.h - height)), width, height }
 }
 
 /* ---------- gestures: move by the ear, resize by the insets, pinch the ear ---------- */
@@ -386,7 +408,7 @@ function shrunkAtEdges(f, st, s) {
   let { x, y, w, h } = f
   if (x < 0) { w = Math.max(minW, Math.min(st.w, x + w)); x = 0 }
   else if (x + w > s.w) { x = Math.min(x, s.w - minW); w = Math.max(minW, Math.min(st.w, s.w - x)) }
-  if (y < 0) y = 0
+  if (y < TOP - EAR) y = TOP - EAR
   else if (y + h > s.h) { y = Math.min(y, s.h - minH); h = Math.max(minH, Math.min(st.h, s.h - y)) }
   return { x, y, w, h }
 }
@@ -421,7 +443,7 @@ function step(ev) {
     if (e.includes('e')) r.w = clamp(st.w + dx, min.w, Math.max(min.w, s.w - st.x))
     if (e.includes('w')) { r.w = clamp(st.w - dx, min.w, Math.max(min.w, st.x + st.w)); r.x = st.x + st.w - r.w }
     if (e.includes('s')) r.h = clamp(st.h + dy, min.h, Math.max(min.h, s.h - st.y))
-    if (e.includes('n')) { r.h = clamp(st.h - dy, min.h, Math.max(min.h, st.y + st.h)); r.y = st.y + st.h - r.h }
+    if (e.includes('n')) { r.h = clamp(st.h - dy, min.h, Math.max(min.h, st.y + st.h - (TOP - EAR))); r.y = st.y + st.h - r.h }
     ;({ rect: f, guides } = snap(r, g.others, 'resize', e, min))
   }
   g.rect = pageOf(f)
@@ -501,9 +523,10 @@ function cancel() {
 /* ---------- lit edges: the ring's edge a press would resize lights up ---------- */
 
 function relight() {
+  const hovered = document.querySelector('.rz:hover')
   if (pinch) root.dataset.lit = 'nesw'
   else if (gesture && gesture.kind !== 'move') root.dataset.lit = gesture.kind
-  else if (document.querySelector('.rz:hover')) root.dataset.lit = document.querySelector('.rz:hover').dataset.edge
+  else if (hovered && kindOf(hovered) !== 'move') root.dataset.lit = hovered.dataset.edge
   else delete root.dataset.lit
 }
 
@@ -562,7 +585,9 @@ const grab = (el, pick) => {
   el.addEventListener('pointercancel', finish)
 }
 grab($('ear'), (e) => !e.target.closest('button') && 'move')
-grab($('grips'), (e) => e.target.closest('.rz')?.dataset.edge)
+grab($('grips'), (e) => kindOf(e.target))
+// A press captures the pointer on #grips, so the double click's target is not the piece under it.
+$('grips').addEventListener('dblclick', (e) => { if (kindOf(document.elementFromPoint(e.clientX, e.clientY)) === 'move') toggleFill() })
 $('grips').addEventListener('pointerover', relight)
 $('grips').addEventListener('pointerout', relight)
 // A two finger swipe on the ear switches spaces, or opens exposé upwards, as on the Buoy; with ctrlKey it is a pinch.

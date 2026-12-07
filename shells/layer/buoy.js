@@ -95,6 +95,7 @@ function renderPill() {
   renderExtras(vertical)
   for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(list === more.closest('.buoy-pill').dataset.key))
   fit()
+  checkTip()
 }
 
 // With a pill per space, the active space's pill is #buoy (the card grows out of it); these are the others.
@@ -187,7 +188,7 @@ function renderDock(box, spaces, extra) {
     const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
     return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
   })
-  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), home, active, segmented, limit, extra])
+  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), home, active, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
@@ -205,7 +206,7 @@ function renderDock(box, spaces, extra) {
     const working = agentNameOf(rider || tab) && agentStateOf(rider || tab) === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
     return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, title: label, 'aria-label': label, 'aria-current': current ? 'true' : null,
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
       oncontextmenu: group === 0 ? (event) => favoriteMenu(event, tab) : null
     }, favicon(tab), dockMark(rider || tab))
@@ -298,6 +299,7 @@ function addGrips(el) {
       const key = el.dataset.key
       const r = buoyRects(state, places).find((p) => p.key === key)
       sizing = { id: e.pointerId, key, end, both: el.dataset.ends === 'both', p0: vertical ? e.screenY : e.screenX, from: vertical ? r.height : r.width }
+      hideTip()
       document.documentElement.classList.add('resizing', vertical ? 'resizing-v' : 'resizing-h')
       skiff.call('ui.setDesk', { capture: true }).catch(() => {})
     })
@@ -436,6 +438,7 @@ document.addEventListener('pointermove', (e) => {
   if (!press.moved) {
     if (Math.hypot(dx, dy) < 4) return
     press.moved = true
+    hideTip()
     press.el.setPointerCapture(e.pointerId)
     document.documentElement.classList.add('dragging')
     skiff.call('ui.setDesk', { capture: true }).catch(() => {})
@@ -466,6 +469,63 @@ function release(e) {
 }
 document.addEventListener('pointerup', release)
 document.addEventListener('pointercancel', release)
+
+/* ---------- the tab's name: with hideEars the icon under the pointer names its tab on a label that slides out of the pill ---------- */
+
+// Gaps between icons stay inside the grace, so the label never flickers.
+const TIP_GRACE = 80
+const TIP_GAP = 6
+const TIP_SLIDE = 8
+const tip = $('buoy-tip')
+let tipTimer
+
+const tipIdle = () => !state?.settings.hideEars || open || closing || pill.classList.contains('morphing') || press?.moved || sizing
+const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id]')
+
+function hideTip() {
+  clearTimeout(tipTimer)
+  tip.classList.remove('on')
+}
+
+// Toward the middle of the desk, where a card from the same pill would open, and lined up with the icon.
+function showTip(button) {
+  clearTimeout(tipTimer)
+  if (tipIdle()) return hideTip()
+  const owner = button.closest('.buoy-pill')
+  const { above, beside } = anchor(state, 0, 0, owner.dataset.key)
+  const { width: W, height: H } = deskSize(state)
+  const p = owner.getBoundingClientRect()
+  const b = button.getBoundingClientRect()
+  tip.firstElementChild.textContent = button.getAttribute('aria-label')
+  const { width, height } = tip.getBoundingClientRect()
+  const side = beside === 'right' ? 1 : beside === 'left' ? -1 : 0
+  const x = beside ? (side > 0 ? p.right + TIP_GAP : p.left - TIP_GAP - width) : b.left + b.width / 2 - width / 2
+  const y = beside ? b.top + b.height / 2 - height / 2 : above ? p.top - TIP_GAP - height : p.bottom + TIP_GAP
+  const fresh = !tip.classList.contains('on')
+  tip.style.setProperty('--tip-x', `${-side * TIP_SLIDE}px`)
+  tip.style.setProperty('--tip-y', `${beside ? 0 : (above ? 1 : -1) * TIP_SLIDE}px`)
+  Object.assign(tip.style, { left: `${Math.round(clamp(x, GAP, W - GAP - width))}px`, top: `${Math.round(clamp(y, GAP, H - GAP - height))}px` })
+  if (fresh) void tip.offsetWidth
+  tip.classList.add('on')
+}
+
+// A redrawn dock replaces the icon under the pointer without saying it left.
+function checkTip() {
+  if (!tip.classList.contains('on')) return
+  if (tipIdle()) return hideTip()
+  clearTimeout(tipTimer)
+  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover')) hideTip() }, 200)
+}
+
+document.addEventListener('pointerover', (e) => {
+  const button = tabIcon(e.target)
+  if (button) showTip(button)
+})
+document.addEventListener('pointerout', (e) => {
+  if (!tabIcon(e.target)) return
+  clearTimeout(tipTimer)
+  tipTimer = setTimeout(hideTip, TIP_GRACE)
+})
 
 wire(row)
 addGrips(pill)

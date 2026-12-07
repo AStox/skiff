@@ -263,6 +263,22 @@ test('buoyOrientation is a validated setting that defaults to horizontal', () =>
   for (const gone of ['diagonal', 3, '']) assert.throws(() => S.setSettings(s, { buoyOrientation: gone }), { code: 'bad_params' })
 })
 
+test('hideEars is a validated setting that defaults to on', () => {
+  const s = S.load()
+  assert.equal(s.settings.hideEars, true)
+  S.setSettings(s, { hideEars: false })
+  assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).settings.hideEars, false)
+  for (const gone of [0, 'no', null]) assert.throws(() => S.setSettings(s, { hideEars: gone }), { code: 'bad_params' })
+})
+
+test('with no room kept above pages, Full fills the desk margin on every side', () => {
+  const { s, tabs } = desk(2)
+  s.deskTop = 0
+  assert.deepEqual(rects(s, tabs), [[8, 8, 984, 784], [8, 8, 984, 784]])
+  const b = open(s, tabs[0])
+  assert.deepEqual(rects(s, [tabs[0], b]), [[8, 8, 491, 784], [500, 8, 492, 784]])
+})
+
 test('in Full a placed or tiled window keeps its own rect, and free finds it where it was', () => {
   const { s, tabs } = desk(2)
   const own = { ...tabs[0].desk }

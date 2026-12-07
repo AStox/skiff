@@ -121,8 +121,13 @@ html.frame.tiled:not(.active) { --frame-ring: color-mix(in srgb, #1c1a16 32%, #f
 #ring, .ring { border-radius: 11px; box-shadow: 0 0 0 1px var(--frame-ring), 0 2px 6px rgba(0, 0, 0, .16); }
 html.frame.active #ring, .win.active .ring { box-shadow: 0 0 0 1px var(--frame-ring), 0 2px 6px rgba(0, 0, 0, .26); }
 html.frame.tiled #ring { inset: 30px 12px 12px; border-radius: 10px; box-shadow: 0 0 0 1px var(--frame-ring); }
+/* With hideEars there is no ear and the top inset is as thin as the others. */
+html.hide-ears #ring { inset: 11px; }
+html.frame.hide-ears.tiled #ring { inset: 12px; }
+html.hide-ears :is(#ear, #offer) { display: none; }
 /* The edge a press would resize, 3px of the space colour just outside the page; all four while a pinch resizes. */
 #lit { position: fixed; inset: 27px 9px 9px; border: 3px solid transparent; border-radius: 14px; pointer-events: none; }
+html.hide-ears #lit { inset: 9px; }
 @media (prefers-reduced-motion: no-preference) { #lit { transition: border-color .12s ease; } }
 html[data-lit*='n'] #lit { border-top-color: var(--accent); }
 html[data-lit*='s'] #lit { border-bottom-color: var(--accent); }
@@ -173,9 +178,11 @@ html.frame { --grip: rgb(127 127 127 / .3); }
 html.frame.active { --grip: color-mix(in srgb, var(--accent) 35%, transparent); }
 /* Only its pieces take the pointer, so an agent tab's rail and conversation under it stay reachable. */
 #grips { position: fixed; inset: 0; z-index: 1; clip-path: inset(18px 0 0 0 round 22px); pointer-events: none; }
+html.hide-ears #grips { clip-path: inset(0 round 22px); }
 .rz { position: absolute; touch-action: none; background: var(--grip); pointer-events: auto; }
 .rz:hover { background: color-mix(in srgb, var(--accent) 60%, transparent); }
 .rz[data-edge='n'], .rz[data-edge='s'] { cursor: ns-resize; }
+html.hide-ears .rz[data-edge='n'] { cursor: grab; }
 .rz[data-edge='e'], .rz[data-edge='w'] { cursor: ew-resize; }
 .rz[data-edge='nw'], .rz[data-edge='se'] { cursor: nwse-resize; }
 .rz[data-edge='ne'], .rz[data-edge='sw'] { cursor: nesw-resize; }
@@ -318,6 +325,17 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 }
 @media (prefers-reduced-motion: reduce) {
   #buoy-row, #buoy.open #buoy-row, #card, #buoy.open #card, #ext, #buoy.open.ext #ext, #buoy.open.ext #card, .imported-background #buoy.open::before { transition: none; }
+}
+/* With hideEars the tab icon under the pointer names its tab on a label that slides out of the pill toward the middle of the desk. It is display only, so outside the float's hit; buoy.js sets its place and --tip-x, --tip-y, the way it slides from. */
+#buoy-tip { position: fixed; z-index: 5; display: flex; align-items: center; max-width: 280px; height: 30px; padding: 0 12px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; font-weight: 550; line-height: 1; white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 120ms ease-out, visibility 0s 120ms; }
+#buoy-tip span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#buoy-tip.on { opacity: 1; visibility: visible; transition: opacity 120ms ease-out, visibility 0s; }
+@media (prefers-reduced-motion: no-preference) {
+  #buoy-tip { transform: translate(var(--tip-x, 0), var(--tip-y, 0)); transition: opacity 120ms ease-out, transform 120ms ease-out, visibility 0s 120ms; }
+  #buoy-tip.on { transform: none; transition: opacity 120ms ease-out, transform 120ms ease-out, left 90ms ease-out, top 90ms ease-out, visibility 0s; }
+}
+@media (prefers-color-scheme: dark) {
+  #buoy-tip { box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .55), 0 0 0 .5px rgba(0, 0, 0, .8); }
 }
 
 #sidebar { flex: 1 1 auto; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 0 2px; overflow-x: clip; }

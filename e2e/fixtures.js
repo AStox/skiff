@@ -20,6 +20,8 @@ const test = base.extend({
     fs.mkdirSync(data)
     fs.mkdirSync(path.join(home, 'app-data'))
     fs.writeFileSync(path.join(root, '.skiff-visual-fixture'), 'owned by this test')
+    // Pages keep their ear unless a spec asks for the setting's default, which hides it.
+    fs.writeFileSync(path.join(data, 'state.json'), JSON.stringify({ settings: { hideEars: fixtureOptions.hideEars ?? false } }))
     // A supplied source-only legacy shell exercises the same startup migration
     // as an installed custom UI, inside this fixture's disposable profile.
     if (fixtureOptions.legacyShell) fs.cpSync(fixtureOptions.legacyShell, path.join(data, 'shell'), { recursive: true })

@@ -1050,8 +1050,10 @@ test('host memory is saved, keeps the 200 most recently placed hosts, and skips 
   assert.deepEqual(hosts.slice(-2), ['h0.example', 'h200.example'])
   assert.deepEqual(s.deskHosts['h0.example'], rect(500))
 
+  s.deskFramed = true
   const saved = JSON.parse(JSON.stringify(S.persistable(s)))
   assert.equal(saved.deskTop, undefined)
+  assert.equal(saved.deskFramed, undefined)
   assert.deepEqual(S.load(saved).deskHosts, s.deskHosts)
   assert.deepEqual(S.load({ deskHosts: { 'ok.example': rect(1), 'small.example': { x: 0, y: 0, width: 10, height: 10 }, 'text.example': 'x' } }).deskHosts, { 'ok.example': rect(1) })
   assert.deepEqual(S.load({ deskHosts: [] }).deskHosts, {})
