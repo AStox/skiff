@@ -402,7 +402,7 @@ The selected-shell watcher compares file contents before reloading, so metadata-
 
 ## Browser tools and limits
 
-`ui.openTools` opens searchable settings, commands, history, downloads, profiles, nested folders, site permissions, component management, agent grants, transcripts and encrypted sync. Find in page, reversible reader mode, split view, user link peek, collapsible trails, persisted site zoom and crashed-page recovery are available. Memory saver is opt-in and reloads discarded pages; it does not preserve arbitrary JavaScript or scroll state.
+`ui.openTools` opens searchable settings, commands, history, downloads, profiles, nested folders, site permissions, component management, agent grants, transcripts and encrypted sync. Find in page, reversible reader mode, split view, user link peek, collapsible trails, persisted site zoom and crashed-page recovery are available. A page that asks to share the screen (a call's Present button) gets the macOS picker of screens, windows and apps on macOS 15 or later, after the site's own `display-capture` permission; elsewhere Skiff asks which screen, or the asking tab. Memory saver is opt-in and reloads discarded pages; it does not preserve arbitrary JavaScript or scroll state.
 
 Sync is manual and opt-in, using end-to-end encrypted records over a user-provided WebDAV endpoint or shared folder. It is not a hosted account service, and does not transfer cookies, passwords, component source, transcripts or private browsing. Pairing keys and transcript exports reveal sensitive material deliberately; keep them out of logs and shared folders. See the guide for conflict and unlock limitations.
 

@@ -26,7 +26,7 @@ const clone = (value) => structuredClone(value)
 const string = { type: 'string', minLength: 1 }
 const object = (properties, required = []) => ({ type: 'object', properties, required, additionalProperties: false })
 
-function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, openTab, dialog, shell, getWindow = () => null, getDownloadDirectory = () => path.join(os.homedir(), 'Downloads') }) {
+function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, openTab, dialog, shell, desktopCapturer, getWindow = () => null, getDownloadDirectory = () => path.join(os.homedir(), 'Downloads') }) {
   const getState = typeof state === 'function' ? state : () => state
   const file = path.join(dir, 'browser-data.json')
   let data = { version: 1, history: [], downloads: [], permissions: [], zoom: [] }
@@ -292,6 +292,27 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       finish([1, 2, 3].includes(response))
     }).catch(() => finish(false))
   }
+  // Reached only where the system has no picker of its own: the user picks a screen or the asking tab.
+  async function chooseDisplay(partition, request, callback) {
+    const origin = originOf(request.securityOrigin), host = hostOf(origin)
+    const refuse = (by) => { plog.info('display capture', { host, partition, granted: false, by }); callback(null) }
+    if (stopped || !origin || !request.videoRequested || !dialog?.showMessageBox) return refuse(stopped ? 'stopped' : !origin ? 'no-origin' : !request.videoRequested ? 'no-video' : 'no-dialog')
+    let screens = []
+    try { screens = await desktopCapturer?.getSources({ types: ['screen'], thumbnailSize: { width: 0, height: 0 } }) || [] } catch (e) { plog.warn('display sources failed', { error: e.message }) }
+    const choices = [...screens.map((source) => ({ label: source.name, source })), ...(request.frame ? [{ label: 'This tab', source: request.frame }] : [])]
+    if (!choices.length) return refuse('no-sources')
+    const options = { type: 'question', message: `${origin} wants to share your screen`, detail: 'Choose what it can see.', buttons: ['Cancel', ...choices.map((choice) => choice.label)], defaultId: 0, cancelId: 0, noLink: true }
+    const window = getWindow()
+    try {
+      const { response } = await (window ? dialog.showMessageBox(window, options) : dialog.showMessageBox(options))
+      const choice = choices[response - 1]
+      if (stopped || !choice) return refuse(stopped ? 'stopped' : 'user-cancel')
+      const tab = choice.source === request.frame
+      plog.info('display capture', { host, partition, granted: true, by: tab ? 'user-tab' : 'user-screen' })
+      // The callback throws when the frame went away while the dialog was open.
+      callback({ video: choice.source, ...(tab && request.audioRequested && { audio: request.frame }) })
+    } catch (e) { plog.warn('display capture failed', { host, error: e.message }); try { callback(null) } catch {} }
+  }
   function attachSession(session, partition) {
     if (stopped || sessions.has(session)) return
     if (typeof partition !== 'string' || !partition) throw error('bad_params', 'Session partition is required')
@@ -310,6 +331,8 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       return allow
     })
     session.setPermissionRequestHandler((wc, permission, callback, details) => requestPermission(partition, wc, permission, callback, details))
+    // Without a handler Electron refuses every getDisplayMedia. macOS 15+ shows its own picker and never calls ours.
+    session.setDisplayMediaRequestHandler?.((request, callback) => chooseDisplay(partition, request, callback), { useSystemPicker: true })
     sessions.set(session, { partition, onWillDownload })
   }
   function track(wc, tab) {
@@ -429,6 +452,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       session.removeListener('will-download', onWillDownload)
       session.setPermissionCheckHandler(null)
       session.setPermissionRequestHandler(null)
+      session.setDisplayMediaRequestHandler?.(null)
     }
     for (const { item, update, done } of liveDownloads.values()) { item.removeListener('updated', update); item.removeListener('done', done) }
     for (const [wc, { destroy }] of contents) wc.removeListener?.('destroyed', destroy)

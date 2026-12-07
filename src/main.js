@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -2948,7 +2948,7 @@ async function start() {
   access = createAccess({ state: () => state, changed, emit: pushAi, registry })
   transcripts = createTranscripts({ dir: path.join(dataDir, 'transcripts'), state: () => state, changed, emit: pushAi })
   transcripts.register(registry)
-  browserData = createBrowserData({ dir: dataDir, state: () => state, changed, emit: dataEvent, openTab: openProfileTab, dialog, shell, getWindow: () => win, getDownloadDirectory: () => app.getPath('downloads') })
+  browserData = createBrowserData({ dir: dataDir, state: () => state, changed, emit: dataEvent, openTab: openProfileTab, dialog, shell, desktopCapturer, getWindow: () => win, getDownloadDirectory: () => app.getPath('downloads') })
   browserData.register(registry)
   pageFeatures = createPageFeatures({ state: () => state, views, runtime, changed: changedSoon, emit: pushAi, createView, destroyView, getWindow: (tab) => tab?.agent ? agentWin : win, isShown: (view) => shown.includes(view), call, registry })
   pageFeatures.register(registry)

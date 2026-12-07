@@ -22,6 +22,7 @@ class FakeContents extends EventEmitter {
 class FakeSession extends EventEmitter {
   setPermissionCheckHandler(handler) { this.check = handler }
   setPermissionRequestHandler(handler) { this.request = handler }
+  setDisplayMediaRequestHandler(handler, options) { this.display = handler; this.displayOptions = options }
   downloadURL(url) { this.requestedURL = url; this.emit('will-download', {}, new FakeDownload(url), null) }
 }
 class FakeDownload extends EventEmitter {
@@ -433,4 +434,34 @@ test('iframe prompt tracks URL-matched frame candidates and ignores sibling navi
     assert.equal(await decision, !navigateRequestFrame)
     assert.equal((await f.call('permissions.list')).entries.length, navigateRequestFrame ? 0 : 1)
   }
+})
+
+test('screen sharing is answered by the system picker where there is one, and by a choice of screen or tab elsewhere', async (t) => {
+  const asked = []
+  const desktopCapturer = { getSources: async (options) => { asked.push(options); return [{ id: 'screen:1:0', name: 'Entire screen' }] } }
+  const f = fixture(t, { desktopCapturer }), session = new FakeSession(), frame = { url: 'https://example.test/page' }
+  f.manager.attachSession(session, 'persist:main')
+  assert.deepEqual(session.displayOptions, { useSystemPicker: true })
+  const share = (request) => new Promise((resolve) => session.display({ securityOrigin: 'https://example.test/', videoRequested: true, audioRequested: true, frame, ...request }, resolve))
+  let shown
+  f.dialog.showMessageBox = async (options) => { shown = options; return { response: 1 } }
+  assert.deepEqual(await share(), { video: { id: 'screen:1:0', name: 'Entire screen' } })
+  assert.deepEqual(shown.buttons, ['Cancel', 'Entire screen', 'This tab'])
+  assert.equal(shown.message, 'https://example.test wants to share your screen')
+  assert.deepEqual(asked[0].types, ['screen'])
+  f.dialog.showMessageBox = async () => ({ response: 2 })
+  assert.deepEqual(await share(), { video: frame, audio: frame })
+  assert.deepEqual(await share({ audioRequested: false }), { video: frame })
+  f.dialog.showMessageBox = async () => ({ response: 0 })
+  assert.equal(await share(), null)
+  f.dialog.showMessageBox = async () => { throw new Error('closed') }
+  assert.equal(await share(), null)
+  f.dialog.showMessageBox = async () => ({ response: 1 })
+  assert.equal(await share({ videoRequested: false }), null)
+  assert.equal(await share({ securityOrigin: 'file:///' }), null)
+  desktopCapturer.getSources = async () => { throw new Error('denied') }
+  assert.deepEqual(await share(), { video: frame, audio: frame })
+  assert.equal(await share({ frame: null }), null)
+  f.manager.stop()
+  assert.equal(session.display, null)
 })
