@@ -155,12 +155,14 @@ const chatOf = (item) => (CHAT.test(item.url) && isObject(item.chat) && typeof i
 const validBrowserIdentity = ([partition, mode]) => /^persist:[a-zA-Z0-9._-]+$/.test(partition) && (mode === 'native' || mode === 'compatible')
 const loadBrowserIdentity = (value) => Object.fromEntries(Object.entries(isObject(value) ? value : {}).filter(validBrowserIdentity))
 const validTabIdentity = (value) => value === 'native' || value === 'compatible'
-const whatsappURL = (url) => {
+// Sites that refuse the native identity, by exact hostname; the page is loaded with the listed one whatever its tab or profile says.
+const SITE_IDENTITY = { 'web.whatsapp.com': 'compatible' }
+const siteIdentity = (url) => {
   try {
     const parsed = new URL(url)
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.hostname === 'web.whatsapp.com'
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Object.hasOwn(SITE_IDENTITY, parsed.hostname) ? SITE_IDENTITY[parsed.hostname] : undefined
   } catch {
-    return false
+    return undefined
   }
 }
 
@@ -235,10 +237,7 @@ function load(raw = {}) {
     const chat = chatOf(item)
     if (chat) item.chat = chat
     else delete item.chat
-    if (item.browserIdentity !== null && !validTabIdentity(item.browserIdentity)) {
-      delete item.browserIdentity
-      if (whatsappURL(item.url)) item.browserIdentity = 'compatible'
-    }
+    if (item.browserIdentity !== null && !validTabIdentity(item.browserIdentity)) delete item.browserIdentity
   }
   s.tabs = s.tabs.filter((t) => findSpace(s, t.spaceId) && (/^https?:/.test(t.url) || t.chat))
   s.archive = s.archive.filter((a) => !/^skiff:/.test(a.url) || a.chat)
@@ -852,7 +851,7 @@ function createTab(s, p, now, chat) {
   const profile = p.profileId === undefined ? s.profiles.find((x) => x.id === space.profileId) : getProfile(s, p.profileId)
   if (space.incognito && p.profileId !== undefined) throw bad('Incognito tabs cannot use persistent profiles')
   const partition = p.profileId !== undefined ? profile.partition : space.sessionPartition || profile?.partition || 'persist:main'
-  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(whatsappURL(url) && { browserIdentity: 'compatible' }), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
+  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
   if (parent && parent.spaceId === spaceId && isPlain(parent)) tab.parentId = parent.id
   s.tabs.push(tab)
   if (s.deskSize) {
@@ -910,7 +909,6 @@ function joinSession(s, tab, space) {
   if (space.profileId) tab.profileId = space.profileId
   else delete tab.profileId
   delete tab.browserIdentity
-  if (whatsappURL(tab.url)) tab.browserIdentity = 'compatible'
   return true
 }
 
@@ -1491,7 +1489,7 @@ function importSetup(s, setup, now) {
       return false
     }
     if (s.tabs.some((t) => t.url === url && (t.sessionPartition || 'persist:main') === partition && same(t))) return false
-    s.tabs.push({ id: newId('t'), url, title: item.title, favicon: '', sessionPartition: partition, profileId: profile.id, ...(whatsappURL(url) && { browserIdentity: 'compatible' }), ...(item.sourceId && { arcSourceId: item.sourceId, arcSourceKind: kind }), favorite: false, lastActiveAt: now, createdAt: now, ...fields })
+    s.tabs.push({ id: newId('t'), url, title: item.title, favicon: '', sessionPartition: partition, profileId: profile.id, ...(item.sourceId && { arcSourceId: item.sourceId, arcSourceKind: kind }), favorite: false, lastActiveAt: now, createdAt: now, ...fields })
     added[kind]++
     return true
   }
@@ -1616,7 +1614,7 @@ function setSettings(s, p) {
 }
 
 module.exports = {
-  INCOGNITO_PARTITION, CODES, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
+  INCOGNITO_PARTITION, CODES, SITE_IDENTITY, siteIdentity, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
   createSpace, updateSpace, moveSpace, removeSpace, activateSpace, cycleSpace, openIncognito,
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,

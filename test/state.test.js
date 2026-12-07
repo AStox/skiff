@@ -438,7 +438,7 @@ test('global shortcuts gain the default on load, keep overrides, and are validat
   assert.deepEqual(s.settings.globalShortcuts['Alt+X'], { method: 'tabs.forward' })
 })
 
-test('browser identity defaults to compatible and loads only supported persistent overrides', () => {
+test('browser identity has no profile overrides by default (native) and loads only supported persistent ones', () => {
   assert.deepEqual(S.load().settings.browserIdentity, {})
   for (const value of [null, 'native', [], 1]) assert.deepEqual(S.load({ settings: { browserIdentity: value } }).settings.browserIdentity, {})
   assert.deepEqual(S.load({ settings: { browserIdentity: {
@@ -487,23 +487,22 @@ test('browser identity settings do not create profiles or change moved and resto
   assert.equal(S.createTab(loaded, { url: 'https://home.example/', spaceId: home.id }, 5).sessionPartition, 'persist:main')
 })
 
-test('WhatsApp tabs use an exact-host compatible override and migrate saved URLs', () => {
+test('the site list names an identity for exact http and https hosts only and stamps no tab', () => {
+  for (const url of ['https://web.whatsapp.com/', 'http://web.whatsapp.com/chat?x=1#y']) assert.equal(S.siteIdentity(url), 'compatible')
+  for (const url of ['https://web.whatsapp.com.example.org/', 'https://www.web.whatsapp.com/', 'https://example.org/?site=web.whatsapp.com', 'ftp://web.whatsapp.com/',
+    'skiff://chat/web.whatsapp.com', 'https://constructor/', 'https://__proto__/', 'web.whatsapp.com', '', undefined]) assert.equal(S.siteIdentity(url), undefined)
   const s = S.load()
-  const home = s.spaces[0].id
   const whatsapp = S.createTab(s, { url: 'https://web.whatsapp.com/' }, 1)
-  assert.equal(whatsapp.browserIdentity, 'compatible')
-  const lookalikes = [
-    'https://web.whatsapp.com.example.org/',
-    'https://www.web.whatsapp.com/',
-    'https://example.org/?site=web.whatsapp.com'
-  ].map((url, index) => S.createTab(s, { url, spaceId: home, activate: false }, index + 2))
-  assert.ok(lookalikes.every((tab) => !Object.hasOwn(tab, 'browserIdentity')))
+  assert.equal(Object.hasOwn(whatsapp, 'browserIdentity'), false)
+  S.navigateTab(s, { id: whatsapp.id, url: 'https://example.org/' }, 2)
+  S.navigateTab(s, { id: whatsapp.id, url: 'https://web.whatsapp.com/' }, 3)
+  assert.equal(Object.hasOwn(whatsapp, 'browserIdentity'), false)
 
+  // Tabs saved by earlier versions keep whatever they carry, and none is added.
   const saved = structuredClone(S.persistable(s))
-  delete saved.tabs.find((tab) => tab.id === whatsapp.id).browserIdentity
-  const loaded = S.load(saved)
-  assert.equal(loaded.tabs.find((tab) => tab.id === whatsapp.id).browserIdentity, 'compatible')
-  assert.equal(JSON.parse(JSON.stringify(S.persistable(loaded))).tabs.find((tab) => tab.id === whatsapp.id).browserIdentity, 'compatible')
+  assert.equal(Object.hasOwn(S.load(structuredClone(saved)).tabs.find((tab) => tab.id === whatsapp.id), 'browserIdentity'), false)
+  saved.tabs.find((tab) => tab.id === whatsapp.id).browserIdentity = 'compatible'
+  assert.equal(S.load(saved).tabs.find((tab) => tab.id === whatsapp.id).browserIdentity, 'compatible')
 })
 
 test('explicit tab identity stays through navigation, archive, restore and reset', () => {
@@ -1956,7 +1955,7 @@ test('moving a tab to a space on another profile joins that session; the same pr
   assert.equal('browserIdentity' in tab, false)
   const chat = S.createTab(s, { url: 'https://web.whatsapp.com/', spaceId: work.id }, 4)
   S.moveTab(s, { id: chat.id, spaceId: dev.id }, 5)
-  assert.deepEqual([chat.sessionPartition, chat.browserIdentity], [dev.sessionPartition, 'compatible'])
+  assert.deepEqual([chat.sessionPartition, 'browserIdentity' in chat], [dev.sessionPartition, false])
 })
 
 test('moving a link peek to a space, its own included, makes it an active tab there', () => {

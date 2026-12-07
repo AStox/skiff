@@ -74,6 +74,11 @@ const test = base.extend({
         response.writeHead(302, { Location: '/identity/target' })
         return response.end()
       }
+      // A redirect to any address, so a spec can cross from one host to another on the server's say.
+      if (route === '/identity/hop') {
+        response.writeHead(302, { Location: new URL(request.url, 'http://x').searchParams.get('to') })
+        return response.end()
+      }
       // Entry, chooser and consent, as Google's flow runs: the legacy choice rides in the query, and consent with it ends on the not-supported page.
       const google = route.match(/^\/google\/([^/]+)(\/chooser|\/consent)?$/)
       if (google) {
@@ -236,7 +241,7 @@ const test = base.extend({
           const next = !isShell(shell) && app.windows().find(isShell)
           if (next) useShell(next)
           return shell
-        }, home, data, origin, requests, identities, cookied, release,
+        }, home, data, origin, listedOrigin: `http://listed.test:${port}`, requests, identities, cookied, release,
         rpc: async (method, params) => {
           // Source activation can replace the invoking renderer before IPC resolves.
           if (['ui.resetShell', 'ui.safeMode', 'components.apply', 'components.enable', 'components.revert', 'components.bind'].includes(method)) {

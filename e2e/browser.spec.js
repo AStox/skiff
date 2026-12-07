@@ -30,7 +30,7 @@ async function flick(card, deltas = FLICK) {
   }
 }
 
-test('browser identity modes apply per persistent profile only after restart', async ({ skiff }) => {
+test('a profile is native unless opted out, and the opt-out applies only after restart', async ({ skiff }) => {
   test.setTimeout(90_000)
   const identify = async (tab) => {
     await skiff.rpc('tabs.activate', { id: tab.id })
@@ -50,14 +50,15 @@ test('browser identity modes apply per persistent profile only after restart', a
   const home = (await skiff.state()).spaces[0]
   const normal = await skiff.rpc('tabs.create', { url: skiff.origin + '/identity/default', spaceId: home.id })
   const baseline = await identify(normal)
-  expect(baseline.userAgent).not.toMatch(/ (Skiff|Electron)\//)
+  expect(baseline.userAgent).toMatch(nativeUa)
+  const compatibleUA = baseline.userAgent.replace(/ Skiff\/\S+/, '')
   await baseline.page.evaluate(() => { document.cookie = 'identity=default-profile; Max-Age=3600; Path=/' })
   const preview = await skiff.rpc('import.arc.preview')
   await skiff.rpc('import.arc', { profileIds: preview.profiles.map((profile) => profile.id), categories: { tabs: true, openTabs: false, passwords: false, logins: false }, keepSpaces: false })
   const profiles = (await skiff.state()).spaces.filter((space) => space.sessionPartition?.startsWith('persist:arc-'))
   expect(profiles.length).toBeGreaterThanOrEqual(2)
   const [first, second] = profiles
-  await skiff.rpc('settings.set', { browserIdentity: { [first.sessionPartition]: 'native' } })
+  await skiff.rpc('settings.set', { browserIdentity: { [first.sessionPartition]: 'compatible' } })
   // Even a session first opened after the setting change uses the startup map.
   const opted = await skiff.rpc('tabs.create', { url: skiff.origin + '/identity/opted', spaceId: first.id })
   const pending = await identify(opted)
@@ -67,35 +68,34 @@ test('browser identity modes apply per persistent profile only after restart', a
   expect((await identify(normal)).userAgent).toBe(baseline.userAgent)
 
   await skiff.restart()
-  const native = await identify(opted)
-  expect(native.userAgent).toMatch(nativeUa)
-  expect(native.userAgent.replace(/ Skiff\/\S+/, '')).toBe(baseline.userAgent)
-  expect(native.hints).toEqual(baseline.hints)
-  expect(native.wire.clientHints).toBe(baseline.wire.clientHints)
-  expect(native.wire.platform).toBe(baseline.wire.platform)
-  expect(native.cookie).toBe('identity=opted-profile')
+  const compatible = await identify(opted)
+  expect(compatible.userAgent).toBe(compatibleUA)
+  expect(compatible.hints).toEqual(baseline.hints)
+  expect(compatible.wire.clientHints).toBe(baseline.wire.clientHints)
+  expect(compatible.wire.platform).toBe(baseline.wire.platform)
+  expect(compatible.cookie).toBe('identity=opted-profile')
   const unchanged = await identify(normal)
   expect(unchanged.userAgent).toBe(baseline.userAgent)
   expect(unchanged.cookie).toBe('identity=default-profile')
-  expect((await skiff.state()).settings.browserIdentity[first.sessionPartition]).toBe('native')
+  expect((await skiff.state()).settings.browserIdentity[first.sessionPartition]).toBe('compatible')
 
   // A popup keeps its opener's session; a move joins the new space's profile (and its identity), and archive/restore then keep that session.
   await skiff.rpc('tabs.activate', { id: opted.id })
-  await native.page.getByRole('link', { name: 'Open in new tab' }).click()
+  await compatible.page.getByRole('link', { name: 'Open in new tab' }).click()
   let child
   await expect.poll(async () => Boolean(child = (await skiff.state()).tabs.find((tab) => tab.url === skiff.origin + '/next/identity/opted'))).toBe(true)
   expect(child.sessionPartition).toBe(first.sessionPartition)
-  expect((await identify(child)).userAgent).toBe(native.userAgent)
+  expect((await identify(child)).userAgent).toBe(compatibleUA)
   await skiff.rpc('tabs.move', { id: child.id, spaceId: home.id })
   await skiff.rpc('tabs.close', { id: child.id })
   const restored = await skiff.rpc('archive.restore', { id: child.id })
   expect(restored.sessionPartition).toBe(home.sessionPartition)
   expect((await identify(restored)).userAgent).toBe(baseline.userAgent)
 
-  await skiff.rpc('settings.set', { browserIdentity: { [first.sessionPartition]: 'compatible', [second.sessionPartition]: 'native' } })
-  expect((await identify(opted)).userAgent).toBe(native.userAgent)
+  await skiff.rpc('settings.set', { browserIdentity: { [first.sessionPartition]: 'native', [second.sessionPartition]: 'compatible' } })
+  expect((await identify(opted)).userAgent).toBe(compatibleUA)
   const sameSession = await skiff.rpc('tabs.create', { url: skiff.origin + '/identity/same-session', spaceId: first.id })
-  expect((await identify(sameSession)).userAgent).toBe(native.userAgent)
+  expect((await identify(sameSession)).userAgent).toBe(compatibleUA)
   const laterSession = await skiff.rpc('tabs.create', { url: skiff.origin + '/identity/later-session', spaceId: second.id })
   const later = await identify(laterSession)
   expect(later.userAgent).toBe(baseline.userAgent)
@@ -106,14 +106,12 @@ test('browser identity modes apply per persistent profile only after restart', a
   const reverted = await identify(opted)
   expect(reverted.userAgent).toBe(baseline.userAgent)
   expect(reverted.cookie).toBe('identity=opted-profile')
-  expect((await identify(laterSession)).userAgent).toBe(native.userAgent)
+  expect((await identify(laterSession)).userAgent).toBe(compatibleUA)
   expect((await identify(normal)).userAgent).toBe(baseline.userAgent)
 })
 
-test('tab identity stays pinned through navigation and restart without changing the native profile', async ({ skiff }) => {
+test('a compatible tab stays pinned through navigation and restart in a native profile', async ({ skiff }) => {
   test.setTimeout(120_000)
-  await skiff.rpc('settings.set', { browserIdentity: { 'persist:main': 'native' } })
-  await skiff.restart()
   const home = (await skiff.state()).spaces[0]
   const inspect = async (tab, route) => {
     await skiff.rpc('tabs.activate', { id: tab.id })
@@ -174,7 +172,7 @@ test('tab identity stays pinned through navigation and restart without changing 
   const restoredNative = (await skiff.state()).tabs.find((tab) => tab.id === native.id)
   expect(restoredCompatible.browserIdentity).toBe('compatible')
   expect(Object.hasOwn(restoredNative, 'browserIdentity')).toBe(false)
-  expect((await skiff.state()).settings.browserIdentity['persist:main']).toBe('native')
+  expect((await skiff.state()).settings.browserIdentity).toEqual({})
   expect((await inspect(restoredCompatible, '/identity/target')).userAgent).toBe(compatibleUA)
   expect((await inspect(restoredNative, '/identity/native')).userAgent).toBe(nativePage.userAgent)
   expect((await inspect(popup, '/next/identity/target')).userAgent).toBe(nativePage.userAgent)
@@ -188,8 +186,6 @@ test('tab identity stays pinned through navigation and restart without changing 
 
 test('a native tab or popup sent to Google\'s not-supported page reloads as compatible', async ({ skiff }) => {
   test.setTimeout(120_000)
-  await skiff.rpc('settings.set', { browserIdentity: { 'persist:main': 'native' } })
-  await skiff.restart()
   const home = (await skiff.state()).spaces[0]
   const tabOf = async (id) => (await skiff.state()).tabs.find((tab) => tab.id === id)
   const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/identity/other`, spaceId: home.id })
@@ -230,6 +226,76 @@ test('a native tab or popup sent to Google\'s not-supported page reloads as comp
   await expect(popup.locator('h1')).toHaveText('Consent')
   expect(await popup.evaluate(() => Boolean(window.opener))).toBe(true)
   expect(await otherPage.evaluate(() => navigator.userAgent)).toMatch(nativeUa)
+})
+
+test('a listed site loads as compatible and every other address as native, within one tab', async ({ skiff }) => {
+  test.setTimeout(120_000)
+  const home = (await skiff.state()).spaces[0]
+  const listed = skiff.listedOrigin
+  let compatibleUA
+  const at = (url) => () => skiff.app.context().pages().find((p) => p.url() === url)
+  // The page and the server must agree on the user agent a path was fetched with; each step uses a path of its own.
+  const seen = async (url, expected) => {
+    await expect.poll(at(url)).toBeTruthy()
+    const page = at(url)()
+    await expect(page.locator('h1')).toHaveText('Local fixture page')
+    const userAgent = await page.evaluate(() => navigator.userAgent)
+    if (expected === 'native') expect(userAgent).toMatch(nativeUa)
+    else expect(userAgent).toBe(compatibleUA)
+    await expect.poll(() => skiff.identities.get(url.replace(/^http:\/\/[^/]+/, ''))?.userAgent).toBe(userAgent)
+    return page
+  }
+  const tabOf = async (id) => (await skiff.state()).tabs.find((tab) => tab.id === id)
+  const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/site/a-plain`, spaceId: home.id })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  let page = await seen(`${skiff.origin}/site/a-plain`, 'native')
+  compatibleUA = (await page.evaluate(() => navigator.userAgent)).replace(/ Skiff\/\S+/, '')
+
+  // tabs.navigate, a script in the page and a server redirect each cross from one kind of host to the other and back.
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: `${listed}/site/b-listed` })
+  page = await seen(`${listed}/site/b-listed`, 'compatible')
+  await page.evaluate((url) => { location.href = url }, `${skiff.origin}/site/c-plain`)
+  page = await seen(`${skiff.origin}/site/c-plain`, 'native')
+  await page.evaluate((url) => { location.href = url }, `${listed}/site/d-listed`)
+  page = await seen(`${listed}/site/d-listed`, 'compatible')
+  skiff.identities.delete('/site/d-listed')
+  await skiff.rpc('tabs.reload', { id: tab.id })
+  await expect.poll(() => skiff.identities.get('/site/d-listed')?.userAgent).toBe(compatibleUA)
+
+  const hop = (from, to) => `${from}/identity/hop?to=${encodeURIComponent(to)}`
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: hop(listed, `${skiff.origin}/site/e-plain`) })
+  await seen(`${skiff.origin}/site/e-plain`, 'native')
+  expect(skiff.identities.get(`/identity/hop?to=${encodeURIComponent(`${skiff.origin}/site/e-plain`)}`).userAgent).toBe(compatibleUA)
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: hop(skiff.origin, `${listed}/site/f-listed`) })
+  await seen(`${listed}/site/f-listed`, 'compatible')
+  expect(skiff.identities.get(`/identity/hop?to=${encodeURIComponent(`${listed}/site/f-listed`)}`).userAgent).toMatch(nativeUa)
+  expect(Object.hasOwn(await tabOf(tab.id), 'browserIdentity')).toBe(false)
+
+  // A step through history lands on each entry with its own user agent, not the one the page just left set.
+  const userAgentAt = (url) => expect.poll(() => at(url)()?.evaluate(() => navigator.userAgent).catch(() => null))
+  await skiff.rpc('tabs.back', { id: tab.id })
+  await userAgentAt(`${skiff.origin}/site/e-plain`).toMatch(nativeUa)
+  await skiff.rpc('tabs.back', { id: tab.id })
+  await userAgentAt(`${listed}/site/d-listed`).toBe(compatibleUA)
+  await skiff.rpc('tabs.forward', { id: tab.id })
+  await userAgentAt(`${skiff.origin}/site/e-plain`).toMatch(nativeUa)
+  await skiff.rpc('tabs.forward', { id: tab.id })
+  await userAgentAt(`${listed}/site/f-listed`).toBe(compatibleUA)
+
+  // The list outranks the tab's own choice, which still holds everywhere else.
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: `${listed}/site/g-listed`, browserIdentity: 'native' })
+  await seen(`${listed}/site/g-listed`, 'compatible')
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: `${skiff.origin}/site/h-plain` })
+  await seen(`${skiff.origin}/site/h-plain`, 'native')
+  expect((await tabOf(tab.id)).browserIdentity).toBe('native')
+  await skiff.rpc('tabs.navigate', { id: tab.id, url: `${skiff.origin}/site/i-plain`, browserIdentity: 'compatible' })
+  await seen(`${skiff.origin}/site/i-plain`, 'compatible')
+
+  // A tab that starts on a listed host is loaded as compatible from its first request.
+  const fresh = await skiff.rpc('tabs.create', { url: `${listed}/site/j-listed`, spaceId: home.id })
+  await skiff.rpc('tabs.activate', { id: fresh.id })
+  await seen(`${listed}/site/j-listed`, 'compatible')
+  expect(Object.hasOwn(await tabOf(fresh.id), 'browserIdentity')).toBe(false)
 })
 
 test('space drag in both directions, keyboard order and restart preserve identity', async ({ skiff }) => {

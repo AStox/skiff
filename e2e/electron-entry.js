@@ -21,6 +21,9 @@ app.setPath('appData', path.join(home, 'app-data'))
 app.setPath('logs', path.join(root, 'logs'))
 app.commandLine.appendSwitch('lang', 'en-US')
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
+// A second name for the fixture server that the site list names, so a spec can load a listed host without leaving the fixture.
+app.commandLine.appendSwitch('host-resolver-rules', 'MAP listed.test 127.0.0.1')
+require('../src/state').SITE_IDENTITY['listed.test'] = 'compatible'
 nativeTheme.themeSource = process.env.SKIFF_VISUAL_THEME || 'light'
 writeDatabases(home, `http://127.0.0.1:${process.env.SKIFF_VISUAL_PORT}`)
 
@@ -74,7 +77,7 @@ app.on('session-created', (created) => {
   created.webRequest.onBeforeRequest((details, callback) => {
     const url = new URL(details.url)
     const allowed = ['file:', 'data:', 'devtools:', 'about:', 'chrome:'].includes(url.protocol) ||
-      (url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port === process.env.SKIFF_VISUAL_PORT)
+      (url.protocol === 'http:' && ['127.0.0.1', 'listed.test'].includes(url.hostname) && url.port === process.env.SKIFF_VISUAL_PORT)
     if (!allowed) audit.blockedRequests.push(details.url)
     callback({ cancel: !allowed })
   })
