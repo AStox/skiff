@@ -247,6 +247,13 @@ async function favoriteMenu(event, tab) {
   if (!open) call('tabs.close', { id: tab.id })
 }
 
+async function tabMenu(event, tab) {
+  event.preventDefault()
+  const pick = await skiff.call('ui.menu', { items: [{ id: 'copy', label: 'Copy Link' }, { id: 'close', label: 'Close' }] }).catch(() => null)
+  if (pick === 'copy') call('tabs.copyUrl', { id: tab.id })
+  if (pick === 'close') call('tabs.close', { id: tab.id })
+}
+
 function archiveRows() {
   if (!state.archive.length) return h('li', { class: 'hint archive-empty' }, h('strong', {}, 'Nothing archived yet'), h('p', {}, 'Closed and auto-archived tabs appear here. Favorites and pinned tabs stay put.'))
   return [

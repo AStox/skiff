@@ -208,7 +208,7 @@ function renderDock(box, spaces, extra) {
     return h('button', {
       class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
-      oncontextmenu: group === 0 ? (event) => favoriteMenu(event, tab) : null
+      oncontextmenu: (event) => (group === 0 ? favoriteMenu : tabMenu)(event, tab)
     }, favicon(tab), dockMark(rider || tab))
   }
   const icons = new Map(items.map((it) => [it, button(it)]))

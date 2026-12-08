@@ -77,6 +77,17 @@ test('a right click on a favorite opens its menu; Remove from Favorites keeps an
   expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/two?shut'))).toBe(true)
 })
 
+test('a right click on a plain tab opens Copy Link and Close; Close archives it and drops its icon', async ({ skiff }) => {
+  const id = await createTab(skiff, '/one?plain')
+  const buoy = await skiff.bar()
+  await pickFromMenu(skiff, 'Close')
+  await icon(buoy, id).click({ button: 'right' })
+  await expect.poll(() => tabOf(skiff, id)).toBeUndefined()
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Close'])
+  expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/one?plain'))).toBe(true)
+  await expect(icon(buoy, id)).toHaveCount(0)
+})
+
 test('an agent tab\'s icon is marked only while its banner shows: working, taken over or asked for; idle and done look ordinary', async ({ skiff }) => {
   await skiff.rpc('settings.set', { agentAutoArchive: false })
   const id = await createTab(skiff, '/one?agent', { agent: 'omp' })
