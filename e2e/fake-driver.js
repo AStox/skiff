@@ -52,5 +52,6 @@ const rpc = connect({
       return rpc.respond(id, { stopReason: 'end_turn' })
     }
     rpc.respond(id, Object.assign(new Error(`Method not found: ${method}`), { code: -32601 }))
-  }
+  },
+  onClose: () => process.exit(0)
 })

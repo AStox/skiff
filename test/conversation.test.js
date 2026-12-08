@@ -152,7 +152,7 @@ test('attachments are stored privately under the data folder with a safe name', 
   const file = c.store('../../etc/passwd', Buffer.from('x'))
   assert.ok(file.startsWith(path.join(dir, 'attachments')))
   assert.equal(path.basename(file), '.._.._etc_passwd'.replace(/^\.+/, ''))
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   assert.throws(() => c.store('big', Buffer.alloc(26 * 1024 * 1024)), /larger than 25 MB/)
 })
 

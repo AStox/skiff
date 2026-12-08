@@ -3,7 +3,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { fork } = require('node:child_process')
+const { fork, execFile } = require('node:child_process')
 const { fileURLToPath } = require('node:url')
 const { AsyncLocalStorage } = require('node:async_hooks')
 const settingsCatalog = require('./settings-catalog')
@@ -20,10 +20,20 @@ const inside = (root, file) => {
   return f === r || f.startsWith(r.endsWith(path.sep) ? r : r + path.sep)
 }
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const retryDelay = (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+function renameAtomic(temp, file) {
+  for (let i = 0; ; i++) {
+    try { fs.renameSync(temp, file); return }
+    catch (error) {
+      if (process.platform !== 'win32' || (error.code !== 'EPERM' && error.code !== 'EBUSY') || i >= 5) throw error
+      retryDelay(10 * (i + 1))
+    }
+  }
+}
 function atomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const temp = `${file}.${crypto.randomUUID()}.tmp`
-  try { fs.writeFileSync(temp, JSON.stringify(value, null, 2), { mode: 0o600 }); fs.renameSync(temp, file) }
+  try { fs.writeFileSync(temp, JSON.stringify(value, null, 2), { mode: 0o600 }); renameAtomic(temp, file) }
   finally { fs.rmSync(temp, { force: true }) }
 }
 // Resolve host-selected ancestor aliases (notably macOS /var and /tmp) before
@@ -403,6 +413,9 @@ function createComponents({ dir, bundledRoot, legacyShellDir, registry, call, st
   }
   async function killGroup(child) {
     if (!child?.pid) return
+    if (process.platform === 'win32' && child.exitCode === null && child.signalCode === null) {
+      await new Promise((resolve) => execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => resolve()))
+    }
     const kill = (signal) => { try { if (process.platform === 'win32') child.kill(signal); else process.kill(-child.pid, signal) } catch (error) { if (error.code !== 'ESRCH') throw error } }
     kill('SIGTERM')
     await delay(40)

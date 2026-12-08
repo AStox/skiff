@@ -28,7 +28,7 @@ test('recording is opt-in, writes restricted atomic files, and recovers complete
   state.settings.transcriptRecovery = true
   assert.equal(journal.record(chat), true)
   const file = path.join(dir, 'transcripts.json')
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   assert.equal(fs.existsSync(`${file}.tmp`), false)
   assert.equal(fs.readFileSync(file, 'utf8').includes('Internal reasoning'), false)
   const saved = make().get({ id: chat.id })

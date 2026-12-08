@@ -120,12 +120,15 @@ test('Skiff picks a Haiku model, the lowest effort and the agent\'s own account,
 
 test('the driver agent sets its session to the chosen model, effort and account, answers turns, and keeps a spare session ready', async (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-driver-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  let agent
+  t.after(() => {
+    agent?.stop()
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
   const logFile = path.join(dir, 'log.jsonl')
   const command = `FAKE_DRIVER_LOG='${logFile}' '${process.execPath}' '${path.join(__dirname, '..', 'e2e', 'fake-driver.js')}'`
   let conf = { agent: 'fake', command, account: 'home@example.com' }
-  const agent = createDriverAgent({ dir: path.join(dir, 'work'), settings: () => conf })
-  t.after(() => agent.stop())
+  agent = createDriverAgent({ dir: path.join(dir, 'work'), settings: () => conf })
   const s = await agent.session()
   assert.equal(s.lean, false)
   const reply = await s.ask('Task: x\n\nThe page now:\ne1 textbox "Query"\ne2 button "Save"')

@@ -395,7 +395,12 @@ test('oversized encrypted files and symlinked records are rejected before parsin
   const other = path.join(f.root, 'outside-record')
   fs.writeFileSync(other, original)
   fs.unlinkSync(file)
-  fs.symlinkSync(other, file)
+  try {
+    fs.symlinkSync(other, file)
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+    fs.symlinkSync(f.root, file, 'junction')
+  }
   await assert.rejects(b.sync.now(), /regular files/)
   assert.equal(JSON.stringify(b.state), before)
 })

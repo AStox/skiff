@@ -7,6 +7,7 @@ const path = require('node:path')
 const { createComponents } = require('../src/components')
 const { createRegistry } = require('../src/commands')
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const dirLinkType = process.platform === 'win32' ? 'junction' : 'dir'
 
 function setup(t, options = {}) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-components-')))
@@ -106,9 +107,19 @@ test('bad manifests, namespace collisions, symlinks, private storage and travers
     await assert.rejects(runtime.stage({ path: source }))
   }
   fs.writeFileSync(manifestFile, JSON.stringify(original))
-  fs.symlinkSync(manifestFile, path.join(source, 'escape.json'))
+  const escapeLink = path.join(source, 'escape.json')
+  const escapeDirLink = path.join(source, 'escape-dir')
+  let usedFileLink = false
+  try {
+    fs.symlinkSync(manifestFile, escapeLink)
+    usedFileLink = true
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+    fs.symlinkSync(root, escapeDirLink, dirLinkType)
+  }
   assert.equal(runtime.check({ path: source }).ok, false)
-  fs.unlinkSync(path.join(source, 'escape.json'))
+  if (usedFileLink) fs.unlinkSync(escapeLink)
+  else fs.rmdirSync(escapeDirLink)
   await runtime.stage({ path: source }); await runtime.apply({ id: original.id })
   const api = runtime.bridge(original.id)
   assert.throws(() => api.storage.write('../outside', 'bad'), /relative path/)
@@ -120,7 +131,7 @@ test('bad manifests, namespace collisions, symlinks, private storage and travers
   assert.throws(() => runtime.inspect({ id: 'constructor' }), /Unknown/)
   const writable = runtime.inspect({ id: original.id }).dataPath
   fs.mkdirSync(writable, { recursive: true })
-  fs.symlinkSync(root, path.join(writable, 'v1'))
+  fs.symlinkSync(root, path.join(writable, 'v1'), dirLinkType)
   assert.throws(() => api.storage.write('escape', 'bad'), /Symlink/)
   assert.equal(fs.existsSync(path.join(root, 'global', 'escape.json')), false)
   registry.register('core', { name: 'local.collision.add', description: 'Collision', inputSchema: { type: 'object' }, run: () => 7 })
@@ -349,7 +360,7 @@ test('host-selected ancestor aliases work while package and internal symlinks re
   const real = path.join(root, 'real')
   const alias = path.join(root, 'alias')
   fs.mkdirSync(real)
-  fs.symlinkSync(real, alias, 'dir')
+  fs.symlinkSync(real, alias, dirLinkType)
   const registry = createRegistry()
   const runtime = createComponents({ dir: path.join(alias, 'profile'), registry })
   t.after(() => runtime.stop())
@@ -363,9 +374,14 @@ test('host-selected ancestor aliases work while package and internal symlinks re
   assert.deepEqual(runtime.dataRead({ id: 'local.alias', key: 'note' }), { saved: true })
   assert.ok(runtime.inspect({ id: 'local.alias' }).path.startsWith(real + path.sep))
   const linkedPackage = path.join(real, 'linked-package')
-  fs.symlinkSync(source, linkedPackage, 'dir')
+  fs.symlinkSync(source, linkedPackage, dirLinkType)
   assert.equal(runtime.check({ path: linkedPackage }).ok, false)
-  fs.symlinkSync(path.join(source, 'index.html'), path.join(source, 'linked.html'))
+  try {
+    fs.symlinkSync(path.join(source, 'index.html'), path.join(source, 'linked.html'))
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+    fs.symlinkSync(root, path.join(source, 'linked-dir'), dirLinkType)
+  }
   assert.equal(runtime.check({ path: aliasedSource }).ok, false)
   await assert.rejects(runtime.stage({ path: aliasedSource }), /Unsupported|Symlink/)
 })

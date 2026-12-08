@@ -40,7 +40,7 @@ function setup({ agents = [{ name: 'Fake', command: AGENT }], page = PAGE, api =
   }
   test.after(() => {
     for (const ai of live) ai.stop()
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   })
   return { ai: make(), make, s, web, pushes, reads, dir: path.join(dir, 'ai') }
 }
@@ -329,8 +329,13 @@ test('a command that is not found ends in an error with its stderr', async () =>
   const { chatId } = ai.ask({ text: 'hi' })
   const c = await settled(ai, chatId)
   assert.equal(c.status, 'error')
-  assert.match(c.error, /^Agent exited with code 127\n.*not found/s)
-  assert.match(ai.agents()[0].error, /^Agent exited with code 127/)
+  if (process.platform === 'win32') {
+    assert.match(c.error, /^Agent exited with code 1\n.*not recognized/s)
+    assert.match(ai.agents()[0].error, /^Agent exited with code 1\b/)
+  } else {
+    assert.match(c.error, /^Agent exited with code 127\n.*not found/s)
+    assert.match(ai.agents()[0].error, /^Agent exited with code 127/)
+  }
   assert.deepEqual((await ai.warm({ agent: 'Nope' })).status, 'error')
 })
 

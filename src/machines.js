@@ -2,7 +2,7 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { spawn, execFile } = require('node:child_process')
+const { spawn, execFile, execFileSync } = require('node:child_process')
 const log = require('./log').scope('machines')
 
 const TIMEOUT = 8000
@@ -79,7 +79,12 @@ function execCommand(command, opts = {}, cb) {
 function killTree(child) {
   if (!child) return
   if (process.platform === 'win32') {
-    if (child.pid) execFile('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true }, () => {})
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      try {
+        execFileSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore', timeout: 5000 })
+        return
+      } catch {}
+    }
     try { child.kill() } catch {}
     return
   }

@@ -80,7 +80,7 @@ test('profile discovery reads metadata only and excludes traversal and symlink p
   fs.mkdirSync(path.join(f.userData, 'named-profile'))
   fs.mkdirSync(path.join(f.userData, 'Guest Profile'))
   fs.mkdirSync(path.join(f.userData, 'arc-system'))
-  fs.symlinkSync(f.profilePath, path.join(f.userData, 'Profile 2'))
+  fs.symlinkSync(f.profilePath, path.join(f.userData, 'Profile 2'), process.platform === 'win32' ? 'junction' : 'dir')
   fs.writeFileSync(path.join(f.userData, 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Personal' }, 'named-profile': { name: 'Work' }, 'arc-system': { name: '__ARC_SYSTEM_PROFILE' }, '../outside': {}, 'Profile 2': {} } } }))
   const reads = []
   const read = fs.readFileSync
@@ -167,13 +167,16 @@ test('legacy v23 values have no host prefix and committed WAL rows are imported 
   const f = fixture(t)
   const file = path.join(f.profilePath, 'Cookies')
   const writer = cookieDB(file, [{ secret: 'legacy-cookie' }], 23, true)
-  t.after(() => writer.close())
-  const before = fs.readFileSync(file)
-  const wal = fs.readFileSync(`${file}-wal`)
-  const result = await readArcSecrets({ profilePath: f.profilePath, logins: true }, dependencies)
-  assert.equal(result.cookies[0]?.value, 'legacy-cookie')
-  assert.deepEqual(fs.readFileSync(file), before)
-  assert.deepEqual(fs.readFileSync(`${file}-wal`), wal)
+  try {
+    const before = fs.readFileSync(file)
+    const wal = fs.readFileSync(`${file}-wal`)
+    const result = await readArcSecrets({ profilePath: f.profilePath, logins: true }, dependencies)
+    assert.equal(result.cookies[0]?.value, 'legacy-cookie')
+    assert.deepEqual(fs.readFileSync(file), before)
+    assert.deepEqual(fs.readFileSync(`${file}-wal`), wal)
+  } finally {
+    writer.close()
+  }
 })
 
 test('future cookie schema is rejected without decrypting or widening records', sqlite, async (t) => {
@@ -189,7 +192,12 @@ test('unreadable databases warn honestly and source symlinks are not followed', 
   const f = fixture(t)
   const external = path.join(f.home, 'external')
   fs.writeFileSync(external, 'private source')
-  fs.symlinkSync(external, path.join(f.profilePath, 'Login Data'))
+  try {
+    fs.symlinkSync(external, path.join(f.profilePath, 'Login Data'))
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+    fs.symlinkSync(f.home, path.join(f.profilePath, 'Login Data'), 'junction')
+  }
   fs.writeFileSync(path.join(f.profilePath, 'Cookies'), 'not sqlite')
   const result = await readArcSecrets({ profilePath: f.profilePath, passwords: true, logins: true }, dependencies)
   assert.equal(result.passwordFailed, 0)
@@ -207,7 +215,7 @@ test('vault encrypts on disk, preserves existing credentials and isolates exact 
   const record = { origin: 'https://example.test/path', username: 'alice', password: 'synthetic-vault-secret' }
   assert.deepEqual(vault.import([record, { ...record, password: 'replacement' }, { ...record, origin: 'http://example.test' }], partition), { imported: 1, skipped: 2, failed: 0 })
   assert.deepEqual(vault.import([{ ...record, password: 'other-profile' }], otherPartition), { imported: 1, skipped: 0, failed: 0 })
-  assert.equal(fs.statSync(file).mode & 0o777, 0o600)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o777, 0o600)
   assert.ok(!fs.readFileSync(file).includes(Buffer.from(record.password)))
   assert.ok(!fs.readFileSync(file).includes(Buffer.from('alice')))
   const accounts = vault.list('https://example.test', partition)
@@ -344,18 +352,23 @@ test('Arc icons are still read while another connection holds the database locke
   faviconDB(file, [{ url: 'https://site.test/a.png', pages: ['https://site.test/a'], bitmaps: [[32, png('a32')]] }])
   const temp = path.join(f.home, 'tmp')
   fs.mkdirSync(temp)
-  const previous = process.env.TMPDIR
+  const savedEnv = { TMPDIR: process.env.TMPDIR, TEMP: process.env.TEMP, TMP: process.env.TMP }
   process.env.TMPDIR = temp
+  process.env.TEMP = temp
+  process.env.TMP = temp
   const holder = new DatabaseSync(file)
-  t.after(() => {
+  try {
+    holder.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE')
+    const icons = readArcIcons(f.profilePath, ['https://site.test/a'])
+    assert.deepEqual([...icons].map(([page, icon]) => [page, icon.url, icon.bytes.subarray(8).toString()]), [['https://site.test/a', 'https://site.test/a.png', 'a32']])
+    assert.deepEqual(fs.readdirSync(temp), [])
+  } finally {
     holder.close()
-    if (previous === undefined) delete process.env.TMPDIR
-    else process.env.TMPDIR = previous
-  })
-  holder.exec('PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE')
-  const icons = readArcIcons(f.profilePath, ['https://site.test/a'])
-  assert.deepEqual([...icons].map(([page, icon]) => [page, icon.url, icon.bytes.subarray(8).toString()]), [['https://site.test/a', 'https://site.test/a.png', 'a32']])
-  assert.deepEqual(fs.readdirSync(temp), [])
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
 })
 
 test('fillArcIcons saves Arc icons for the Arc tabs of one profile, replaces an older icon and rejects bytes that are not an image', sqlite, (t) => {

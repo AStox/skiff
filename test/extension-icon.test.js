@@ -30,8 +30,17 @@ test('iconOf prefers the action icon, falls back to the manifest icons, refuses 
   assert.equal(iconOf(folder, {}), '')
   assert.equal(iconOf(folder, { icons: { 32: 'notes.txt' } }), '')
   assert.equal(iconOf(folder, { browser_action: { default_icon: '../secret.png' }, icons: { 32: 'sub/../../secret.png' } }), '')
-  fs.symlinkSync(path.join(root, 'secret.png'), path.join(folder, 'link.png'))
-  assert.equal(iconOf(folder, { icons: { 32: 'link.png' } }), '')
+  try {
+    fs.symlinkSync(path.join(root, 'secret.png'), path.join(folder, 'link.png'))
+    assert.equal(iconOf(folder, { icons: { 32: 'link.png' } }), '')
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+  }
+  const linkDir = path.join(folder, 'linkdir')
+  fs.symlinkSync(root, linkDir, process.platform === 'win32' ? 'junction' : 'dir')
+  assert.equal(iconOf(folder, { icons: { 32: 'linkdir/secret.png' } }), '')
+  if (process.platform === 'win32') fs.rmdirSync(linkDir)
+  else fs.unlinkSync(linkDir)
 
   fs.writeFileSync(path.join(folder, 'own.png'), 'newer')
   assert.equal(iconOf(folder, { icons: { 32: 'own.png' } }), data('image/png', 'newer'))

@@ -80,7 +80,7 @@ test('install writes the skill, then leaves a current copy alone', (t) => {
   const first = skills.install('gemini --acp')
   assert.deepEqual({ harness: first.harness, status: first.status, written: first.written }, { harness: 'gemini', status: 'installed', written: true })
   assert.deepEqual(fs.readFileSync(first.path), fs.readFileSync(path.join(bundled, 'skiff', 'SKILL.md')))
-  assert.equal(fs.statSync(first.path).mode & 0o777, 0o644)
+  if (process.platform !== 'win32') assert.equal(fs.statSync(first.path).mode & 0o777, 0o644)
   assert.deepEqual(fs.readdirSync(path.dirname(first.path)), ['SKILL.md'])
   assert.equal(skills.status('gemini --acp').status, 'installed')
   const mtime = fs.statSync(first.path).mtimeMs
@@ -120,20 +120,28 @@ test('a symlinked skill file and a skills folder pointing outside home are left 
   fs.mkdirSync(path.join(home, '.gemini', 'skills', 'skiff'), { recursive: true })
   fs.mkdirSync(outside)
   fs.writeFileSync(path.join(outside, 'mine.md'), 'mine')
-  fs.symlinkSync(path.join(outside, 'mine.md'), path.join(home, '.gemini', 'skills', 'skiff', 'SKILL.md'))
-  fs.symlinkSync(outside, path.join(home, '.agents', 'skills'))
+  let fileLinkCreated = false
+  try {
+    fs.symlinkSync(path.join(outside, 'mine.md'), path.join(home, '.gemini', 'skills', 'skiff', 'SKILL.md'))
+    fileLinkCreated = true
+  } catch (e) {
+    if (process.platform !== 'win32' || e.code !== 'EPERM') throw e
+  }
+  fs.symlinkSync(outside, path.join(home, '.agents', 'skills'), process.platform === 'win32' ? 'junction' : 'dir')
   const skills = createAgentSkill({ home, source: bundled })
 
-  assert.equal(skills.status('gemini --acp').status, 'modified')
-  assert.equal(skills.install('gemini --acp').written, false)
-  assert.equal(fs.readFileSync(path.join(outside, 'mine.md'), 'utf8'), 'mine')
+  if (fileLinkCreated) {
+    assert.equal(skills.status('gemini --acp').status, 'modified')
+    assert.equal(skills.install('gemini --acp').written, false)
+    assert.equal(fs.readFileSync(path.join(outside, 'mine.md'), 'utf8'), 'mine')
+  }
 
   assert.throws(() => skills.install('npx -y @agentclientprotocol/codex-acp'), /outside your home folder/)
   assert.deepEqual(fs.readdirSync(outside), ['mine.md'])
 })
 
 test('a skills folder that cannot be read is an error entry, not a thrown list', (t) => {
-  if (process.getuid?.() === 0) return t.skip('root reads anything')
+  if (process.platform === 'win32' || process.getuid?.() === 0) return t.skip('POSIX directory mode 0000 is not enforced here')
   const root = scratch(t)
   const locked = path.join(root, '.omp')
   fs.mkdirSync(locked, { mode: 0o000 })
