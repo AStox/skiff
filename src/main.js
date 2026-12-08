@@ -34,6 +34,7 @@ const { createTranscripts } = require('./transcripts')
 const { createSync } = require('./sync')
 const D = require('./desktops')
 const { createHttpAuth } = require('./http-auth')
+const { createPasskey } = require('./passkey')
 
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
@@ -3158,6 +3159,7 @@ function startUpdates() {
 }
 
 app.on('login', createHttpAuth({ BrowserWindow, ipcMain, fallbackWindow: () => win }))
+createPasskey({ BrowserWindow, ipcMain, fallbackWindow: () => win })
 
 diag.install({ electronApp: app, ipcMain, roleOf, windowRole })
 diag.startup({ electronApp: app, dataDir, logDir })

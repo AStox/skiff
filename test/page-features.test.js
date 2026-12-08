@@ -358,7 +358,7 @@ function preloadFixture(url = 'https://frame.test/') {
   field.value = 'private unsent draft'
   const window = { top: {} }
   vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../src/preload-page.js'), 'utf8'), {
-    require: (name) => { assert.equal(name, 'electron'); return { ipcRenderer: ipc, webFrame: { insertCSS() {} } } },
+    require: (name) => { assert.equal(name, 'electron'); return { ipcRenderer: ipc, webFrame: { insertCSS() {} }, contextBridge: { executeInMainWorld() {} } } },
     window, location: { protocol: 'https:', href: url }, performance: { timeOrigin: 10 },
     document: { readyState: 'complete', querySelectorAll: () => [] }, Element, HTMLMediaElement, queueMicrotask,
     addEventListener: (name, fn) => { if (!listeners.has(name)) listeners.set(name, []); listeners.get(name).push(fn) }

@@ -10,6 +10,8 @@ Web pages are sandboxed and context isolated. Their limited page preload reports
 
 A page that asks for HTTP basic auth (or a proxy that does) opens a small modal sign-in window over the window it belongs to: host, realm, username and password. Sign in answers the challenge; Cancel, Escape or closing the window shows the server's 401 page. A wrong password asks again. Nothing is saved or logged.
 
+A page that asks for a passkey or security key (WebAuthn `get` or `create` with a `publicKey`) opens a small modal window over the window it belongs to, because Electron shows no authenticator window of its own. It names the site ("Sign in to example.com with a passkey" or "Create a passkey for example.com"), says to plug in your security key and touch it, and warns that Skiff can't use passkeys saved in iCloud or on your phone, so only security keys work. Cancel, Escape or closing the window rejects the page's request with the `NotAllowedError` a timeout gives and stops the key waiting. The window closes by itself when the request finishes (it worked, the page aborted it, it timed out or failed), when the page navigates away or when the tab closes. Autofill style requests (`mediation: 'conditional'`) get no window. The log keeps only the host, the kind of request and how long it took.
+
 Read the [component and user guide](docs/components.html) for workflows, exact API examples and limitations.
 
 ## Run

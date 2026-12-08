@@ -1,0 +1,25 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Passkey</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f4f1; --ink: #1d1b19; --muted: #6b6661; --line: #cfc9c2; --field: #fff; --accent: #2f6fed; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #242220; --ink: #f1eeea; --muted: #a39d96; --line: #4a4642; --field: #1a1918; --accent: #5b92ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, sans-serif; user-select: none; }
+  h1 { margin: 0 0 8px; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+  p { margin: 0 0 10px; color: var(--muted); overflow-wrap: anywhere; }
+  .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  button { padding: 5px 14px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+</style>
+<h1 id="title"></h1>
+<p>Plug in your security key and touch it.</p>
+<p>Skiff can't use passkeys saved in iCloud or on your phone. Cancel to pick another way to sign in.</p>
+<div class="row"><button type="button" id="cancel" autofocus>Cancel</button></div>
+<script>
+  const q = new URLSearchParams(location.search)
+  const cancel = () => window.passkey.cancel()
+  document.getElementById('title').textContent = q.get('kind') === 'create' ? 'Create a passkey for ' + q.get('host') : 'Sign in to ' + q.get('host') + ' with a passkey'
+  document.getElementById('cancel').addEventListener('click', cancel)
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') cancel() })
+</script>

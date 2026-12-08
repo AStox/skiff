@@ -1,8 +1,9 @@
 'use strict'
 // Runs in every browser-page frame with no exposed browser API. HTTP(S) frames
-// report draft/media safety; their main frame also owns link peek and the
-// existing swipe gesture below.
-const { ipcRenderer, webFrame } = require('electron')
+// report draft/media safety and have WebAuthn requests wrapped so the host can
+// show a Cancel popup; their main frame also owns link peek and the existing
+// swipe gesture below.
+const { contextBridge, ipcRenderer, webFrame } = require('electron')
 
 // Errors the page itself raises, for the main-process log; capped so a looping page stays cheap.
 {
@@ -239,4 +240,47 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
     askHistory()
   })
   addEventListener('pagehide', () => swipe?.bubble?.remove())
+}
+
+// Electron shows no authenticator window, so a WebAuthn request would wait silently for its timeout. The page world's
+// get/create are wrapped (a Proxy, so name and length stay) to ask the host for a popup (src/passkey.js) whose Cancel
+// aborts the request. Conditional (autofill) and publicKey-less calls go straight through. Keep this last: a throw here ends the file.
+if (/^https?:$/.test(location.protocol)) {
+  const cancels = new Map()
+  const stop = (id) => { if (cancels.delete(id)) ipcRenderer.send('passkey:end', id) }
+  ipcRenderer.on('passkey:abort', (_event, id) => cancels.get(id)?.())
+  addEventListener('pagehide', () => { for (const id of cancels.keys()) stop(id) })
+  contextBridge.executeInMainWorld({
+    func: (begin, end) => {
+      if (typeof CredentialsContainer === 'undefined') return
+      const message = 'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.'
+      let seq = 0
+      for (const kind of ['get', 'create']) {
+        const scan = (options) => {
+          try {
+            const publicKey = options?.publicKey
+            const signal = options?.signal
+            if (!publicKey || options.mediation === 'conditional' || (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) return
+            const rp = kind === 'get' ? publicKey.rpId : publicKey.rp?.id
+            return { rpId: typeof rp === 'string' ? rp : '', signal }
+          } catch {}
+        }
+        CredentialsContainer.prototype[kind] = new Proxy(CredentialsContainer.prototype[kind], {
+          apply(target, self, args) {
+            const plan = scan(args[0])
+            if (!plan) return Reflect.apply(target, self, args)
+            const id = ++seq
+            const abort = new AbortController()
+            const merged = Object.create(args[0], { signal: { value: AbortSignal.any(plan.signal ? [abort.signal, plan.signal] : [abort.signal]) } })
+            let refused
+            begin(id, kind, plan.rpId, () => { refused = new DOMException(message, 'NotAllowedError'); abort.abort(refused) })
+            let promise
+            try { promise = Reflect.apply(target, self, [merged]) } catch (error) { end(id); throw error }
+            return promise.then((value) => { end(id); return value }, (error) => { end(id); throw refused || error })
+          }
+        })
+      }
+    },
+    args: [(id, kind, rpId, cancel) => { cancels.set(id, cancel); ipcRenderer.send('passkey:begin', { id, kind, rpId }) }, stop]
+  })
 }
