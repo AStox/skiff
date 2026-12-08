@@ -188,6 +188,7 @@ test('a hidden window is not raised with its group', () => {
 
 test('free mode stacks as before: only the raised window comes forward', () => {
   const { s, tabs: [a] } = desk(1)
+  S.setSettings(s, { tabLayout: 'free' })
   const b = open(s, a)
   const x = S.createTab(s, { url: 'https://other.example/' }, 1)
   S.activateTab(s, { id: a.id }, 2)
@@ -242,16 +243,110 @@ test('without a desk window there is nothing to arrange', () => {
   assert.deepEqual(rects(s, tabs), tabs.map((t) => [t.desk.x, t.desk.y, t.desk.width, t.desk.height]))
 })
 
-test('tabLayout is a validated setting that defaults to free', () => {
+test('tabLayout is a validated setting that defaults to dolls', () => {
   const s = S.load()
-  assert.equal(s.settings.tabLayout, 'free')
-  S.setSettings(s, { tabLayout: 'full' })
-  assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).settings.tabLayout, 'full')
+  assert.equal(s.settings.tabLayout, 'dolls')
+  for (const mode of ['free', 'full', 'nest', 'dolls']) {
+    S.setSettings(s, { tabLayout: mode })
+    assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).settings.tabLayout, mode)
+  }
   for (const gone of ['spiral', 'sections', 'split', 'grid', 'main-stack', 'cascade', 'masonry']) {
     assert.throws(() => S.setSettings(s, { tabLayout: gone }), { code: 'bad_params' })
-    assert.equal(S.load({ settings: { tabLayout: gone } }).settings.tabLayout, 'free')
+    assert.equal(S.load({ settings: { tabLayout: gone } }).settings.tabLayout, 'dolls')
   }
   assert.throws(() => S.setSettings(s, { tabLayout: 3 }), { code: 'bad_params' })
+})
+
+// The trail SKF-88 > BaseWindow > WebContentsView, a second link from SKF-88, and Inbox on its own, on a 1440x900 desk with no ear room.
+const trail = () => {
+  const s = Object.assign(S.load(), { deskSize: { width: 1440, height: 900 }, deskTop: 0 })
+  let now = 1
+  const tab = (name, parent) => S.createTab(s, { url: `https://${name}.example/`, parentId: parent?.id }, now++)
+  const inbox = tab('inbox')
+  const page = tab('page')
+  const link = tab('link', page)
+  const deep = tab('deep', link)
+  const other = tab('other', page)
+  S.activateTab(s, { id: deep.id }, now++)
+  return { s, inbox, page, link, deep, other, at: (t, mode) => S.arrange(s, mode)[t.id], bump: () => now++ }
+}
+const box = (r) => [r.x, r.y, r.width, r.height]
+const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
+const area = { x: 8, y: 8, width: 1424, height: 884 }
+
+test('nest: a window and the ones opened from it share its place, each inside its own rim, and nothing overlaps', () => {
+  const { s, inbox, page, link, deep, other, at } = trail()
+  const r = S.arrange(s, 'nest')
+  assert.deepEqual(box(r[inbox.id]), box(area))
+  assert.equal(r[inbox.id].group, undefined)
+  const group = [page, link, deep, other].map((t) => r[t.id])
+  assert.ok(group.every((g) => g.group === page.id && g.nested && g.tiled && !g.covered))
+  assert.deepEqual(group.map((g) => g.depth), [0, 1, 2, 1])
+  assert.equal(r[page.id].rim, undefined)
+  for (const t of [link, deep, other]) assert.ok(inside(at(t, 'nest'), at(t, 'nest').rim), 'a page lies inside its rim')
+  assert.ok(inside(r[deep.id].rim, r[link.id].rim), 'a child of a child lies inside its parent\'s rim')
+  for (const [i, a] of group.entries()) for (const b of group.slice(i + 1)) assert.ok(!meets(box(a), box(b)), 'pages never overlap')
+  assert.ok(group.every((g) => inside(g, area)))
+  // Parents are drawn before what they hold.
+  assert.ok(r[page.id].rank < r[link.id].rank && r[link.id].rank < r[deep.id].rank)
+  // Switching moves nothing.
+  S.activateTab(s, { id: page.id }, 99)
+  assert.deepEqual(S.arrange(s, 'nest'), r)
+})
+
+test('nest: past the smallest window the newest lie hidden under the one that opened them, never the one in use', () => {
+  const { s, page, link, deep, bump } = trail()
+  const extra = Array.from({ length: 12 }, (_, i) => S.createTab(s, { url: `https://x${i}.example/`, parentId: page.id, activate: false }, bump()))
+  S.activateTab(s, { id: deep.id }, bump())
+  const r = S.arrange(s, 'nest')
+  const covered = extra.filter((t) => r[t.id].covered)
+  assert.ok(covered.length > 0)
+  assert.ok(!r[link.id].covered && !r[deep.id].covered)
+  const open = Object.values(r).filter((g) => g.group === page.id && !g.covered)
+  assert.ok(open.every((g) => g.width >= 120 && g.height >= 90))
+  for (const t of covered) {
+    assert.deepEqual(box(r[t.id]), box(r[page.id]), 'hidden under its page')
+    assert.ok(r[t.id].rank < r[page.id].rank)
+  }
+})
+
+test('dolls: each window on the trail sits inside its parent, set in from the top and left, the one in use deepest and in front', () => {
+  const { s, inbox, page, link, deep, other, at } = trail()
+  const r = S.arrange(s, 'dolls')
+  assert.deepEqual(box(r[inbox.id]), box(area))
+  assert.deepEqual(box(r[page.id]), box(area))
+  assert.ok(!r[page.id].tiled && !r[page.id].rim)
+  assert.ok(inside(r[link.id].rim, r[page.id]) && r[link.id].rim.x > r[page.id].x && r[link.id].rim.y > r[page.id].y)
+  assert.ok(inside(r[deep.id].rim, r[link.id]) && r[deep.id].rim.x > r[link.id].x)
+  assert.deepEqual([r[page.id].depth, r[link.id].depth, r[deep.id].depth], [0, 1, 2])
+  // The parent's top and left edges stay in view round its child, the nearer parent's more.
+  assert.ok(r[deep.id].rim.x - r[link.id].x > r[link.id].rim.x - r[page.id].x)
+  // The other link from the page stands behind the first, its top edge showing above it.
+  assert.ok(r[other.id].rim.y < r[link.id].rim.y && r[other.id].rank < r[link.id].rank && !r[other.id].covered)
+  assert.ok(r[page.id].rank < r[other.id].rank && r[link.id].rank < r[deep.id].rank)
+  // Clicking the page brings it back whole, with the child it last showed tucked into its corner.
+  S.activateTab(s, { id: page.id }, 99)
+  const back = S.arrange(s, 'dolls')
+  assert.deepEqual(box(back[page.id]), box(area))
+  assert.ok(back[link.id].rim.x + back[link.id].rim.width === area.x + area.width - 16 && back[link.id].rim.width < area.width / 2)
+  assert.ok(back[deep.id].covered && back[deep.id].rank < back[page.id].rank)
+  assert.deepEqual(box(back[deep.id]), box(back[page.id]), 'a hidden window lies under the one in use')
+  assert.ok(!back[other.id].covered && back[other.id].rim.y < back[link.id].rim.y)
+  assert.equal(at(link, 'free').width, link.desk.width)
+})
+
+test('dolls: from four levels up a parent is only its rim, so a trail of any depth leaves the window in use most of the desk', () => {
+  const { s, deep, bump } = trail()
+  let t = deep
+  for (let i = 0; i < 12; i++) t = S.createTab(s, { url: `https://d${i}.example/`, parentId: t.id }, bump())
+  const r = S.arrange(s, 'dolls')
+  assert.ok(r[t.id].width > area.width * 0.6 && r[t.id].height > area.height * 0.55)
+  const group = Object.values(r).filter((g) => g.group)
+  const far = group.filter((g) => g.covered && g.rim)
+  // page, link, deep and twelve more: all but the last four are far, and the page itself has no rim.
+  assert.equal(far.length, 15 - 4 - 1)
+  assert.ok(far.every((g) => inside(g, r[t.id])), 'a far parent\'s page lies under the window in use')
+  assert.ok(group.every((g) => inside(g.rim || g, area)))
 })
 
 test('buoyOrientation is a validated setting that defaults to horizontal', () => {

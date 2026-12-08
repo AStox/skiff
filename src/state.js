@@ -1193,7 +1193,7 @@ function splitGroup(s, tab) {
 }
 
 function front(s, tab) {
-  const rest = s.settings.tabLayout === 'full' ? splitGroup(s, tab).filter((t) => t !== tab).sort(byZ) : []
+  const rest = s.settings.tabLayout !== 'free' ? splitGroup(s, tab).filter((t) => t !== tab).sort(byZ) : []
   let z = Math.max(0, ...deskTabs(s, tab.spaceId).filter((t) => t !== tab && !rest.includes(t)).map((t) => t.desk.z))
   for (const t of [...rest, tab]) t.desk.z = ++z
 }
@@ -1273,6 +1273,7 @@ function tileDesk(s, p) {
 const SEAM = 1
 
 // Rect of every shown window of the active space by tab id, as the desk draws it in this layout mode; free is each window's own rect.
+// Full, Nest and Dolls: a window with no shown parent and no window opened from it takes the whole desk area inside its margin, like a browser tab. Nest and Dolls are nestedLayout below.
 // Full: a window with no shown parent takes the whole desk area inside its margin. Its first child halves its cell along the longer side and the parent keeps the first half for good;
 // each later child halves the cell of the child before it, so the windows opened from one page share the other half.
 // A window's frame inset is taken from the top of its cell. `tiled` marks a window that shares the area, so its frame goes under every page.
@@ -1280,9 +1281,10 @@ function arrange(s, mode) {
   const shown = new Set(shownTabs(s))
   const tabs = s.tabs.filter((t) => shown.has(t) && t.desk)
   const rects = Object.fromEntries(tabs.map((t) => [t.id, { x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height }]))
-  if (mode !== 'full' || !s.deskSize || !tabs.length) return rects
+  if (!['full', 'nest', 'dolls'].includes(mode) || !s.deskSize || !tabs.length) return rects
   const { width: W, height: H, top: T } = deskOf(s)
   const area = { x: MARGIN, y: MARGIN, w: Math.round(W - 2 * MARGIN), h: Math.round(H - 2 * MARGIN) }
+  if (mode !== 'full') return nestedLayout(s, mode, tabs, rects, area, T)
   const fits = (c) => c.w >= 240 && c.h - T >= 160
   const halve = (cell) => {
     const across = cell.w >= cell.h
@@ -1311,6 +1313,168 @@ function arrange(s, mode) {
   }
   const ids = new Set(tabs.map((t) => t.id))
   for (const tab of tabs.filter((t) => !ids.has(deskParentOf(t)))) place(tab, area)
+  return rects
+}
+
+// Nest and Dolls: the windows opened from a page live inside its window. A window that holds others is drawn with a rim round it, a shade deeper for each level, so who opened what is the shape itself.
+const PAD = 6
+const NEST_GAP = 6
+// The smallest window a Nest shares its place down to; past that the newest windows lie hidden under the ones shown.
+const NEST_W = 150
+const NEST_H = 104
+// Dolls: how far each child is set into its parent, as shares of the desk spread over the levels (nearer parents get more); from FAR levels up a parent is only its rim.
+const DOLL_X = 0.3
+const DOLL_Y = 0.24
+const FAR = 4
+// The other windows opened from the same page stand behind the one shown, each this much of its top edge in view, at most PEEKS of them.
+const PEEK = 7
+const PEEKS = 3
+
+// Lengths summing to len, in proportion to weights, none under min.
+function allot(len, weights, min) {
+  const out = weights.map(() => 0)
+  let free = weights.map((_, i) => i)
+  let rest = len
+  while (free.length) {
+    const sum = free.reduce((n, i) => n + weights[i], 0)
+    const low = free.filter((i) => (rest * weights[i]) / sum < min)
+    if (!low.length) { for (const i of free) out[i] = (rest * weights[i]) / sum; break }
+    for (const i of low) { out[i] = min; rest -= min }
+    free = free.filter((i) => !low.includes(i))
+  }
+  const whole = out.map(Math.floor)
+  whole[whole.length - 1] += len - whole.reduce((a, b) => a + b, 0)
+  return whole
+}
+
+// Fills rects for both nested modes. Each window of a group (a page and every window under it) gets: group (its page's id) and rank, its order back to front within the group;
+// depth; nested; rim, the rect its frame fills when a rim is drawn round it; covered, for a window that lies hidden under the one in front of it.
+// Nest: a window takes the start of its place along the longer side and the windows opened from it share the rest, each inside a rim of its own; tiled, so frames go under every page.
+// Dolls: only the trail from the page to the window last used in the group is open, each child set into its parent from the top and left; that window holds the child it last showed in its corner.
+function nestedLayout(s, mode, tabs, rects, area, T) {
+  const ids = new Set(tabs.map((t) => t.id))
+  const kidsOf = (id) => tabs.filter((t) => deskParentOf(t) === id)
+  const under = (t) => kidsOf(t.id).flatMap((k) => [k, ...under(k)])
+  const shrink = (b, by) => ({ x: b.x + by, y: b.y + by, w: b.w - 2 * by, h: b.h - 2 * by })
+  const pageOf = (c) => ({ x: c.x, y: c.y + T, w: c.w, h: c.h - T })
+  const rectOf = (r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) })
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+  const activeId = s.activeTabBySpace[s.activeSpaceId]
+  let rank = 0
+  for (const root of tabs.filter((t) => !ids.has(deskParentOf(t)))) {
+    const members = [root, ...under(root)]
+    if (members.length === 1) {
+      rects[root.id] = rectOf(pageOf(area))
+      continue
+    }
+    const focus = members.find((t) => t.id === activeId) || members.reduce((a, b) => (b.lastActiveAt >= a.lastActiveAt ? b : a))
+    const path = []
+    for (let t = focus; t; t = t === root ? null : tabs.find((p) => p.id === deskParentOf(t))) path.unshift(t)
+    // Drawn back to front: hidden windows first, then the open ones in the order put.
+    const hidden = []
+    const open = []
+    const put = (t, page, extra) => open.push([t, { ...rectOf(page), depth: 0, ...extra }])
+    const hide = (list, extra) => { for (const t of list) hidden.push([t, extra]) }
+    if (mode === 'nest') {
+      const onPath = new Set(path)
+      const weight = (t) => 1 + under(t).length
+      const nest = (t, box, depth) => {
+        const inner = depth ? shrink(box, PAD) : box
+        const kids = kidsOf(t.id)
+        let page = inner
+        let room = null
+        if (kids.length) {
+          const across = inner.w >= inner.h * 1.15
+          const L = across ? inner.w : inner.h
+          const minPage = across ? 120 : 90 + T
+          const minRoom = across ? NEST_W : NEST_H + T
+          if ((across ? inner.h >= NEST_H + T : inner.w >= NEST_W) && L - NEST_GAP - minPage >= minRoom) {
+            const share = clamp(1 / (1 + kids.reduce((n, k) => n + weight(k), 0)), 0.22, 0.6)
+            const len = clamp(Math.round((L - NEST_GAP) * share), minPage, L - NEST_GAP - minRoom)
+            page = across ? { ...inner, w: len } : { ...inner, h: len }
+            room = across ? { x: inner.x + len + NEST_GAP, y: inner.y, w: inner.w - len - NEST_GAP, h: inner.h } : { x: inner.x, y: inner.y + len + NEST_GAP, w: inner.w, h: inner.h - len - NEST_GAP }
+          }
+        }
+        put(t, pageOf(page), { depth, ...(depth && { rim: rectOf(box) }) })
+        if (!room) return hide(under(t))
+        const down = room.h > room.w
+        const len = down ? room.h : room.w
+        const min = down ? NEST_H + T : NEST_W
+        let n = kids.length
+        while (n > 1 && n * min + (n - 1) * NEST_GAP > len) n--
+        let keep = kids.slice(0, n)
+        // The window on the way to the one in use is never the one left out.
+        const onWay = kids.find((k) => onPath.has(k))
+        if (onWay && !keep.includes(onWay)) keep = [...keep.slice(0, n - 1), onWay]
+        for (const k of kids) if (!keep.includes(k)) hide([k, ...under(k)])
+        const lens = allot(len - (keep.length - 1) * NEST_GAP, keep.map(weight), min)
+        let at = down ? room.y : room.x
+        keep.forEach((k, i) => {
+          nest(k, down ? { x: room.x, y: at, w: room.w, h: lens[i] } : { x: at, y: room.y, w: lens[i], h: room.h }, depth + 1)
+          at += lens[i] + NEST_GAP
+        })
+      }
+      nest(root, area, 0)
+    } else {
+      const k = path.length - 1
+      const share = (j) => 0.62 ** (j - 1)
+      let sum = 0
+      for (let j = 1; j <= Math.min(k, FAR - 1); j++) sum += share(j)
+      // Newest nearest; each one further back sits higher and narrower, so its top edge shows above the one in front.
+      const peek = (others, box, room, depth) => {
+        const n = Math.min(PEEKS, others.length, Math.floor(room / PEEK))
+        for (const o of others.slice(n)) hide([o, ...under(o)])
+        for (let j = n; j >= 1; j--) {
+          const o = others[j - 1]
+          const rim = { x: box.x + 12 * j, y: box.y - PEEK * j, w: box.w - 24 * j, h: box.h }
+          put(o, pageOf(shrink(rim, PAD)), { depth, rim: rectOf(rim) })
+          hide(under(o))
+        }
+      }
+      let box = area
+      path.forEach((t, i) => {
+        const inner = i ? shrink(box, PAD) : box
+        const page = pageOf(inner)
+        if (k - i >= FAR) hide([t], { depth: i, ...(i && { rim: rectOf(box) }) })
+        else put(t, page, { depth: i, ...(i && { rim: rectOf(box) }) })
+        if (i < k) {
+          const j = k - i
+          // A far parent is only its rim, so it costs no more than that.
+          const left = j >= FAR ? 0 : clamp(Math.round((area.w * DOLL_X * share(j)) / sum), 14, 170)
+          const top = j >= FAR ? 0 : clamp(Math.round((area.h * DOLL_Y * share(j)) / sum), 0, 120)
+          const next = { x: page.x + left, y: page.y + top, w: page.w - left, h: page.h - top }
+          peek(kidsOf(t.id).filter((c) => c !== path[i + 1]).reverse(), next, top, i + 1)
+          box = next
+          return
+        }
+        const kids = kidsOf(t.id)
+        if (!kids.length) return
+        if (page.w < 330 || page.h < 260 + T) return hide(under(t))
+        // The child whose branch was used last.
+        const used = (c) => Math.max(...[c, ...under(c)].map((x) => x.lastActiveAt))
+        const shownKid = kids.reduce((a, b) => (used(b) >= used(a) ? b : a))
+        const w = clamp(Math.round(page.w * 0.38), 240, page.w - 80)
+        const h = clamp(Math.round(page.h * 0.42), 160 + T, page.h - 70)
+        const tuck = { x: page.x + page.w - w - 16, y: page.y + page.h - h - 16, w, h }
+        peek(kids.filter((c) => c !== shownKid).reverse(), tuck, 40, i + 1)
+        put(shownKid, pageOf(shrink(tuck, PAD)), { depth: i + 1, rim: rectOf(tuck), tucked: true })
+        hide(under(shownKid))
+      })
+    }
+    // A hidden window lies under the one that hides it: its nearest open ancestor in Nest, the window in use in Dolls, which nothing covers.
+    const placed = new Map(open.map(([t, r]) => [t.id, r]))
+    const coverOf = (t) => {
+      if (mode === 'dolls') return placed.get(focus.id)
+      for (let p = t; p; p = tabs.find((x) => x.id === deskParentOf(p))) if (placed.has(p.id)) return placed.get(p.id)
+      return placed.get(root.id)
+    }
+    const tiled = mode === 'nest' ? { tiled: true } : {}
+    for (const [t, extra] of hidden) {
+      const { x, y, width, height } = coverOf(t)
+      rects[t.id] = { x, y, width, height, depth: 0, ...extra, covered: true, nested: true, group: root.id, rank: rank++, ...tiled }
+    }
+    for (const [t, r] of open) rects[t.id] = { ...r, nested: true, group: root.id, rank: rank++, ...tiled }
+  }
   return rects
 }
 

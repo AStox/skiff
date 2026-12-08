@@ -766,8 +766,14 @@ function deskLayout() {
   const radius = Math.round(10 * win.webContents.getZoomFactor())
   const f = frameInsets()
   const rects = S.arrange(state, state.settings.tabLayout)
+  // Nest and Dolls stack each group of windows in its own order, where the group's front window stands.
+  const groupOf = (t) => rects[t.id]?.group ?? t.id
+  const at = new Map(tabs.map((t, i) => [groupOf(t), i]))
+  tabs.sort((a, b) => at.get(groupOf(a)) - at.get(groupOf(b)) || (rects[a.id]?.rank ?? 0) - (rects[b.id]?.rank ?? 0))
   return tabs.map((t) => {
     const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
+    // A window with a rim round it has a frame exactly the rim's size, which draws the rim and takes its clicks.
+    if (r.rim && f) return { tab: t, bounds: toDip(r), tiled: Boolean(r.tiled), radius, frame: toDip(r.rim) }
     // An agent tab's frame is thicker and holds its conversation, so its page is smaller inside the same window.
     const a = f && S.agentInsets(t, r.width, state.settings.agentSide)
     const page = a ? { x: r.x + a.left, y: r.y + a.top, width: Math.max(120, r.width - a.left - a.right), height: Math.max(80, r.height - a.top - a.bottom) } : r

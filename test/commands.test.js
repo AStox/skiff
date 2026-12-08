@@ -277,7 +277,7 @@ test('settings catalog quick-panel entries carry values and action status, omit 
   const draw = (values = { autoArchiveHours: 5 }) => settings.present(settings.list({ quickPanel: true }), { values, actions })
   const [hours, layout, ears, direction, , , side, action] = draw()
   assert.equal(hours.value, 5)
-  assert.deepEqual([draw({})[0].value, layout.value, layout.enum[0], ears.value, direction.value, direction.enum[0], side.value, side.enum], [12, 'free', 'free', true, 'horizontal', 'horizontal', 'left', ['left', 'right']])
+  assert.deepEqual([draw({})[0].value, layout.value, layout.enum[0], ears.value, direction.value, direction.enum[0], side.value, side.enum], [12, 'dolls', 'free', true, 'horizontal', 'horizontal', 'left', ['left', 'right']])
   assert.deepEqual([action.type, action.title, action.actionLabel, action.status, action.available, 'value' in action], ['action', 'Default browser', 'Make Skiff your default browser', '', true, false])
   assert.deepEqual(draw().map((entry) => entry.id), ['autoArchiveHours', 'tabLayout', 'hideEars', 'buoyOrientation', 'buoyPerSpace', 'agentAutoArchive', 'agentSide', 'defaultBrowser'])
   const ran = await settings.run('defaultBrowser', actions)

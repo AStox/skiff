@@ -48,7 +48,7 @@ test('the Tab layout setting is free or full, full arranges without touching own
   await expect.poll(async () => (await views(skiff)).length).toBe(3)
   const own = Object.fromEntries((await tabs(skiff)).map((t) => [t.id, rectOf(t)]))
   const catalog = await skiff.rpc('settings.catalog', { quickPanel: true, owner: 'core' })
-  expect(catalog.find((entry) => entry.id === 'tabLayout')).toMatchObject({ value: 'free', title: 'Tab layout', enum: ['free', 'full'] })
+  expect(catalog.find((entry) => entry.id === 'tabLayout')).toMatchObject({ value: 'free', title: 'Tab layout', enum: ['free', 'full', 'nest', 'dolls'], default: 'dolls' })
   for (const gone of ['sections', 'split', 'grid', 'main-stack', 'spiral', 'cascade']) await expect(skiff.rpc('settings.set', { tabLayout: gone })).rejects.toThrow()
 
   await expect.poll(async () => JSON.stringify((await views(skiff)).map((v) => v.path).sort())).toBe(JSON.stringify(['/one', '/three', '/two']))

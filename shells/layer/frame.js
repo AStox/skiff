@@ -54,6 +54,21 @@ function fitEars() {
   drawGrips()
 }
 
+// In Nest and Dolls a window inside another has no grips (the layout places it) and, with a rim, a frame the rim's size: the rim fills it and the ring stands round the page inside.
+// A covered window, hidden under the one in front of it, draws nothing but its rim, if it has one.
+function fitNest(d) {
+  root.classList.toggle('nested', Boolean(d?.nested))
+  root.classList.toggle('rimmed', Boolean(d?.rim))
+  root.classList.toggle('covered', Boolean(d?.covered))
+  if (!d?.rim) return
+  root.style.setProperty('--nest-depth', String(d.depth || 0))
+  root.style.setProperty('--page-l', `${d.x - d.rim.x}px`)
+  root.style.setProperty('--page-t', `${d.y - d.rim.y}px`)
+  root.style.setProperty('--page-r', `${d.rim.x + d.rim.width - d.x - d.width}px`)
+  root.style.setProperty('--page-b', `${d.rim.y + d.rim.height - d.y - d.height}px`)
+  reportHit()
+}
+
 function render() {
   const w = mine()
   const tab = w?.tab || state?.tabs.find((t) => t.id === id)
@@ -63,6 +78,7 @@ function render() {
   paintSpace(state, tab.spaceId)
   document.documentElement.classList.toggle('active', Boolean(w?.active))
   document.documentElement.classList.toggle('tiled', Boolean(tab.desk?.tiled))
+  fitNest(tab.desk)
   const title = earTitle(tab)
   const host = earHost(tab)
   const key = JSON.stringify([title, tab.favicon, tab.url, agentNameOf(tab), tab.agentState])
@@ -183,7 +199,7 @@ drawGrips()
 addEventListener('resize', () => drawGrips())
 
 function reportHit() {
-  const hit = [...document.querySelectorAll('#ear, #offer, .rz, #agent:not([hidden])')].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height).map(({ x, y, width, height }) => ({ x, y, width, height }))
+  const hit = [...document.querySelectorAll('#ear, #offer, .rz, #agent:not([hidden]), #nest')].map((el) => el.getBoundingClientRect()).filter((r) => r.width && r.height).map(({ x, y, width, height }) => ({ x, y, width, height }))
   const key = JSON.stringify(hit)
   if (key === sentHit) return
   sentHit = key
@@ -603,6 +619,8 @@ document.addEventListener('wheel', pinchStep, { passive: false })
 document.addEventListener('wheel', earSwipe, { passive: false })
 $('ear').addEventListener('dblclick', (e) => { if (!e.target.closest('button')) toggleFill() })
 $('ear-hide').addEventListener('click', () => call('desk.hide', { id }))
+// A press on a rim goes to its window.
+$('nest').addEventListener('pointerdown', () => call('tabs.activate', { id }))
 $('ear-close').addEventListener('click', () => call('tabs.close', { id }))
 // Any press on the frame brings its window forward, as a press on its page does.
 document.addEventListener('pointerdown', (e) => {

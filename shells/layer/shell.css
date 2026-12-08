@@ -128,6 +128,13 @@ html.hide-ears :is(#ear, #offer) { display: none; }
 /* The edge a press would resize, 3px of the space colour just outside the page; all four while a pinch resizes. */
 #lit { position: fixed; inset: 27px 9px 9px; border: 3px solid transparent; border-radius: 14px; pointer-events: none; }
 html.hide-ears #lit { inset: 9px; }
+/* Nest and Dolls: a rim round a window inside another, a shade of the space colour deeper for each level; frame.js sets --page-* to where the page lies in it. */
+#nest { display: none; }
+html.frame.rimmed #nest { --nest-base: #fbfaf7; display: block; position: fixed; inset: 0; border-radius: 16px; background: color-mix(in srgb, var(--accent) calc(min(8% + 12% * var(--nest-depth, 1), 58%)), var(--nest-base)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 34%, transparent); }
+@media (prefers-color-scheme: dark) { html.frame.rimmed #nest { --nest-base: #1a1a18; } }
+html.frame.rimmed.nested #ring { inset: calc(var(--page-t) - 1px) calc(var(--page-r) - 1px) calc(var(--page-b) - 1px) calc(var(--page-l) - 1px); border-radius: 11px; }
+html.frame.nested :is(#grips, #lit, #ear, #offer) { display: none; }
+html.frame.covered #ring { display: none; }
 @media (prefers-reduced-motion: no-preference) { #lit { transition: border-color .12s ease; } }
 html[data-lit*='n'] #lit { border-top-color: var(--accent); }
 html[data-lit*='s'] #lit { border-bottom-color: var(--accent); }

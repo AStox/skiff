@@ -774,7 +774,7 @@ test('a save from before spaces shared the desk keeps other spaces\' unplaced wi
 })
 
 test('desk.hide keeps the tab, takes the default rect, and passes the active tab to the frontmost shown one', () => {
-  const s = S.load()
+  const s = S.load({ settings: { tabLayout: 'free' } })
   const rect = { x: 0, y: 0, width: 300, height: 200 }
   const a = S.createTab(s, { url: 'a.example' }, 1)
   const b = S.createTab(s, { url: 'b.example' }, 1)
@@ -896,7 +896,8 @@ test('load keeps valid desk rects and hidden flags and drops invalid ones', () =
   assert.equal(saved.deskSize, undefined)
 })
 
-const onDesk = (raw) => Object.assign(S.load(raw), { deskSize: { width: 1000, height: 800 }, deskTop: 30 })
+// Free, where a window's own rect is the one drawn.
+const onDesk = (raw = {}) => Object.assign(S.load({ ...raw, settings: { tabLayout: 'free', ...raw.settings } }), { deskSize: { width: 1000, height: 800 }, deskTop: 30 })
 
 test('desk layouts keep an 8px margin and gap and the frame top free, and desk.tile places a tab there', () => {
   const s = onDesk()
