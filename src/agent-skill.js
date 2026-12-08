@@ -87,7 +87,9 @@ function createAgentSkill({ home = os.homedir(), source = ROOT } = {}) {
     while (!fs.existsSync(existing)) existing = path.dirname(existing)
     const real = fs.realpathSync(existing)
     const root = fs.realpathSync(home)
-    if (real !== root && !real.startsWith(root + path.sep)) throw Object.assign(new Error(`${dir} is outside your home folder`), { code: 'bad_params' })
+    const nReal = process.platform === 'win32' ? real.toLowerCase() : real
+    const nRoot = process.platform === 'win32' ? root.toLowerCase() : root
+    if (nReal !== nRoot && !nReal.startsWith(nRoot + path.sep)) throw Object.assign(new Error(`${dir} is outside your home folder`), { code: 'bad_params' })
   }
 
   // Writes the bundled skill for a missing or outdated install; returns the status after, with written: whether this call changed the file.

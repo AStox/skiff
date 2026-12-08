@@ -4,7 +4,31 @@ const crypto = require('node:crypto')
 const settingsCatalog = require('./settings-catalog')
 
 const HOUR = 3600e3
+const ORDER_STEP = 1000
 const COLORS = ['#4f6bed', '#7c5ce0', '#d6336c', '#c2700e', '#2f9e5b', '#5f6b7a']
+
+function ensureOrder(items) {
+  if (items.some((x) => !Number.isFinite(x.order))) items.forEach((x, i) => { x.order = (i + 1) * ORDER_STEP })
+}
+
+function nextOrder(items) {
+  ensureOrder(items)
+  return items.reduce((max, x) => (x.order > max ? x.order : max), 0) + ORDER_STEP
+}
+
+function orderAt(items, index) {
+  const prev = items[index - 1]?.order
+  const next = items[index + 1]?.order
+  const hasPrev = index === 0 || Number.isFinite(prev)
+  const hasNext = index === items.length - 1 || Number.isFinite(next)
+  if (hasPrev && hasNext) {
+    if (items.length === 1) { items[0].order = ORDER_STEP; return }
+    if (index === 0) { items[0].order = next - ORDER_STEP; return }
+    if (index === items.length - 1) { items[index].order = prev + ORDER_STEP; return }
+    if (next - prev >= 1e-6) { items[index].order = (prev + next) / 2; return }
+  }
+  items.forEach((x, i) => { x.order = (i + 1) * ORDER_STEP })
+}
 const mac = process.platform === 'darwin'
 const SHORTCUTS = {
   'CmdOrCtrl+T': { method: 'ui.emit', params: { name: 'new-tab' } },
@@ -221,9 +245,11 @@ function load(raw = {}) {
   if (!s.spaces.length) s.spaces.push({ id: newId('s'), name: 'Home', color: COLORS[0] })
   for (const space of s.spaces) {
     if (space.background !== undefined) space.background = background(space.background) || null
+    if (space.order !== undefined && !Number.isFinite(space.order)) delete space.order
   }
   if (!findSpace(s, s.activeSpaceId)) s.activeSpaceId = s.spaces[0].id
   for (const tab of s.tabs) {
+    if (tab.order !== undefined && !Number.isFinite(tab.order)) delete tab.order
     if (!Number.isSafeInteger(tab.desktopId)) delete tab.desktopId
     for (const key of AGENT_RUNTIME) delete tab[key]
     const agent = typeof tab.agent === 'string' ? tab.agent.trim().slice(0, 40) : ''
@@ -392,7 +418,7 @@ function createFolder(s, p) {
   if (parent && parent.spaceId !== spaceId) throw bad('Parent folder must be in the same space')
   const label = folder(p.name)
   if (!label) throw bad('Folder name must not be empty')
-  const value = { id: newId('f'), name: label, spaceId, parentId: parent?.id || null, collapsed: false }
+  const value = { id: newId('f'), name: label, spaceId, parentId: parent?.id || null, collapsed: false, order: nextOrder(s.folders) }
   s.folders.push(value)
   return value
 }
@@ -440,7 +466,9 @@ function moveFolder(s, p) {
     s.folders.splice(s.folders.indexOf(value), 1)
     const peers = s.folders.filter((x) => x.spaceId === spaceId && x.parentId === value.parentId)
     const before = peers[p.index]
-    s.folders.splice(before ? s.folders.indexOf(before) : s.folders.length, 0, value)
+    const insertAt = before ? s.folders.indexOf(before) : s.folders.length
+    s.folders.splice(insertAt, 0, value)
+    orderAt(s.folders, insertAt)
     // Lists place populated folders at their first tab, preserving legacy mixed pin order.
     const moving = s.tabs.filter((tab) => descendants.has(tab.folderId))
     const remaining = s.tabs.filter((tab) => !descendants.has(tab.folderId))
@@ -459,6 +487,7 @@ function moveFolder(s, p) {
       const at = next ? positions.get(next.id).first : positions.get(previous.id).last + 1
       remaining.splice(at, 0, ...moving)
       s.tabs.splice(0, s.tabs.length, ...remaining)
+      s.tabs.forEach((x, i) => { x.order = (i + 1) * ORDER_STEP })
     }
   }
   refreshFolderLabels(s)
@@ -676,7 +705,7 @@ function loadOrganization(s, raw) {
   }
   for (const f of Array.isArray(raw.folders) ? raw.folders : []) {
     if (!isObject(f) || typeof f.id !== 'string' || !f.id || typeof f.name !== 'string' || !f.name || !findSpace(s, f.spaceId) || s.folders.some((x) => x.id === f.id)) continue
-    s.folders.push({ id: f.id, name: f.name, spaceId: f.spaceId, parentId: typeof f.parentId === 'string' ? f.parentId : null, collapsed: f.collapsed === true, ...(f.arcSourceId && { arcSourceId: f.arcSourceId }) })
+    s.folders.push({ id: f.id, name: f.name, spaceId: f.spaceId, parentId: typeof f.parentId === 'string' ? f.parentId : null, collapsed: f.collapsed === true, ...(Number.isFinite(f.order) && { order: f.order }), ...(f.arcSourceId && { arcSourceId: f.arcSourceId }) })
   }
   for (const f of s.folders) {
     const seen = new Set([f.id])
@@ -722,7 +751,7 @@ function delta(value) {
 }
 
 function createSpace(s, p) {
-  const space = { id: newId('s'), name: name(p.name), color: p.color === undefined ? COLORS[s.spaces.length % COLORS.length] : color(p.color) }
+  const space = { id: newId('s'), name: name(p.name), color: p.color === undefined ? COLORS[s.spaces.length % COLORS.length] : color(p.color), order: nextOrder(s.spaces.filter((x) => !x.incognito)) }
   const profile = p.profileId === undefined ? s.profiles.find((x) => x.partition === 'persist:main') : getProfile(s, p.profileId)
   if (profile) Object.assign(space, { profileId: profile.id, sessionPartition: profile.partition })
   s.spaces.push(space)
@@ -746,6 +775,10 @@ function moveSpace(s, p) {
   const index = Math.max(0, Math.min(s.spaces.length - 1, p.index))
   s.spaces.splice(s.spaces.indexOf(space), 1)
   s.spaces.splice(index, 0, space)
+  if (!space.incognito) {
+    const normal = s.spaces.filter((x) => !x.incognito)
+    orderAt(normal, normal.indexOf(space))
+  }
   return space
 }
 
@@ -851,7 +884,7 @@ function createTab(s, p, now, chat) {
   const profile = p.profileId === undefined ? s.profiles.find((x) => x.id === space.profileId) : getProfile(s, p.profileId)
   if (space.incognito && p.profileId !== undefined) throw bad('Incognito tabs cannot use persistent profiles')
   const partition = p.profileId !== undefined ? profile.partition : space.sessionPartition || profile?.partition || 'persist:main'
-  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
+  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
   if (parent && parent.spaceId === spaceId && isPlain(parent)) tab.parentId = parent.id
   s.tabs.push(tab)
   if (s.deskSize) {
@@ -937,6 +970,7 @@ function moveTab(s, p, now) {
   const before = p.index === undefined ? undefined : peers[p.index]
   const at = before ? s.tabs.indexOf(before) : peers.length ? s.tabs.indexOf(peers.at(-1)) + 1 : s.tabs.length
   s.tabs.splice(at, 0, tab)
+  orderAt(s.tabs, at)
   tab.lastActiveAt = now
   return tab.userPeek ? promotePeek(s, { id: tab.id }, now) : tab
 }
@@ -1606,7 +1640,7 @@ function restore(s, p, now) {
   if (!entry) throw err('not_found', p.id === undefined ? 'The archive is empty' : `No archived tab ${p.id}`)
   s.archive.splice(i, 1)
   const spaceId = findSpace(s, entry.spaceId) ? entry.spaceId : normalSpace(s).id
-  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), ...((entry.browserIdentity === null || validTabIdentity(entry.browserIdentity)) && { browserIdentity: entry.browserIdentity }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat ? 'active' : 'progress', lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
+  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), ...((entry.browserIdentity === null || validTabIdentity(entry.browserIdentity)) && { browserIdentity: entry.browserIdentity }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat ? 'active' : 'progress', order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
   s.tabs.push(tab)
   if (s.deskSize) tab.desk = { ...newDesk(s, tab), z: 0 }
   return activateTab(s, { id: tab.id }, now)
@@ -1777,8 +1811,11 @@ function setSettings(s, p) {
   return Object.assign(s.settings, next)
 }
 
+const hiddenDesk = (s, tab) => (s.deskSize ? { ...defaultDesk(s, tab), z: 0, hidden: true } : undefined)
+
 module.exports = {
   INCOGNITO_PARTITION, CODES, SITE_IDENTITY, siteIdentity, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
+  background, hiddenDesk,
   createSpace, updateSpace, moveSpace, removeSpace, activateSpace, cycleSpace, openIncognito,
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,

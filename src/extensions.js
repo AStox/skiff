@@ -27,6 +27,17 @@ const ACK_CAP = 300
 const CRASH_WINDOW = 120e3
 const CRASH_LIMIT = 5
 
+async function extractZip(source, dest, { platform = process.platform, run } = {}) {
+  const exec = run || ((file, args) => new Promise((resolve, reject) => execFile(file, args, { windowsHide: true }, (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(stdout)))))
+  if (platform === 'win32') {
+    try { await exec('tar', ['-xf', source, '-C', dest]); return } catch {}
+    const script = `Expand-Archive -LiteralPath '${source.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`
+    await exec('powershell', ['-NoProfile', '-Command', script])
+    return
+  }
+  await exec('unzip', ['-q', '-o', source, '-d', dest])
+}
+
 function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const dir = path.join(dataDir, 'extensions')
   const preload = path.join(__dirname, 'preload-extension.js')
@@ -461,7 +472,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
 
   const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'extension'
-  const run = (file, args) => new Promise((resolve, reject) => execFile(file, args, (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(stdout))))
+  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
   const findManifest = (root) => {
     if (fs.existsSync(path.join(root, 'manifest.json'))) return root
     const inner = fs.readdirSync(root).map((name) => path.join(root, name)).filter((p) => fs.statSync(p).isDirectory() && fs.existsSync(path.join(p, 'manifest.json')))
@@ -482,7 +493,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       if (stat.isFile()) {
         if (!/\.zip$/i.test(source)) throw err('bad_params', 'A file must be a .zip of an unpacked extension')
         scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-extension-'))
-        await run('unzip', ['-q', '-o', source, '-d', scratch])
+        await extractZip(source, scratch)
         unpacked = findManifest(scratch)
       } else unpacked = findManifest(source)
       const manifest = manifestOf(unpacked)
@@ -538,7 +549,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     if (builtinOf(ext.name)) throw err('bad_params', `${ext.name} is built in`)
     log.info('remove extension', { id, name: ext.name })
     unload(ext.path)
-    if (ext.path.startsWith(dir + path.sep)) fs.rmSync(ext.path, { recursive: true, force: true })
+    if (norm(ext.path).startsWith(norm(dir) + path.sep)) fs.rmSync(ext.path, { recursive: true, force: true })
     listChanged()
     return null
   }
@@ -763,4 +774,4 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, movePopup, watchTab, activated, windowFocus, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
 }
 
-module.exports = { createExtensions }
+module.exports = { createExtensions, extractZip }

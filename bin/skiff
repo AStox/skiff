@@ -4,17 +4,56 @@ const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
 
-const dataDir = process.env.SKIFF_DATA || path.join(os.homedir(), process.platform === 'darwin' ? 'Library/Application Support/Skiff' : '.config/Skiff')
+const appData = process.platform === 'darwin'
+  ? path.join(os.homedir(), 'Library/Application Support')
+  : process.platform === 'win32'
+    ? (process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'))
+    : (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'))
+const dataDir = process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(appData, 'Skiff')
 
 function fail(message) {
   console.error(message)
   process.exit(1)
 }
 
+async function runSyncServer(argv) {
+  const { createSyncServer, DEFAULT_PORT } = require('../src/sync-server')
+  let dir = path.join(dataDir, 'sync-server')
+  let host = '0.0.0.0'
+  let port = DEFAULT_PORT
+  let allowRegistration = true
+  let publicUrl = ''
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i]
+    if (arg === '--help' || arg === '-h') {
+      console.log('usage: skiff sync-server [--port 4789] [--host 0.0.0.0] [--data <dir>] [--public-url <url>] [--no-register]')
+      return
+    }
+    if (arg === '--port') port = Number(argv[++i])
+    else if (arg === '--host') host = argv[++i]
+    else if (arg === '--data') dir = path.resolve(argv[++i])
+    else if (arg === '--public-url') publicUrl = argv[++i]
+    else if (arg === '--no-register') allowRegistration = false
+    else fail(`Unknown option: ${arg}`)
+  }
+  const srv = createSyncServer({ dir })
+  const status = await srv.enable({ host, port, allowRegistration, publicUrl })
+  console.log(`Skiff sync server listening on ${status.host}:${status.actualPort}`)
+  for (const addr of status.addresses) console.log(`  ${addr}`)
+  const shutdown = async () => {
+    await srv.stop()
+    process.exit(0)
+  }
+  process.on('SIGINT', shutdown)
+  process.on('SIGTERM', shutdown)
+  await new Promise(() => {})
+}
+
 async function main() {
+  if (process.argv[2] === 'sync-server') return runSyncServer(process.argv.slice(3))
   let [method, json] = process.argv.slice(2)
   if (!method || method === '--help') {
-    console.log('usage: skiff <method> [json-params]\n       skiff events\n       skiff source [role]\n       skiff customize [role]\n       skiff safe-mode\n       skiff commands.list\n\nUse components.list/inspect/create/check/stage/apply/revert/bind/preview and components.source.read/write for local source workflows. Applying executable components requires native confirmation.')
+    console.log('usage: skiff <method> [json-params]\n       skiff events\n       skiff sync-server [--port 4789] [--host 0.0.0.0] [--data <dir>] [--no-register]\n       skiff source [role]\n       skiff customize [role]\n       skiff safe-mode\n       skiff commands.list\n\nUse components.list/inspect/create/check/stage/apply/revert/bind/preview and components.source.read/write for local source workflows. Applying executable components requires native confirmation.')
     return
   }
   if (method === 'source' || method === 'customize') {

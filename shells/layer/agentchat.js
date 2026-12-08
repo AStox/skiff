@@ -384,7 +384,7 @@
     el.className = `composer-hint${noteError ? ' error' : ''}`
     if (note) return el.replaceChildren(note)
     const running = convo?.running
-    el.replaceChildren(...[[running ? '↵' : '↵', running ? 'steer now' : 'send'], ['⌥↵', 'queue'], ['/', 'commands'], ['@', 'files']].map(([k, v]) => h('span', {}, h('b', {}, k), ` ${v}`)))
+    el.replaceChildren(...[[running ? '↵' : '↵', running ? 'steer now' : 'send'], [navigator.platform.includes('Mac') ? '⌥↵' : 'Alt+↵', 'queue'], ['/', 'commands'], ['@', 'files']].map(([k, v]) => h('span', {}, h('b', {}, k), ` ${v}`)))
   }
 
   /* ---------- menus ---------- */

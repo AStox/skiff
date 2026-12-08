@@ -13,7 +13,12 @@ const NAME = /^[a-zA-Z][a-zA-Z0-9_.-]*$/
 const own = (object, key) => Object.prototype.hasOwnProperty.call(object, key)
 const clone = (value) => value === undefined ? null : JSON.parse(JSON.stringify(value))
 const fail = (message, code = 'component_error') => Object.assign(new Error(message), { code })
-const inside = (root, file) => file === root || file.startsWith(root + path.sep)
+const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+const inside = (root, file) => {
+  const r = norm(root)
+  const f = norm(file)
+  return f === r || f.startsWith(r.endsWith(path.sep) ? r : r + path.sep)
+}
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 function atomic(file, value) {
   fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -647,7 +652,7 @@ function createComponents({ dir, bundledRoot, legacyShellDir, registry, call, st
   }
   const stockRevision = (stock) => crypto.createHash('sha256').update(revision(stock.root)).update(JSON.stringify(stock.manifest)).digest('hex')
   // Bundled sources are identified by where they sit in the app, not by absolute path.
-  const stockKey = (stock) => bundledRoot ? path.relative(hostRoot(bundledRoot), stock.root) : stock.root
+  const stockKey = (stock) => bundledRoot ? path.relative(hostRoot(bundledRoot), stock.root).split(path.sep).join('/') : stock.root
   const copyManifest = (source, from, id) => ({ ...source, id, commands: Object.fromEntries(Object.entries(source.commands || {}).map(([key, command]) => [key, command.replace(from + '.', id + '.')])) })
   function untouched(id, item) {
     try { return [sourcePath(id), item.active && revisionPath(id, item.active)].filter(Boolean).every((directory) => sourceHash(directory, manifestOf(directory)) === item.origin.sourceHash) }
@@ -924,7 +929,7 @@ function createComponents({ dir, bundledRoot, legacyShellDir, registry, call, st
   }
   function surface({ id, name }) { const result = selection(active.get(id), name); if (!result?.file) throw fail('Unknown active component surface'); return result }
   function ownerForFile(file) {
-    try { if (file.startsWith('file:')) file = fileURLToPath(file); file = path.resolve(file); for (const runtime of active.values()) if (runtime.live && runtime.grants.includes('ui') && inside(runtime.root, file)) { relative(runtime.root, path.relative(runtime.root, file)); return runtime.id } } catch {}
+    try { if (file.startsWith('file:')) file = fileURLToPath(file); file = path.resolve(file); for (const runtime of active.values()) if (runtime.live && runtime.grants.includes('ui') && inside(runtime.root, file)) { relative(runtime.root, path.relative(runtime.root, file).split(path.sep).join('/')); return runtime.id } } catch {}
     return null
   }
   function bridge(owner) { const runtime = active.get(owner); if (!runtime) throw fail('Component is not active'); return apiFor(runtime) }

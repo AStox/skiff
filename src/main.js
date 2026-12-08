@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer, powerMonitor } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -32,6 +32,7 @@ const { createPageFeatures } = require('./page-features')
 const { createAccess } = require('./access')
 const { createTranscripts } = require('./transcripts')
 const { createSync } = require('./sync')
+const { createSyncServer } = require('./sync-server')
 const D = require('./desktops')
 const { createHttpAuth } = require('./http-auth')
 const { createPasskey } = require('./passkey')
@@ -70,7 +71,8 @@ const registry = createRegistry({ changed: () => {
   commandNotice = true
   queueMicrotask(() => { commandNotice = false; if (state) pushAi('commands-changed', null) })
 } })
-let components, browserData, pageFeatures, access, transcripts, sync
+let components, browserData, pageFeatures, access, transcripts, sync, syncServer
+let applyingSync = false
 const toolSections = ['settings', 'history', 'downloads', 'profiles', 'folders', 'sites', 'sync', 'components', 'grants', 'transcripts', 'page', 'commands']
 let splitBounds = null
 let roleSpace = null
@@ -226,11 +228,24 @@ function loadState() {
   }
 }
 
+function renameWithRetry(from, to) {
+  const waits = process.platform === 'win32' ? [0, 10, 30, 60] : [0]
+  for (let i = 0; i < waits.length; i++) {
+    if (waits[i]) {
+      const end = Date.now() + waits[i]
+      while (Date.now() < end) {}
+    }
+    try { fs.renameSync(from, to); return } catch (error) {
+      if (i === waits.length - 1 || !['EPERM', 'EBUSY', 'EACCES'].includes(error.code)) throw error
+    }
+  }
+}
+
 function flush() {
   clearTimeout(saveTimer)
   saveTimer = null
   fs.writeFileSync(`${stateFile}.tmp`, JSON.stringify(S.persistable(state)))
-  fs.renameSync(`${stateFile}.tmp`, stateFile)
+  renameWithRetry(`${stateFile}.tmp`, stateFile)
 }
 
 function save() {
@@ -277,6 +292,7 @@ function changed() {
   if (installingShell) return
   syncView()
   pushState()
+  if (!applyingSync) sync?.notifyLocalChange()
   if (deskMode) warmTimer ??= setTimeout(prewarm, 500)
 }
 
@@ -284,6 +300,7 @@ function changed() {
 function changedSoon() {
   save()
   soonTimer ??= setTimeout(pushState, 16)
+  if (!applyingSync) sync?.notifyLocalChange()
 }
 
 function catchUpFrames() {
@@ -354,8 +371,12 @@ function floatWindow() {
     skipTaskbar: true, hiddenInMissionControl: true, acceptFirstMouse: true, roundedCorners: false, backgroundColor: '#00000000',
     ...(process.platform === 'darwin' ? { type: 'panel' } : {}), webPreferences: shellWebPreferences
   })
-  host.setAlwaysOnTop(true, 'floating')
-  host.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  host.setAlwaysOnTop(true, process.platform === 'win32' ? 'pop-up-menu' : 'floating')
+  if (process.platform === 'win32') {
+    try { host.setVisibleOnAllWorkspaces(true) } catch {}
+  } else {
+    host.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true })
+  }
   guardShell(host.webContents)
   host.on('blur', focusLeft)
   return host
@@ -1033,9 +1054,17 @@ function prewarm() {
   if (cold.length > 3) warmTimer = setTimeout(prewarm, 100)
 }
 
+const normFile = (file) => {
+  if (!file) return ''
+  const resolved = path.resolve(file)
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+const sameFile = (a, b) => Boolean(a && b && normFile(a) === normFile(b))
+
 function inDir(dir, url) {
   try {
-    return fileURLToPath(url).startsWith(dir + path.sep)
+    const base = normFile(dir)
+    return normFile(fileURLToPath(url)).startsWith(base.endsWith(path.sep) ? base : base + path.sep)
   } catch {
     return false
   }
@@ -1060,7 +1089,7 @@ function guardShell(wc) {
     if (['find', 'reader'].includes(name) && id && S.findTab(state, id)) call(`${name}.close`, { id }).catch(console.error)
   })
   wc.on('will-navigate', (e) => {
-    if (!trustedFiles.has(wc) || filePath(e.url) !== trustedFiles.get(wc).file) e.preventDefault()
+    if (!trustedFiles.has(wc) || !sameFile(filePath(e.url), trustedFiles.get(wc).file)) e.preventDefault()
   })
   wc.setWindowOpenHandler(() => ({ action: 'deny' }))
 }
@@ -1125,7 +1154,7 @@ async function replaceSurfaces({ roles = [], owner, action } = {}) {
   }
   const shellFile = roles.includes('shell') ? roleFile('shell', path.join(shellRoot(), 'index.html')) : null
   const shellSource = trustedFiles.get(win.webContents)
-  if (shellFile && shellSource && (shellSource.invalid || shellSource.file !== path.resolve(shellFile))) retiredOwners.add(shellSource.owner)
+  if (shellFile && shellSource && (shellSource.invalid || !sameFile(shellSource.file, shellFile))) retiredOwners.add(shellSource.owner)
   // A space switch can resolve to the same surface. Retire only a real source
   // transition, and never a replacement auxiliary created while its shell loads.
   const retiredAuxiliaries = new Map()
@@ -1133,7 +1162,7 @@ async function replaceSurfaces({ roles = [], owner, action } = {}) {
     const source = trustedFiles.get(overlay.host.webContents)
     if (!overlay.role && !overlay.component && retiredOwners.has(source?.owner)) retiredAuxiliaries.set(overlay, source)
   }
-  const loadChanged = (wc, file, options) => !trustedFiles.get(wc)?.invalid && trustedFiles.get(wc)?.file === path.resolve(file) ? Promise.resolve() : loadSurface(wc, file, options)
+  const loadChanged = (wc, file, options) => !trustedFiles.get(wc)?.invalid && sameFile(trustedFiles.get(wc)?.file, file) ? Promise.resolve() : loadSurface(wc, file, options)
   if (roles.includes('shell')) {
     watchShell()
     if (shellIsDesk() !== deskMode) {
@@ -1146,7 +1175,7 @@ async function replaceSurfaces({ roles = [], owner, action } = {}) {
     frameSpec = deskMode ? readFrame(manifest()) : null
     for (const [id, rec] of parked) {
       const source = trustedFiles.get(rec.win.webContents)
-      if (source?.invalid || source?.file !== path.resolve(shellFile) || retiredOwners.has(source.owner)) dropParked(id)
+      if (source?.invalid || !sameFile(source?.file, shellFile) || retiredOwners.has(source.owner)) dropParked(id)
     }
     await loadChanged(win.webContents, shellFile)
   }
@@ -1341,6 +1370,12 @@ function focusShell(o) {
   if (deskMode && !w.isFocused()) {
     raisedAt = Date.now()
     if (process.platform === 'darwin') app.focus({ steal: true })
+    else if (process.platform === 'win32' && w === win) {
+      w.setAlwaysOnTop(true)
+      w.show()
+      w.focus()
+      w.setAlwaysOnTop(false)
+    }
     w.focus()
   }
   (o?.host || win).webContents.focus()
@@ -1436,9 +1471,11 @@ function createWindow(near = state.window, { quiet = false } = {}) {
   laidOutSpace = laidOutPrivate = null
   shown = []
   attached = null
+  const winOpts = process.platform === 'win32' ? { autoHideMenuBar: true } : {}
   const w = win = new BrowserWindow(deskMode
-    ? { ...deskArea(near), show: !quiet, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, roundedCorners: false, backgroundColor: '#00000000', webPreferences: shellWebPreferences }
-    : { ...state.window, minWidth: 560, minHeight: 360, titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', webPreferences: shellWebPreferences })
+    ? { ...deskArea(near), ...winOpts, show: !quiet, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, roundedCorners: false, backgroundColor: '#00000000', webPreferences: shellWebPreferences }
+    : { ...state.window, ...winOpts, minWidth: 560, minHeight: 360, titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', webPreferences: shellWebPreferences })
+  if (deskMode && process.platform === 'win32') w.setMenuBarVisibility(false)
   ignoring = false
   guardShell(win.webContents)
   // Escape ends element full screen wherever the keyboard is, as the page's own would.
@@ -1820,13 +1857,17 @@ def('passwords.fill', '', 'Ask which saved account to fill on the active site; n
 
 const settingsActions = {
   defaultBrowser: {
-    // macOS shows its own confirmation; only the packaged app can register as the browser.
-    supported: () => app.isPackaged && process.platform === 'darwin',
+    // Only the packaged app can register as the browser.
+    supported: () => app.isPackaged && (process.platform === 'darwin' || process.platform === 'win32'),
     status: () => {
       const done = app.isDefaultProtocolClient('http') && app.isDefaultProtocolClient('https')
       return { text: done ? 'Skiff is your default browser.' : '', available: !done }
     },
-    run: () => { app.setAsDefaultProtocolClient('http'); app.setAsDefaultProtocolClient('https') }
+    run: () => {
+      app.setAsDefaultProtocolClient('http')
+      app.setAsDefaultProtocolClient('https')
+      if (process.platform === 'win32') shell.openExternal('ms-settings:defaultapps').catch(console.error)
+    }
   },
   update: {
     supported: () => Boolean(updates.state()),
@@ -1839,6 +1880,18 @@ const settingsActions = {
   revealLogs: {
     status: () => ({ text: logDir, available: true }),
     run: () => shell.openPath(logDir).then((failure) => { if (failure) throw new Error(failure) })
+  },
+  sync: {
+    status: () => {
+      const client = sync?.snapshot()
+      const srv = syncServer?.status()
+      if (srv?.running && client?.enabled) return { text: client.connected ? 'Hosting & synced' : 'Hosting · Reconnecting', available: true }
+      if (srv?.running) return { text: `Hosting on port ${srv.actualPort}`, available: true }
+      if (!client?.enabled) return { text: 'Off', available: true }
+      if (client.transport === 'server') return { text: client.connected ? `Connected (${client.username || 'signed in'})` : client.error || 'Reconnecting...', available: true }
+      return { text: client.locked ? 'Locked' : 'Enabled', available: true }
+    },
+    run: () => rpc('ui.openTools', { section: 'sync' })
   }
 }
 
@@ -1945,7 +1998,7 @@ def('ui.showOverlay', '{file, bounds?, name?, focus?, float?, hit?, under?}', 'S
   }
   const request = o.request = {}
   // The file loads before the view shows, so an event emitted right after reaches the loaded page.
-  const same = o.host.webContents.getURL() === pathToFileURL(file).href
+  const same = sameFile(filePath(o.host.webContents.getURL()), file)
   const loads = shellLoads
   o.role = role
   o.fallback = fallback
@@ -2022,6 +2075,12 @@ def('ui.raise', '', 'Bring the Skiff window in front of other apps and give the 
   if (!win.isFocused()) {
     raisedAt = Date.now()
     if (process.platform === 'darwin') app.focus({ steal: true })
+    else if (process.platform === 'win32') {
+      win.setAlwaysOnTop(true)
+      win.show()
+      win.focus()
+      win.setAlwaysOnTop(false)
+    }
     win.focus()
   }
   ;(attached || win).webContents.focus()
@@ -2512,8 +2571,8 @@ command('links.route', 'Resolve an external link profile', { url: string }, ['ur
 command('links.open', 'Open an external link in its routed profile', { url: string }, ['url'], (p) => openProfileTab(S.routeLink(state, p)))
 command('settings.catalog', 'Search core and owned component settings metadata; core entries carry their current value, action entries their status text and availability (unsupported actions are omitted); quickPanel: true lists what an interface draws in its quick Settings panel', { query: string, section: string, spaceId: string, owner: string, quickPanel: boolean, scope: { enum: ['global', 'space', 'tab', 'profile'] } }, [], async (p) => settingsCatalog.searchEntries([...settingsCatalog.present(settingsCatalog.list(), { values: state.settings, actions: settingsActions }), ...await registry.call('components.settings.list', { spaceId: p.spaceId })], p.query || '', p))
 command('settings.run', 'Run a settings action entry from settings.catalog (for example defaultBrowser) and return the refreshed entry', { id: string }, ['id'], (p) => settingsCatalog.run(p.id, settingsActions))
-command('updates.check', 'Check for a new Skiff version now; resolves with the update state (macOS packaged app only)', {}, [], () => updates.check())
-command('updates.install', 'Restart Skiff into a downloaded update: runs the normal shutdown cleanup and state flush once, then quits and relaunches (macOS packaged app only; refused unless state.update.status is ready)', {}, [], () => updates.install())
+command('updates.check', 'Check for a new Skiff version now; resolves with the update state (packaged app only)', {}, [], () => updates.check())
+command('updates.install', 'Restart Skiff into a downloaded update: runs the normal shutdown cleanup and state flush once, then quits and relaunches (packaged app only; refused unless state.update.status is ready)', {}, [], () => updates.install())
 command('logs.tail', 'Read the newest log lines as JSON lines, oldest first: lines (default 200, at most 5000), level (minimum: trace, debug, info, warn, error), scope (for example cmd, wc, tab, window, renderer, app, updates), grep (case-insensitive regex over the raw line), since (like 10m, 2h, 1d, or a date)', { lines: { type: 'integer' }, level: { enum: ['trace', 'debug', 'info', 'warn', 'error'] }, scope: string, grep: string, since: string }, [], async (p) => ({ path: log.current().path, lines: await log.current().tail(p) }))
 command('logs.path', 'Where the log files are: the folder, the current file and every existing file, newest first', {}, [], () => ({ dir: logDir, file: log.current().path, files: log.current().files() }))
 command('logs.mark', 'Write a MARK line with a note into the log, to bracket a repro', { note: string }, ['note'], (p) => { log.current().mark(p.note); return { ok: true } })
@@ -2623,11 +2682,17 @@ function dataEvent(name, payload) {
 }
 
 function syncChanged() {
-  for (const [id, view] of views) {
-    const tab = S.findTab(state, id)
-    if (tab && !tab.chat && /^https?:/.test(view.webContents.getURL()) && tab.url !== view.webContents.getURL()) loadTab(view.webContents, tab, tab.url).catch(console.error)
+  applyingSync = true
+  try {
+    for (const [id, view] of views) {
+      const tab = S.findTab(state, id)
+      if (tab && !tab.chat && /^https?:/.test(view.webContents.getURL()) && tab.url !== view.webContents.getURL()) loadTab(view.webContents, tab, tab.url).catch(console.error)
+    }
+    changed()
+    prefetchIcons()
+  } finally {
+    applyingSync = false
   }
-  changed()
 }
 
 function agentApi({ agent, chatId }) {
@@ -2824,10 +2889,11 @@ function buildMenu() {
     click: () => rpc(method, params)
   }))
   const mac = process.platform === 'darwin'
+  const updateItems = updateMenuItems()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(mac ? [{ label: 'Skiff', submenu: [
       { role: 'about' },
-      ...updateMenuItems(),
+      ...updateItems,
       { type: 'separator' },
       { role: 'services' },
       { type: 'separator' },
@@ -2836,7 +2902,10 @@ function buildMenu() {
       { role: 'unhide' },
       { type: 'separator' },
       { role: 'quit' }
-    ] }] : []),
+    ] }] : [{ label: 'Skiff', submenu: [
+      ...(updateItems.length ? [...updateItems.slice(1), { type: 'separator' }] : []),
+      { role: 'quit' }
+    ] }]),
     { role: 'editMenu' },
     // Page zoom owns CmdOrCtrl+0/+/-; these size the shell itself, by the step the zoom roles used.
     { label: 'View', submenu: [
@@ -2990,6 +3059,10 @@ async function start() {
   sync = createSync({ dir: path.join(dataDir, 'sync'), state: () => state, changed: syncChanged, safeStorage, emit: pushAi })
   sync.register(registry)
   await sync.start()
+  syncServer = createSyncServer({ dir: path.join(dataDir, 'sync-server'), emit: pushAi })
+  syncServer.register(registry)
+  await syncServer.start()
+  powerMonitor.on('resume', () => sync?.reconnect?.())
   components = createComponents({ dir: path.join(dataDir, 'components'), bundledRoot: path.join(__dirname, '..'), legacyShellDir: legacyShell, registry, call, state: () => state, changed, onReplace: replaceSurfaces, onSettingsChanged: (entry) => {
     for (const wc of [...shellContents(), ...chatContents()]) if (trustedFiles.get(wc)?.owner === entry.owner) sendEvent(wc, 'settings.changed', entry)
     notifyHostSettings(entry)
@@ -3028,7 +3101,7 @@ async function start() {
   ipcMain.handle('skiff:call', (e, method, params) => shellCaller.run(e.sender, shellCall, e, method, params))
   async function shellCall(e, method, params) {
     const source = trustedFiles.get(e.sender)
-    if (!win || !source || source.invalid || e.senderFrame?.parent || filePath(e.senderFrame?.url) !== source.file) return { ok: false, error: { code: 'forbidden', message: 'Only a current registered local surface may call' } }
+    if (!win || !source || source.invalid || e.senderFrame?.parent || !sameFile(filePath(e.senderFrame?.url), source.file)) return { ok: false, error: { code: 'forbidden', message: 'Only a current registered local surface may call' } }
     if (source.owner !== 'host') {
       try {
         if (components.ownerForFile(source.file) !== source.owner) throw S.err('forbidden', 'This surface generation has been replaced')
@@ -3074,6 +3147,7 @@ async function start() {
     swipedAt.set(e.sender, Date.now())
     rpc(`tabs.${way}`, { id })
   })
+  if (app.isPackaged && process.platform === 'win32') app.setAsDefaultProtocolClient('skiff')
   buildMenu()
   registerGlobalShortcuts()
   startApi()
@@ -3108,6 +3182,7 @@ const quitFlow = createQuit({
       () => pageFeatures?.stop(),
       () => access?.stop(),
       () => sync?.stop(),
+      () => syncServer?.stop(),
       () => components?.stop(),
       async () => {
         const previewsStopped = await Promise.allSettled([...previews.keys()].map(closePreview))
@@ -3123,7 +3198,7 @@ const quitFlow = createQuit({
 })
 
 const readyNotices = new Set()
-const supportedUpdates = app.isPackaged && process.platform === 'darwin' && !previewMode
+const supportedUpdates = app.isPackaged && (process.platform === 'darwin' || process.platform === 'win32') && !previewMode
 const updates = createUpdates({
   updater: supportedUpdates ? autoUpdater : { on() {} },
   supported: supportedUpdates,

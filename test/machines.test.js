@@ -35,7 +35,7 @@ test('the list is this machine first, then bb\'s others with their aliases; the 
   const asked = []
   const machines = createMachines({ home: home('host_c'), run: async (command) => { asked.push(command); return LIST } })
   assert.deepEqual(await machines.list(), [
-    { id: '', name: 'This Mac', status: 'connected', local: true, alias: '' },
+    { id: '', name: process.platform === 'win32' ? 'This PC' : 'This Mac', status: 'connected', local: true, alias: '' },
     { id: 'host_a', name: 'Latitude', status: 'connected', local: false, alias: 'latitude' },
     { id: 'host_b', name: 'Personal macbook', status: 'disconnected', local: false, alias: 'personal-macbook' }
   ])

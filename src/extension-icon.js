@@ -19,7 +19,10 @@ function read(root, file) {
   if (!type) return ''
   try {
     const real = fs.realpathSync(path.resolve(root, `.${path.sep}${file}`))
-    if (!real.startsWith(fs.realpathSync(root) + path.sep)) return ''
+    const base = fs.realpathSync(root)
+    const nReal = process.platform === 'win32' ? real.toLowerCase() : real
+    const nBase = process.platform === 'win32' ? base.toLowerCase() : base
+    if (!nReal.startsWith(nBase + path.sep)) return ''
     const stat = fs.statSync(real)
     if (!stat.isFile() || stat.size > MAX_BYTES) return ''
     const stamp = `${stat.mtimeMs}:${stat.size}`

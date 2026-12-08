@@ -673,7 +673,7 @@ test('a chat waiting for an agent is active and does not move', () => {
   assert.equal(S.bucketOf(S.findTab(s, tabId)), 'active')
 })
 
-test('a chat on another machine runs its own agent over ssh without Skiff tools, and moving a chat starts a fresh session there', async () => {
+test('a chat on another machine runs its own agent over ssh without Skiff tools, and moving a chat starts a fresh session there', { skip: process.platform === 'win32' }, async () => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-ssh-'))
   const remote = path.join(fs.realpathSync(scratch), 'remote')
   fs.mkdirSync(remote)

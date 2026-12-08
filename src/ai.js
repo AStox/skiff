@@ -4,7 +4,7 @@ const crypto = require('node:crypto')
 const { spawn, execFile } = require('node:child_process')
 const S = require('./state')
 const { connect } = require('./acp')
-const { quote, loginShell } = require('./machines')
+const { quote, spawnCommand, execCommand, killTree } = require('./machines')
 const log = require('./log').scope('ai')
 
 const TURNS = 200
@@ -157,11 +157,7 @@ function createAi({ dir, version, state, changed, favicon, api = () => null, rev
     Object.assign(agent, { proc: null, ready: null, spare: null, status: message ? 'error' : 'idle', error: message })
     p.rpc.close()
     // The shell may run the agent as a child (npx, ssh), so its whole process group goes.
-    try {
-      process.kill(-p.child.pid)
-    } catch {
-      p.child.kill()
-    }
+    killTree(p.child)
     for (const c of message ? chats.values() : []) {
       if (c.agent !== agent.name || c.machine !== agent.machine || (c.proc !== p && c.status !== 'running' && c.status !== 'restoring')) continue
       const reply = openOf(c)
@@ -178,8 +174,9 @@ function createAi({ dir, version, state, changed, favicon, api = () => null, rev
     fs.mkdirSync(dir, { recursive: true })
     // The remote login shell runs the command from its home folder; the quoting keeps $SHELL for the remote side to expand.
     const remote = target && `exec "\${SHELL:-/bin/sh}" -lc ${quote(agent.command)}`
-    const script = target ? `exec ssh -T -o BatchMode=yes -o ServerAliveInterval=30 ${quote(target.alias)} ${quote(remote)}` : agent.command
-    const child = spawn(loginShell(), ['-lc', script], { cwd: dir, stdio: 'pipe', detached: true })
+    const child = target && process.platform === 'win32'
+      ? spawn('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ServerAliveInterval=30', target.alias, remote], { cwd: dir, stdio: 'pipe', windowsHide: true })
+      : spawnCommand(target ? `exec ssh -T -o BatchMode=yes -o ServerAliveInterval=30 ${quote(target.alias)} ${quote(remote)}` : agent.command, { cwd: dir, stdio: 'pipe', detached: true })
     const started = Date.now()
     log.info('agent spawn', { agent: agent.name, command: target ? `ssh ${target.alias}` : agent.command.trim().split(/\s+/).find((word) => !word.includes('='))?.split('/').pop(), cwd: dir, pid: child.pid })
     const p = { child, sessions: new Map(), http: false, auth: [], home: target ? remoteHome(target) : null }
@@ -242,14 +239,16 @@ function createAi({ dir, version, state, changed, favicon, api = () => null, rev
 
   // The remote user's home folder, the working folder of its sessions; ssh's own error text when the machine cannot be reached.
   function remoteHome(target) {
+    const done = (resolve, reject) => (error, stdout, stderr) => {
+      const home = stdout.trim()
+      if (!error && home.startsWith('/')) resolve(home)
+      else reject(new Error(`Could not read the home folder on ${target.alias}: ${(stderr.trim() || error?.message || 'no answer').split('\n').slice(-3).join('\n')}`))
+    }
+    if (process.platform === 'win32') {
+      return new Promise((resolve, reject) => execFile('ssh', ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=15', target.alias, 'printf %s "$HOME"'], { timeout: 30000, encoding: 'utf8', windowsHide: true }, done(resolve, reject)))
+    }
     const script = `exec ssh -T -o BatchMode=yes -o ConnectTimeout=15 ${quote(target.alias)} ${quote('printf %s "$HOME"')}`
-    return new Promise((resolve, reject) => {
-      execFile(loginShell(), ['-lc', script], { timeout: 30000, encoding: 'utf8' }, (error, stdout, stderr) => {
-        const home = stdout.trim()
-        if (!error && home.startsWith('/')) resolve(home)
-        else reject(new Error(`Could not read the home folder on ${target.alias}: ${(stderr.trim() || error?.message || 'no answer').split('\n').slice(-3).join('\n')}`))
-      })
-    })
+    return new Promise((resolve, reject) => execCommand(script, { timeout: 30000, encoding: 'utf8' }, done(resolve, reject)))
   }
 
   // Warm sessions have no credential. A real chat gets only its explicitly selected grant.

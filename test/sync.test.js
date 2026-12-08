@@ -323,7 +323,7 @@ test('transport configuration rejects insecure remote HTTP and URL credentials w
 test('command registration exposes complete lifecycle with schemas and never marks pairing keys as agent tools', (t) => {
   const f = fixture(t), a = f.make('a'), definitions = new Map()
   const dispose = a.sync.register({ register(owner, definition) { assert.equal(owner, 'stock.sync'); definitions.set(definition.name, definition); return () => definitions.delete(definition.name) } })
-  assert.deepEqual([...definitions.keys()].sort(), ['sync.configure', 'sync.disable', 'sync.key.create', 'sync.key.export', 'sync.key.import', 'sync.now', 'sync.status', 'sync.unlock'])
+  assert.deepEqual([...definitions.keys()].sort(), ['sync.account.login', 'sync.account.logout', 'sync.account.register', 'sync.configure', 'sync.disable', 'sync.key.create', 'sync.key.export', 'sync.key.import', 'sync.now', 'sync.status', 'sync.unlock'])
   for (const definition of definitions.values()) { assert.equal(definition.tool, false); assert.equal(definition.inputSchema.additionalProperties, false) }
   definitions.get('sync.key.create').run()
   assert.equal(definitions.get('sync.key.export').run().key.length, 43)
@@ -668,4 +668,70 @@ test('automatic archive remains restorable with the original ID after repeated t
   assert.ok(b.state.tabs.some((item) => item.id === idle.id))
   assert.equal(a.state.archive.some((item) => item.id === idle.id), false)
   assert.equal(b.state.archive.some((item) => item.id === idle.id), false)
+})
+
+test('expanded projection syncs order, backgrounds, status buckets, splits, portable prefs and lazy desk rects', async (t) => {
+  const f = fixture(t)
+  const aState = S.load()
+  const home = aState.spaces[0]
+  const bState = Object.assign(S.load({ spaces: [{ id: home.id, name: home.name, color: home.color }], activeSpaceId: home.id }), { deskSize: { width: 1280, height: 800 }, deskTop: 28 })
+  const a = f.make('a', aState)
+  const b = f.make('b', bState)
+  const existing = S.createTab(bState, { url: 'https://example.com/local-open', spaceId: bState.spaces[0].id }, 50)
+  const existingDesk = { ...existing.desk }
+
+  const s2 = S.createSpace(aState, { name: 'Second', color: '#7c5ce0' })
+  s2.background = {
+    light: { color: '#e6f0ff', colors: ['#4b79f8', '#f7cc35'], overlayColors: ['#00000000'], intensity: 0.4 },
+    dark: { color: '#051429' }
+  }
+  const s3 = S.createSpace(aState, { name: 'Third', color: '#2f9e5b' })
+  S.moveSpace(aState, { id: s3.id, index: 1 })
+
+  const f1 = S.createFolder(aState, { name: 'One', spaceId: s2.id })
+  const f2 = S.createFolder(aState, { name: 'Two', spaceId: s2.id })
+  S.moveFolder(aState, { id: f2.id, index: 0 })
+
+  const t1 = S.createTab(aState, { url: 'https://example.com/t1', spaceId: home.id }, 100)
+  const t2 = S.createTab(aState, { url: 'https://example.com/t2', spaceId: home.id }, 101)
+  const t3 = S.createTab(aState, { url: 'https://example.com/t3', spaceId: home.id }, 102)
+  const t4 = S.createTab(aState, { url: 'https://example.com/t4', spaceId: home.id, activate: false }, 102)
+  S.setBucket(aState, { id: t2.id, bucket: 'unread' }, 103)
+  S.setBucket(aState, { id: t4.id, bucket: 'done' }, 104)
+  S.moveTab(aState, { id: t3.id, index: 0 }, 105)
+  S.setSplit(aState, { ids: [t3.id, t1.id], ratio: 0.35 }, 106)
+  S.setSettings(aState, {
+    tabLayout: 'nest',
+    hideEars: false,
+    buoyOrientation: 'vertical',
+    buoyPerSpace: true,
+    agentAutoArchive: false,
+    agentSide: 'right',
+    searchUrl: 'https://duckduckgo.com/?q=%s'
+  })
+
+  pair(a, b, { transport: 'folder', directory: f.shared })
+  await a.sync.now()
+  // Sender preserves in-progress status locally while loading.
+  assert.equal(aState.tabs.find((x) => x.id === t1.id).status, 'progress')
+  await b.sync.now()
+
+  assert.deepEqual(bState.spaces.map((s) => s.name), [home.name, 'Third', 'Second'])
+  assert.deepEqual(bState.spaces.find((s) => s.id === s2.id).background, s2.background)
+  assert.deepEqual(bState.folders.filter((x) => x.spaceId === s2.id).map((x) => x.name), ['Two', 'One'])
+  const syncedIds = bState.tabs.filter((x) => [t1.id, t2.id, t3.id, t4.id].includes(x.id)).map((x) => x.id)
+  assert.deepEqual(syncedIds, [t3.id, t1.id, t2.id, t4.id])
+  assert.equal(bState.tabs.find((x) => x.id === t2.id).status, 'unread')
+  assert.equal(bState.tabs.find((x) => x.id === t4.id).status, 'done')
+  assert.equal(bState.tabs.find((x) => x.id === t4.id).doneAt, 104)
+  assert.deepEqual(bState.splitBySpace[home.id], { ids: [t3.id, t1.id], ratio: 0.35, activeId: t3.id })
+  assert.equal(bState.settings.tabLayout, 'nest')
+  assert.equal(bState.settings.hideEars, false)
+  assert.equal(bState.settings.buoyOrientation, 'vertical')
+  assert.equal(bState.settings.buoyPerSpace, true)
+  assert.equal(bState.settings.agentAutoArchive, false)
+  assert.equal(bState.settings.agentSide, 'right')
+  assert.equal(bState.settings.searchUrl, 'https://duckduckgo.com/?q=%s')
+  assert.equal(bState.tabs.find((x) => x.id === t1.id).desk.hidden, true)
+  assert.deepEqual(bState.tabs.find((x) => x.id === existing.id).desk, existingDesk)
 })

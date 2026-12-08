@@ -10,8 +10,10 @@ concurrency:
   group: release
   cancel-in-progress: false
 jobs:
-  release:
-    runs-on: macos-latest
+  bump:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.bump.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +39,20 @@ jobs:
         env:
           TAG: ${{ steps.bump.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.bump.outputs.tag
-        run: npm run release
+  build-mac:
+    needs: bump
+    if: needs.bump.outputs.tag
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CSC_LINK: ${{ secrets.CSC_LINK }}
@@ -46,14 +60,34 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-      # Installed apps read every pushed tag, so a tag left as a draft breaks their update checks.
-      - if: steps.bump.outputs.tag
-        run: gh release edit "$TAG" --draft=false --prerelease
+  build-win:
+    needs: bump
+    if: needs.bump.outputs.tag
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.bump.outputs.tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run release:win
         env:
-          TAG: ${{ steps.bump.outputs.tag }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  publish:
+    needs: [bump, build-mac, build-win]
+    if: needs.bump.outputs.tag
+    runs-on: ubuntu-latest
+    steps:
+      # Installed apps read every pushed tag, so a tag left as a draft breaks their update checks.
+      - run: gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --prerelease
+        env:
+          TAG: ${{ needs.bump.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       # Tells running apps at once; a failed post must never fail the release.
-      - if: steps.bump.outputs.tag
-        run: curl -fsS -m 20 -d "$TAG" https://ntfy.sh/skiff-releases-f76bfa9498d438db || true
+      - run: curl -fsS -m 20 -d "$TAG" https://ntfy.sh/skiff-releases-f76bfa9498d438db || true
         env:
-          TAG: ${{ steps.bump.outputs.tag }}
+          TAG: ${{ needs.bump.outputs.tag }}

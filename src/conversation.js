@@ -2,7 +2,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { spawn } = require('node:child_process')
+const { quote, winQuote, spawnCommand, killTree } = require('./machines')
 const log = require('./log').scope('conversation')
 
 // The conversation an agent running in bb is having, read and answered through the bb CLI in the user's login shell (bb is on its PATH, not necessarily Skiff's).
@@ -21,18 +21,16 @@ const MAX_TEXT = 60000
 const MAX_ATTACHMENT = 25 * 1024 * 1024
 const ATTACHMENT_DAYS = 2
 
-const loginShell = () => (!process.env.SHELL || /(nologin|false)$/.test(process.env.SHELL) ? '/bin/sh' : process.env.SHELL)
-// Single quotes make the text one literal word for the shell that reads it.
-const quote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`
 const clip = (text, max) => (typeof text === 'string' ? (text.length > max ? `${text.slice(0, max)}…` : text) : '')
 const firstLine = (text, max) => clip(String(text || '').trim().split('\n')[0], max)
 
 function runner(bb) {
   return (args, { input } = {}) => new Promise((resolve, reject) => {
-    const child = spawn(loginShell(), ['-lc', [bb, ...args.map(quote)].join(' ')], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const cmd = process.platform === 'win32' ? [winQuote(bb), ...args.map(winQuote)].join(' ') : [bb, ...args.map(quote)].join(' ')
+    const child = spawnCommand(cmd, { stdio: ['pipe', 'pipe', 'pipe'] })
     let out = ''
     let err = ''
-    const timer = setTimeout(() => child.kill('SIGKILL'), TIMEOUT)
+    const timer = setTimeout(() => killTree(child), TIMEOUT)
     child.stdout.setEncoding('utf8').on('data', (d) => { out += d })
     child.stderr.setEncoding('utf8').on('data', (d) => { err += d })
     child.on('error', (e) => { clearTimeout(timer); reject(e) })

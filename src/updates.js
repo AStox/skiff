@@ -70,7 +70,7 @@ function createUpdates({ updater, supported, quit, onChange = () => {}, notify =
   on('error', (error) => { console.error('update failed:', error); ready() || set({ status: 'error' }) })
 
   async function check() {
-    if (!state) throw bad('Updates are only available in the packaged macOS app')
+    if (!state) throw bad('Updates are only available in the packaged app')
     last = now()
     const t = Date.now()
     log.info('check start')
@@ -79,7 +79,7 @@ function createUpdates({ updater, supported, quit, onChange = () => {}, notify =
   }
   const checkIfStale = () => { if (state && now() - last > HOUR) return check() }
   async function install() {
-    if (!state) throw bad('Updates are only available in the packaged macOS app')
+    if (!state) throw bad('Updates are only available in the packaged app')
     if (!ready()) throw bad('No update is ready to install')
     await quit.install(() => updater.quitAndInstall())
   }

@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs')
-const { spawn } = require('node:child_process')
 const { connect } = require('./acp')
+const { quote, spawnCommand, killTree } = require('./machines')
 const { RULES } = require('./driver')
 const log = require('./log').scope('driver')
 
@@ -10,8 +10,6 @@ const log = require('./log').scope('driver')
 // A spare session is kept ready, so a task starts without waiting for one.
 
 const LEAN = ['--no-tools', '--no-skills', '--no-rules', '--no-context-files', '--no-extensions', '--no-lsp', '--no-title', '--no-session']
-const quote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`
-const loginShell = () => (!process.env.SHELL || /(nologin|false)$/.test(process.env.SHELL) ? '/bin/sh' : process.env.SHELL)
 const err = (code, message) => Object.assign(new Error(message), { code })
 // Thinking costs time and a click needs none: the first of these an agent offers is the default effort.
 const LOW_EFFORTS = ['off', 'none', 'minimal', 'low']
@@ -64,7 +62,7 @@ function createDriverAgent({ dir, settings, version = '0' }) {
     last = { status: 'idle', error: '' }
     if (!p) return
     p.rpc.close()
-    try { process.kill(-p.child.pid) } catch { p.child.kill() }
+    killTree(p.child)
   }
 
   function start(conf) {
@@ -72,7 +70,7 @@ function createDriverAgent({ dir, settings, version = '0' }) {
     stop()
     fs.mkdirSync(dir, { recursive: true })
     const { command, lean } = driverCommand(conf.command)
-    const child = spawn(loginShell(), ['-lc', command], { cwd: dir, stdio: 'pipe', detached: true })
+    const child = spawnCommand(command, { cwd: dir, stdio: 'pipe', detached: true })
     const started = Date.now()
     log.info('driver spawn', { agent: conf.agent, lean, pid: child.pid })
     const p = { key: `${conf.agent}\n${conf.command}`, child, lean, sessions: new Map(), tail: '' }

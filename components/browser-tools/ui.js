@@ -163,13 +163,68 @@ async function folders() {
     return row(f.name, f.parentId ? `Inside ${all.find((p) => p.id === f.parentId)?.name || f.parentId}` : 'Top level', field('Folder name',rename), button('Rename',async () => { await call('folders.update',{id:f.id,name:rename.value}); await render() }), field('Move into',moveParent), button('Move',async () => { await call('folders.move',{id:f.id,parentId:moveParent.value || null}); await render() }), action(f.collapsed?'Expand':'Collapse','folders.update',{id:f.id,collapsed:!f.collapsed}),action('Remove folder','folders.remove',{id:f.id},'Remove this folder and keep its tabs and child folders?'))
   }),'No folders in this space.'), form('Move a tab into a folder', [field('Tab',targetTab),field('Folder',targetFolder)], () => call('tabs.setPinned',{id:targetTab.value,folderId:targetFolder.value || null,pinned:Boolean(targetFolder.value)}),'Move tab'), el('h2',{},'Trails'), ...empty(tabs.filter((t) => tabs.some((c) => c.parentId === t.id)).map((t) => row(t.title || t.url,'Collapsing the list does not hide independent Layer windows.',action(t.trailCollapsed?'Expand trail':'Collapse trail','tabs.setTrailCollapsed',{id:t.id,collapsed:!t.trailCollapsed}))),'No tab trails yet.')]
 }
+function syncSummary(status) {
+  if (status.transport === 'server') {
+    return `${status.connected ? 'Connected' : status.locked ? 'Locked' : 'Reconnecting'}${status.username ? ` · ${status.username}` : ''}${status.endpoint ? ` · ${status.endpoint}` : ''}${status.busy ? ' · Syncing' : ''}${status.lastSync ? ` · Last sync ${new Date(status.lastSync).toLocaleString()}` : ''}${status.error ? ` · ${status.error}` : ''}`
+  }
+  return `${status.locked ? 'Locked' : 'Unlocked'}${status.busy ? ' · Syncing' : ''}${status.lastSync ? ` · Last sync ${new Date(status.lastSync).toLocaleString()}` : ''}${status.error ? ` · ${status.error}` : ''}`
+}
 async function sync() {
-  const status = await call('sync.status'), transport = select([['folder','Encrypted shared folder'],['webdav','WebDAV']],status.transport || 'folder')
-  const directory = input(status.directory || ''), endpoint = input(status.endpoint || '', 'url'), username = input('', 'text', { autocomplete:'username' }), password = input('', 'password', { autocomplete:'new-password', 'data-secret':true })
+  const [status, server] = await Promise.all([call('sync.status'), call('sync.server.status')])
+  const transport = select([['folder','Encrypted shared folder'],['webdav','WebDAV']],status.transport === 'webdav' ? 'webdav' : 'folder')
+  const directory = input(status.directory || ''), endpoint = input(status.transport === 'webdav' ? (status.endpoint || '') : '', 'url'), username = input('', 'text', { autocomplete:'username' }), password = input('', 'password', { autocomplete:'new-password', 'data-secret':true })
   const key = input('', 'password', { autocomplete:'off', spellcheck:'false', 'data-secret':true })
+  const hostEndpoint = input(status.transport === 'server' ? (status.endpoint || '') : (server.running ? `http://127.0.0.1:${server.actualPort}` : ''), 'url', { required:true, placeholder:'http://100.x.y.z:4789 or https://...' })
+  const acctUser = input(status.transport === 'server' ? (status.username || '') : '', 'text', { required:true, autocomplete:'username' })
+  const acctPass = input('', 'password', { required:true, minlength:8, autocomplete:'new-password', 'data-secret':true })
+  const connectForm = form('Connect to a sync host', [field('Sync host URL',hostEndpoint),field('Account username',acctUser),field('Account password',acctPass)],async () => {
+    await call('sync.account.login',{endpoint:hostEndpoint.value,username:acctUser.value,password:acctPass.value})
+    clearSecrets()
+  },'Sign in')
+  connectForm.append(button('Create account',async () => {
+    if (!connectForm.reportValidity()) return
+    await call('sync.account.register',{endpoint:hostEndpoint.value,username:acctUser.value,password:acctPass.value})
+    clearSecrets(); await render()
+  }))
+
+  const hostNodes = []
+  if (server.running) {
+    const allowReg = input('', 'checkbox'); allowReg.checked = server.allowRegistration !== false
+    allowReg.addEventListener('change', () => run(() => call('sync.server.config', { allowRegistration: allowReg.checked }), false))
+    const serverRow = row('Hosting sync on this device', `Listening on port ${server.actualPort} · ${server.users} user(s) · ${server.connectedClients} live client(s)`, action('Stop host', 'sync.server.stop', {}, 'Stop hosting sync on this device? Other devices will pause live sync until it starts again.'))
+    const serverNote = serverRow.querySelector('p'); if (serverNote) serverNote.id = 'sync-server-line'
+    hostNodes.push(
+      serverRow,
+      el('label', { class:'check' }, allowReg, 'Allow new account sign-ups'),
+      ...server.addresses.map((addr) => row('Reachable host URL', addr, button('Copy URL', async () => { await navigator.clipboard.writeText(addr); $('status').textContent = 'Host URL copied.' })))
+    )
+  } else {
+    const hostPort = input(String(server.port || 4789), 'number', { min:1, max:65535, required:true })
+    const hostUser = input('', 'text', { required:true, autocomplete:'username' })
+    const hostPass = input('', 'password', { required:true, minlength:8, autocomplete:'new-password', 'data-secret':true })
+    const hostForm = form('Host sync on this device', [field('Host port',hostPort),field('New host username',hostUser),field('New host password',hostPass)],async () => {
+      const started = await call('sync.server.start',{port:Number(hostPort.value) || 4789})
+      await call('sync.account.register',{endpoint:`http://127.0.0.1:${started.actualPort}`,username:hostUser.value,password:hostPass.value})
+      clearSecrets()
+    },'Host & create account')
+    hostForm.append(button('Start host only',async () => {
+      if (!hostPort.reportValidity()) return
+      await call('sync.server.start',{port:Number(hostPort.value) || 4789})
+      await render()
+    }))
+    hostNodes.push(hostForm)
+  }
+
+  const statusRow = row(status.enabled?'Sync is on':'Sync is off',syncSummary(status),action('Sync now','sync.now'),action('Turn off sync','sync.disable'),status.transport==='server'&&status.username&&action('Sign out','sync.account.logout',{},'Sign out of this sync host? Local tabs and spaces stay on this device.'))
+  const statusNote = statusRow.querySelector('p'); if (statusNote) statusNote.id = 'sync-status-line'
+
   return [
     el('p',{},'Optional end-to-end encrypted sync. Only portable spaces, tabs, folders, profiles and preferences sync. Cookies, passwords, private tabs, transcripts and component code never leave this device.'),
-    row(status.enabled?'Sync is on':'Sync is off',`${status.locked?'Locked':'Unlocked'}${status.busy?' · Syncing':''}${status.lastSync?` · Last sync ${new Date(status.lastSync).toLocaleString()}`:''}${status.error?` · ${status.error}`:''}`,action('Sync now','sync.now'),action('Turn off sync','sync.disable')),
+    statusRow,
+    el('h3',{},'Live account sync'),
+    ...hostNodes,
+    connectForm,
+    el('h3',{},'Folder or WebDAV sync'),
     form('Connect a transport', [field('Transport',transport),field('Shared directory',directory),field('WebDAV endpoint (HTTPS)',endpoint),field('Username',username),field('Password',password)],async () => {
       if (!await confirm('Enable sync','Enable encrypted sync using this transport? No sign-ins, private tabs or executable code are synced.')) return
       await call('sync.configure',{transport:transport.value,...(transport.value==='folder'?{directory:directory.value}:{endpoint:endpoint.value,username:username.value,password:password.value})})
@@ -363,6 +418,8 @@ skiff.on('tools-hidden',clearSecrets)
 addEventListener('pagehide',clearSecrets)
 skiff.on('component-settings-changed',requestSettingsRefresh)
 skiff.on('commands-changed',requestSettingsRefresh)
+skiff.on('sync-changed',(next) => { const line = $('sync-status-line'); if (section === 'sync' && line && next) line.textContent = syncSummary(next) })
+skiff.on('sync-server-changed',(srv) => { const line = $('sync-server-line'); if (section === 'sync' && line && srv) line.textContent = `Listening on port ${srv.actualPort} · ${srv.users} user(s) · ${srv.connectedClients} live client(s)` })
 skiff.on('state',(next) => {
   const nextSettings=scalarSettingsSignature(next.settings)
   if(nextSettings!==settingsSignature){settingsSignature=nextSettings;requestSettingsRefresh()}

@@ -19,7 +19,9 @@
     "test:visual": "playwright test",
     "test:visual:update": "playwright test --update-snapshots=all",
     "app": "electron-builder --mac --publish never",
-    "release": "electron-builder --mac --publish always"
+    "release": "electron-builder --mac --publish always",
+    "app:win": "electron-builder --win --publish never",
+    "release:win": "electron-builder --win --publish always"
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
@@ -54,6 +56,22 @@
     "asarUnpack": [
       "node_modules/koffi/build/koffi/darwin_*/**"
     ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
     "mac": {
       "category": "public.app-category.productivity",
       "target": [
