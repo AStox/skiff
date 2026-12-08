@@ -682,6 +682,10 @@ test('expanded projection syncs order, backgrounds, status buckets, splits, port
   const bState = Object.assign(S.load({ spaces: [{ id: home.id, name: home.name, color: home.color }], activeSpaceId: home.id }), { deskSize: { width: 1280, height: 800 }, deskTop: 28 })
   const a = f.make('a', aState)
   const b = f.make('b', bState)
+  pair(a, b, { transport: 'folder', directory: f.shared })
+  await a.sync.now()
+  await b.sync.now()
+
   const existing = S.createTab(bState, { url: 'https://example.com/local-open', spaceId: bState.spaces[0].id }, 50)
   const existingDesk = { ...existing.desk }
 
@@ -715,7 +719,6 @@ test('expanded projection syncs order, backgrounds, status buckets, splits, port
     searchUrl: 'https://duckduckgo.com/?q=%s'
   })
 
-  pair(a, b, { transport: 'folder', directory: f.shared })
   await a.sync.now()
   // Sender preserves in-progress status locally while loading.
   assert.equal(aState.tabs.find((x) => x.id === t1.id).status, 'progress')
