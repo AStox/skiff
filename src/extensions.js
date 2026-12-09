@@ -41,6 +41,13 @@ async function extractZip(source, dest, { platform = process.platform, run } = {
 function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const dir = path.join(dataDir, 'extensions')
   const preload = path.join(__dirname, 'preload-extension.js')
+  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
+  const unpackedClientHints = path.join(__dirname, 'client-hints').replace(`${path.sep}app.asar${path.sep}`, `${path.sep}app.asar.unpacked${path.sep}`)
+  const clientHintsDir = fs.existsSync(unpackedClientHints) ? unpackedClientHints : path.join(__dirname, 'client-hints')
+  const isInternal = (extOrPath) => {
+    const p = typeof extOrPath === 'string' ? extOrPath : extOrPath?.path
+    return Boolean(p && norm(p) === norm(clientHintsDir))
+  }
   const sessions = new Map()
   // Per session and extension folder: { state: starting | down | ready | failed, release, crashes }. Only built-ins hold page loads until ready.
   const running = new Map()
@@ -75,8 +82,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
   const mainSession = () => [...sessions].find(([, partition]) => partition === 'persist:main')?.[0] || [...sessions.keys()][0]
   const partitionOf = (ses) => sessions.get(ses) || ''
-  const find = (id) => mainSession()?.extensions.getExtension(id)
-  const byName = (name) => mainSession()?.extensions.getAllExtensions().find((x) => x.name === name) || null
+  const find = (id) => { const ext = mainSession()?.extensions.getExtension(id); return ext && !isInternal(ext) ? ext : null }
+  const byName = (name) => mainSession()?.extensions.getAllExtensions().find((x) => !isInternal(x) && x.name === name) || null
   const listChanged = () => hooks.listChanged?.()
 
   const instancesOf = (ses) => { let m = running.get(ses); if (!m) running.set(ses, m = new Map()); return m }
@@ -92,7 +99,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     if (!inst || inst.state === 'ready') return
     inst.state = 'ready'
     inst.release?.()
-    listChanged()
+    if (!isInternal(folder)) listChanged()
   }
   function forget(ses, folder) {
     const inst = running.get(ses)?.get(folder)
@@ -101,15 +108,17 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     inst.release?.()
   }
 
-  // Loads one folder into a session. A built-in holds the session's page loads until its background page reports it is
-  // filtering (or READY_CAP passes); any other extension is ready once loaded.
+  // Loads one folder into a session. Built-in and internal extensions hold the session's page loads until ready
+  // (or READY_CAP passes); any other extension is ready once loaded.
   async function load(ses, folder, { crashes = [], crashed = false } = {}) {
     let name = ''
     try { name = manifestOf(folder).name } catch { /* load reports it */ }
+    const internal = isInternal(folder)
+    const waitReady = Boolean(builtinOf(name)) || internal
     forget(ses, folder)
     const inst = { state: crashed ? 'down' : 'starting', crashes, release: null }
     instancesOf(ses).set(folder, inst)
-    if (builtinOf(name)) {
+    if (waitReady) {
       hold(ses, new Promise((resolve) => {
         const timer = setTimeout(() => { console.warn(`${name} did not report ready in ${READY_CAP / 1000}s in ${partitionOf(ses)}; loading pages anyway`); markReady(ses, folder) }, READY_CAP)
         inst.release = () => { clearTimeout(timer); inst.release = null; resolve() }
@@ -119,7 +128,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     try {
       const loaded = await ses.extensions.loadExtension(folder, { allowFileAccess: false })
       log.info('extension loaded', { name: loaded.name, id: loaded.id, version: loaded.version, partition: partitionOf(ses), ms: Date.now() - t })
-      if (!builtinOf(name) && running.get(ses)?.get(folder) === inst) markReady(ses, folder)
+      if (!waitReady && running.get(ses)?.get(folder) === inst) markReady(ses, folder)
+      else if (internal && webContents.getAllWebContents().some((wc) => !wc.isDestroyed() && wc.session === ses && wc.getType() === 'backgroundPage' && wc.getURL().startsWith(loaded.url) && !wc.isLoading())) markReady(ses, folder)
       return loaded
     } catch (e) {
       log.error('extension load failed', { folder: path.basename(folder), partition: partitionOf(ses), err: e.stack })
@@ -137,7 +147,13 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     ses.registerPreloadScript({ type: 'service-worker', filePath: preload })
     serve(ses)
     log.debug('attach session', { partition })
-    const done = (async () => { const t = Date.now(); const found = folders(); for (const folder of found) await load(ses, folder); log.info('extensions ready', { partition, folders: found.length, loaded: ses.extensions.getAllExtensions().length, ms: Date.now() - t }) })()
+    const done = (async () => {
+      const t = Date.now()
+      if (fs.existsSync(path.join(clientHintsDir, 'manifest.json'))) await load(ses, clientHintsDir)
+      const found = folders()
+      for (const folder of found) await load(ses, folder)
+      log.info('extensions ready', { partition, folders: found.length, loaded: ses.extensions.getAllExtensions().filter((ext) => !isInternal(ext)).length, ms: Date.now() - t })
+    })()
     hold(ses, done)
     return done
   }
@@ -172,9 +188,21 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
   app.on('web-contents-created', (_e, wc) => {
     wc.on('render-process-gone', (_ev, details) => { if (wc.getType() === 'backgroundPage' && details.reason !== 'clean-exit') crashed(wc, details.reason) })
+    wc.on('did-finish-load', () => {
+      if (wc.getType() !== 'backgroundPage') return
+      const url = wc.getURL()
+      if (!url.startsWith('chrome-extension://')) return
+      const ext = wc.session.extensions.getExtension(url.slice(19).split('/')[0])
+      if (ext && isInternal(ext)) markReady(wc.session, ext.path)
+    })
   })
 
-  const extensionPages = (ses) => webContents.getAllWebContents().filter((wc) => !wc.isDestroyed() && wc.session === ses && wc.getURL().startsWith('chrome-extension://'))
+  const extensionPages = (ses) => webContents.getAllWebContents().filter((wc) => {
+    if (wc.isDestroyed() || wc.session !== ses) return false
+    const url = wc.getURL()
+    if (!url.startsWith('chrome-extension://')) return false
+    return !isInternal(ses.extensions.getExtension(url.slice(19).split('/')[0]))
+  })
   // An extension's service worker only hears an event while it runs; one Chromium stopped has none of its listeners.
   const extensionWorkers = (ses) => Object.keys(ses.serviceWorkers.getAllRunning()).map((versionId) => ses.serviceWorkers.getWorkerFromVersionID(Number(versionId))).filter((worker) => worker?.scriptURL.startsWith('chrome-extension://'))
   function send(target, name, args) {
@@ -452,7 +480,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   // Built-ins come first, as a placeholder while one is not installed yet.
   function list() {
     const ses = mainSession()
-    const loaded = ses ? ses.extensions.getAllExtensions().map(info) : []
+    const loaded = ses ? ses.extensions.getAllExtensions().filter((ext) => !isInternal(ext)).map(info) : []
     // While the main session has a crashed built-in unloaded (being reloaded, or given up on) the row stands in for it.
     const placeholder = (b) => {
       const live = statusOf(path.join(dir, slug(b.name)))
@@ -466,13 +494,13 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   // Origins of every installed extension: what a wipe of a session's site data must leave alone.
   function ownOrigins() {
     const origins = new Set()
-    for (const folder of folders()) for (const p of new Set([folder, fs.realpathSync(folder)])) origins.add(originOfPath(p))
+    const paths = fs.existsSync(clientHintsDir) ? [clientHintsDir, ...folders()] : folders()
+    for (const folder of paths) for (const p of new Set([folder, fs.realpathSync(folder)])) origins.add(originOfPath(p))
     for (const ses of sessions.keys()) for (const ext of ses.extensions.getAllExtensions()) origins.add(ext.url.replace(/\/+$/, ''))
     return [...origins]
   }
 
   const slug = (name) => name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'extension'
-  const norm = (p) => (process.platform === 'win32' ? path.resolve(p).toLowerCase() : path.resolve(p))
   const findManifest = (root) => {
     if (fs.existsSync(path.join(root, 'manifest.json'))) return root
     const inner = fs.readdirSync(root).map((name) => path.join(root, name)).filter((p) => fs.statSync(p).isDirectory() && fs.existsSync(path.join(p, 'manifest.json')))

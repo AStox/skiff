@@ -110,6 +110,71 @@ test('a profile is native unless opted out, and the opt-out applies only after r
   expect((await identify(normal)).userAgent).toBe(baseline.userAgent)
 })
 
+test.describe('client hints, permissions and service worker identity', () => {
+  test.use({ fixtureOptions: { extensions: true } })
+  test('client hints, Accept-CH, default permission states and service worker user agent match a normal Chromium browser', async ({ skiff }) => {
+    test.setTimeout(90_000)
+    const home = (await skiff.state()).spaces[0]
+    expect(await skiff.rpc('extensions.list')).toEqual([])
+    const tab = await skiff.rpc('tabs.create', { url: skiff.origin + '/identity/accept-ch', spaceId: home.id })
+    await skiff.rpc('tabs.activate', { id: tab.id })
+    const page = await skiff.page('/identity/accept-ch')
+    await expect(page.getByRole('heading', { name: 'Local fixture page' })).toBeVisible()
+    const hints = await page.evaluate(() => navigator.userAgentData?.toJSON())
+    await expect.poll(() => skiff.identities.get('/identity/accept-ch')?.clientHints).toContain('"Chromium"')
+    expect(skiff.identities.get('/identity/accept-ch')?.mobile).toBe('?0')
+    expect(skiff.identities.get('/identity/accept-ch')?.platform).toBe(`"${hints.platform}"`)
+
+    await skiff.rpc('tabs.navigate', { id: tab.id, url: skiff.origin + '/identity/after-ch' })
+    await expect(page.getByRole('heading', { name: 'Local fixture page' })).toBeVisible()
+    await expect.poll(() => skiff.identities.get('/identity/after-ch')?.fullVersionList).toContain('"Chromium"')
+
+    const probe = await page.evaluate(async () => {
+      const query = async (name) => (await navigator.permissions.query({ name })).state
+      const reg = await navigator.serviceWorker.register('/identity/sw.js', { scope: '/identity/' })
+      await navigator.serviceWorker.ready
+      const swUA = await new Promise((resolve) => {
+        navigator.serviceWorker.addEventListener('message', (e) => resolve(e.data), { once: true })
+        ;(reg.active || navigator.serviceWorker.controller).postMessage('ua')
+      })
+      return {
+        ua: navigator.userAgent,
+        swUA,
+        notificationPermission: Notification.permission,
+        notifications: await query('notifications'),
+        geolocation: await query('geolocation'),
+        camera: await query('camera'),
+        microphone: await query('microphone'),
+        backgroundSync: await query('background-sync'),
+        accelerometer: await query('accelerometer'),
+        storageAccess: await query('storage-access'),
+        screenWakeLock: await query('screen-wake-lock'),
+        paymentHandler: await query('payment-handler'),
+        periodicBackgroundSync: await query('periodic-background-sync')
+      }
+    })
+    expect(probe.swUA).toBe(probe.ua)
+    expect(probe.notificationPermission).toBe('default')
+    expect(probe.notifications).toBe('prompt')
+    expect(probe.geolocation).toBe('prompt')
+    expect(probe.camera).toBe('prompt')
+    expect(probe.microphone).toBe('prompt')
+    expect(probe.backgroundSync).toBe('granted')
+    expect(probe.accelerometer).toBe('granted')
+    expect(probe.storageAccess).toBe('granted')
+    expect(probe.screenWakeLock).toBe('granted')
+    expect(probe.paymentHandler).toBe('granted')
+    expect(probe.periodicBackgroundSync).toBe('denied')
+
+    await skiff.rpc('permissions.set', { partition: tab.sessionPartition, origin: skiff.origin, permission: 'notifications', decision: 'block', lifetime: 'session' })
+    const blocked = await page.evaluate(async () => ({
+      notificationPermission: Notification.permission,
+      notifications: (await navigator.permissions.query({ name: 'notifications' })).state
+    }))
+    expect(blocked).toEqual({ notificationPermission: 'denied', notifications: 'denied' })
+  })
+})
+
 test('a compatible tab stays pinned through navigation and restart in a native profile', async ({ skiff }) => {
   test.setTimeout(120_000)
   const home = (await skiff.state()).spaces[0]

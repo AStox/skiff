@@ -54,7 +54,8 @@
       "!node_modules/koffi/build/koffi/{freebsd,linux,musl,openbsd,win32}_*/**"
     ],
     "asarUnpack": [
-      "node_modules/koffi/build/koffi/darwin_*/**"
+      "node_modules/koffi/build/koffi/darwin_*/**",
+      "src/client-hints/**"
     ],
     "win": {
       "target": [

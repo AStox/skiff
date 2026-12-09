@@ -242,6 +242,61 @@ if (window === window.top && /^https?:$/.test(location.protocol)) {
   addEventListener('pagehide', () => swipe?.bubble?.remove())
 }
 
+// Electron's permission check handler returns only granted or denied, so unprompted permissions report denied
+// instead of prompt/default. Surface the host's prompt state when Chromium reports denied without an explicit block.
+if (/^https?:$/.test(location.protocol)) {
+  contextBridge.executeInMainWorld({
+    func: (queryState) => {
+      const names = new WeakMap()
+      if (typeof Notification !== 'undefined') {
+        const desc = Object.getOwnPropertyDescriptor(Notification, 'permission')
+        if (desc?.get && desc.configurable) {
+          Object.defineProperty(Notification, 'permission', {
+            ...desc,
+            get: new Proxy(desc.get, {
+              apply(target, self, args) {
+                const value = Reflect.apply(target, self, args)
+                return value === 'denied' && queryState('notifications') === 'prompt' ? 'default' : value
+              }
+            })
+          })
+        }
+      }
+      if (typeof Permissions !== 'undefined' && typeof PermissionStatus !== 'undefined') {
+        const stateDesc = Object.getOwnPropertyDescriptor(PermissionStatus.prototype, 'state')
+        const origQuery = Permissions.prototype.query
+        if (stateDesc?.get && stateDesc.configurable && typeof origQuery === 'function') {
+          Object.defineProperty(PermissionStatus.prototype, 'state', {
+            ...stateDesc,
+            get: new Proxy(stateDesc.get, {
+              apply(target, self, args) {
+                const value = Reflect.apply(target, self, args)
+                if (value === 'denied') {
+                  const name = names.get(self)
+                  if (name && queryState(name) === 'prompt') return 'prompt'
+                }
+                return value
+              }
+            })
+          })
+          Permissions.prototype.query = new Proxy(origQuery, {
+            apply(target, self, args) {
+              const name = args[0] && typeof args[0] === 'object' ? args[0].name : null
+              const promise = Reflect.apply(target, self, args)
+              if (typeof name !== 'string' || !promise?.then) return promise
+              return promise.then((status) => {
+                if (status && typeof status === 'object') names.set(status, name)
+                return status
+              })
+            }
+          })
+        }
+      }
+    },
+    args: [(name) => (typeof name === 'string' ? ipcRenderer.sendSync('skiff:permission-state', name) : 'denied')]
+  })
+}
+
 // Electron shows no authenticator window, so a WebAuthn request would wait silently for its timeout. The page world's
 // get/create are wrapped (a Proxy, so name and length stay) to ask the host for a popup (src/passkey.js) whose Cancel
 // aborts the request. Conditional (autofill) and publicKey-less calls go straight through. Keep this last: a throw here ends the file.

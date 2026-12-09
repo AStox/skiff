@@ -40,8 +40,9 @@ const { createPasskey } = require('./passkey')
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
 const nativeUserAgent = app.userAgentFallback.replace(/ Electron\/\S+/, '')
-app.userAgentFallback = nativeUserAgent.replace(new RegExp(` ${app.getName()}/\\S+`, 'gi'), '')
-const compatibleUserAgent = app.userAgentFallback
+const compatibleUserAgent = nativeUserAgent.replace(new RegExp(` ${app.getName()}/\\S+`, 'gi'), '')
+// Service workers read app.userAgentFallback; match the default native profile so they agree with pages.
+app.userAgentFallback = nativeUserAgent
 
 const dataDir = app.getPath('userData')
 const log = require('./log')
@@ -2961,7 +2962,7 @@ function getSession(partition) {
   const ses = session.fromPartition(partition)
   if (configuredSessions.has(partition)) return ses
   configuredSessions.add(partition)
-  if (browserIdentity[partition] !== 'compatible') ses.setUserAgent(nativeUserAgent)
+  ses.setUserAgent(browserIdentity[partition] === 'compatible' ? compatibleUserAgent : nativeUserAgent)
   extensions.attach(ses, partition)
   ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-page.js') })
   browserData.attachSession(ses, partition)
@@ -3054,6 +3055,7 @@ async function start() {
   transcripts.register(registry)
   browserData = createBrowserData({ dir: dataDir, state: () => state, changed, emit: dataEvent, openTab: openProfileTab, dialog, shell, desktopCapturer, getWindow: () => win, getDownloadDirectory: () => app.getPath('downloads') })
   browserData.register(registry)
+  ipcMain.on('skiff:permission-state', (e, name) => { e.returnValue = browserData.permissionState(e.sender.session, e.senderFrame?.url, name) })
   pageFeatures = createPageFeatures({ state: () => state, views, runtime, changed: changedSoon, emit: pushAi, createView, destroyView, getWindow: (tab) => tab?.agent ? agentWin : win, isShown: (view) => shown.includes(view), call, registry })
   pageFeatures.register(registry)
   sync = createSync({ dir: path.join(dataDir, 'sync'), state: () => state, changed: syncChanged, safeStorage, emit: pushAi })

@@ -465,3 +465,29 @@ test('screen sharing is answered by the system picker where there is one, and by
   f.manager.stop()
   assert.equal(session.display, null)
 })
+
+test('Chrome-default non-sensitive permissions and storage-access are granted automatically, and permissionState distinguishes prompt from block', async (t) => {
+  const f = fixture(t), session = new FakeSession(), wc = new FakeContents()
+  let asked = false
+  f.dialog.showMessageBox = async () => { asked = true; return { response: 0 } }
+  f.manager.attachSession(session, 'persist:main')
+  for (const permission of ['storage-access', 'top-level-storage-access', 'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock', 'payment-handler']) {
+    assert.equal(session.check(wc, permission, 'https://example.test'), true)
+    assert.equal(await request(session, wc, permission), true)
+  }
+  assert.equal(asked, false)
+  // Sensitive permissions still default to false on check and prompt on permissionState until explicitly granted or blocked.
+  for (const webName of ['notifications', 'geolocation', 'camera', 'microphone', 'clipboard-read']) {
+    assert.equal(f.manager.permissionState(session, 'https://example.test/page', webName), 'prompt')
+  }
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'background-sync'), 'granted')
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'accelerometer'), 'granted')
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'storage-access'), 'granted')
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'periodic-background-sync'), 'denied')
+  assert.equal(f.manager.permissionState(session, 'about:blank', 'notifications'), 'denied')
+  await f.call('permissions.set', grant('persist:main', { permission: 'notifications', decision: 'block' }))
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'notifications'), 'denied')
+  await f.call('permissions.set', grant('persist:main', { permission: 'media', decision: 'allow' }))
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'camera'), 'granted')
+  assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'microphone'), 'granted')
+})

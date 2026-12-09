@@ -44,7 +44,13 @@ const test = base.extend({
     }
     const server = http.createServer((request, response) => {
       requests.push(request.url)
-      identities.set(request.url, { userAgent: request.headers['user-agent'], clientHints: request.headers['sec-ch-ua'], platform: request.headers['sec-ch-ua-platform'] })
+      identities.set(request.url, {
+        userAgent: request.headers['user-agent'],
+        clientHints: request.headers['sec-ch-ua'],
+        mobile: request.headers['sec-ch-ua-mobile'],
+        platform: request.headers['sec-ch-ua-platform'],
+        fullVersionList: request.headers['sec-ch-ua-full-version-list']
+      })
       if (request.headers.cookie) cookied.push(request.url)
       if (request.url === '/icon.png') {
         response.setHeader('Content-Type', 'image/png')
@@ -69,6 +75,14 @@ const test = base.extend({
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         response.setHeader('Set-Cookie', 'fixture-session=signed-in; Path=/; SameSite=Lax')
         return response.end(`<!doctype html><html lang="en"><head><title>Local Reading Article</title></head><body><nav>Fixture navigation</nav><article><h1>A useful local article</h1>${Array.from({ length: 12 }, (_, i) => `<p>Chapter ${i + 1}. Skiff keeps live pages and their sign-in sessions intact while browser tools change around them. This readable article contains enough real sentences for article extraction, native find, and reader tests. Needle appears in this paragraph.</p>`).join('')}</article><a href="/second" id="peek-link">Peek this link</a><a href="/download" id="download-link">Download fixture</a><input aria-label="Draft"></body></html>`)
+      }
+      if (route === '/identity/accept-ch') {
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Accept-CH': 'Sec-CH-UA-Full-Version-List' })
+        return response.end('<!doctype html><title>CH</title><h1>Local fixture page</h1>')
+      }
+      if (route === '/identity/sw.js') {
+        response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
+        return response.end('self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim())); self.addEventListener("message", (e) => e.source.postMessage(navigator.userAgent));')
       }
       if (route === '/identity/redirect') {
         response.writeHead(302, { Location: '/identity/target' })

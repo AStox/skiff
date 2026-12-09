@@ -10,7 +10,26 @@ const plog = require('./log').scope('permissions')
 
 const DAY = 86400000
 const OWNER = 'stock.browser-data'
-const automatic = new Set(['fullscreen', 'pointerLock', 'clipboard-sanitized-write'])
+// Chrome grants these without a user prompt; denying them breaks Storage Access (reCAPTCHA) and makes permission queries look headless.
+const automatic = new Set([
+  'fullscreen', 'pointerLock', 'clipboard-sanitized-write',
+  'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock',
+  'payment-handler', 'storage-access', 'top-level-storage-access'
+])
+const webPermissionMap = {
+  notifications: 'notifications', geolocation: 'geolocation', midi: 'midi',
+  camera: 'media', microphone: 'media', 'speaker-selection': 'speaker-selection',
+  'display-capture': 'display-capture', 'clipboard-read': 'clipboard-read',
+  'clipboard-write': 'clipboard-sanitized-write', 'background-sync': 'background-sync',
+  'background-fetch': 'background-fetch', accelerometer: 'sensors', gyroscope: 'sensors',
+  magnetometer: 'sensors', 'ambient-light-sensor': 'sensors',
+  'screen-wake-lock': 'screen-wake-lock', 'payment-handler': 'payment-handler',
+  'storage-access': 'storage-access', 'top-level-storage-access': 'top-level-storage-access',
+  'persistent-storage': 'persistent-storage', 'idle-detection': 'idle-detection',
+  'window-management': 'window-management', 'local-fonts': 'local-fonts',
+  'keyboard-lock': 'keyboardLock', 'pointer-lock': 'pointerLock'
+}
+const deniedByDefault = new Set(['periodic-background-sync'])
 const permissionNames = {
   media: 'use your camera or microphone', geolocation: 'know your location', notifications: 'show notifications',
   fullscreen: 'enter fullscreen', pointerLock: 'lock the pointer', 'clipboard-sanitized-write': 'write to the clipboard',
@@ -227,7 +246,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       if (allow && ['media', 'display-capture'].includes(permission)) emit('browser-permission-granted', { tabId: contents.get(wc)?.tab.id || null, permission })
       callback(allow)
     }
-    if (stopped || !origin || !Object.hasOwn(permissionNames, permission)) { outcome(false, stopped ? 'stopped' : !origin ? 'no-origin' : 'unsupported'); callback(false); return }
+    if (stopped || !origin) { outcome(false, stopped ? 'stopped' : 'no-origin'); callback(false); return }
     const grant = grantFor(partition, origin, permission)
     if (grant) {
       outcome(grant.decision === 'allow', `stored-${grant.lifetime}`)
@@ -236,6 +255,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       return
     }
     if (automatic.has(permission)) { outcome(true, 'automatic'); callback(true); return }
+    if (!Object.hasOwn(permissionNames, permission)) { outcome(false, 'unsupported'); callback(false); return }
     if (!dialog?.showMessageBox || !wc || wc.isDestroyed?.()) { outcome(false, 'no-dialog'); callback(false); return }
     const id = crypto.randomUUID()
     const request = { id, partition, origin, permission, tabId: contents.get(wc)?.tab.id || null }
@@ -312,6 +332,17 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       // The callback throws when the frame went away while the dialog was open.
       callback({ video: choice.source, ...(tab && request.audioRequested && { audio: request.frame }) })
     } catch (e) { plog.warn('display capture failed', { host, error: e.message }); try { callback(null) } catch {} }
+  }
+  function permissionState(session, requestingUrl, webName) {
+    if (stopped || typeof webName !== 'string') return 'denied'
+    const entry = sessions.get(session)
+    const origin = originOf(requestingUrl)
+    if (!entry || !origin) return 'denied'
+    if (deniedByDefault.has(webName)) return 'denied'
+    const permission = webPermissionMap[webName] || webName
+    const grant = grantFor(entry.partition, origin, permission)
+    if (grant) return grant.decision === 'allow' && grant.lifetime !== 'once' ? 'granted' : grant.decision === 'block' ? 'denied' : 'prompt'
+    return automatic.has(permission) ? 'granted' : 'prompt'
   }
   function attachSession(session, partition) {
     if (stopped || sessions.has(session)) return
@@ -466,7 +497,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     data.permissions = data.permissions.filter((r) => r.lifetime === 'remember' && !privatePartition(r.partition))
     data.zoom = data.zoom.filter((r) => !privatePartition(r.partition))
   }
-  return { register, recordVisit, attachSession, applyZoom, rememberZoom, forgetPartition, snapshot, stop }
+  return { register, recordVisit, attachSession, permissionState, applyZoom, rememberZoom, forgetPartition, snapshot, stop }
 }
 
 module.exports = { createBrowserData }
