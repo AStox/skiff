@@ -40,7 +40,7 @@ function setup({ agents = [{ name: 'Fake', command: AGENT }], page = PAGE, api =
   }
   test.after(() => {
     for (const ai of live) ai.stop()
-    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 })
   })
   return { ai: make(), make, s, web, pushes, reads, dir: path.join(dir, 'ai') }
 }

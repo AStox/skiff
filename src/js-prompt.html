@@ -1,0 +1,36 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Prompt</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f4f1; --ink: #1d1b19; --muted: #6b6661; --line: #cfc9c2; --field: #fff; --accent: #2f6fed; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #242220; --ink: #f1eeea; --muted: #a39d96; --line: #4a4642; --field: #1a1918; --accent: #5b92ff; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 20px; background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, sans-serif; user-select: none; }
+  h1 { margin: 0 0 6px; font-size: 14px; font-weight: 600; color: var(--muted); overflow-wrap: anywhere; }
+  p { margin: 0 0 12px; font-size: 14px; overflow-wrap: anywhere; max-height: 60px; overflow-y: auto; }
+  p:empty { display: none; }
+  input { display: block; width: 100%; padding: 6px 8px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px; user-select: text; }
+  input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+  .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+  button { padding: 5px 14px; font: inherit; color: var(--ink); background: var(--field); border: 1px solid var(--line); border-radius: 6px; }
+  button.primary { color: #fff; background: var(--accent); border-color: var(--accent); }
+</style>
+<form id="form">
+  <h1 id="title"></h1>
+  <p id="message"></p>
+  <input id="input" autocomplete="off" autofocus>
+  <div class="row"><button type="button" id="cancel">Cancel</button><button type="submit" class="primary">OK</button></div>
+</form>
+<script>
+  const q = new URLSearchParams(location.search)
+  const $ = (id) => document.getElementById(id)
+  $('title').textContent = q.get('host') ? `${q.get('host')} says` : 'This page says'
+  $('message').textContent = q.get('message') || ''
+  const input = $('input')
+  input.value = q.get('value') || ''
+  input.select()
+  $('form').addEventListener('submit', (e) => { e.preventDefault(); window.jsPrompt.submit(input.value) })
+  $('cancel').addEventListener('click', () => window.jsPrompt.submit(null))
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') window.jsPrompt.submit(null) })
+</script>

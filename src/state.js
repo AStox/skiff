@@ -148,10 +148,11 @@ function getTab(s, id) {
   return tab
 }
 
+const isViewSource = (u) => u.protocol === 'view-source:' && /^view-source:https?:\/\//i.test(u.href)
 function webUrl(url) {
   if (!URL.canParse(url)) throw bad(`Not a URL: ${url}`)
   const u = new URL(url)
-  if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'chrome-extension:') throw bad(`Only http and https URLs can be opened, not ${u.protocol}`)
+  if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'chrome-extension:' && !isViewSource(u)) throw bad(`Only http and https URLs can be opened, not ${u.protocol}`)
   return u.href
 }
 
@@ -265,7 +266,7 @@ function load(raw = {}) {
     else delete item.chat
     if (item.browserIdentity !== null && !validTabIdentity(item.browserIdentity)) delete item.browserIdentity
   }
-  s.tabs = s.tabs.filter((t) => findSpace(s, t.spaceId) && (/^https?:/.test(t.url) || t.chat))
+  s.tabs = s.tabs.filter((t) => findSpace(s, t.spaceId) && (/^(?:https?|view-source:https?):/.test(t.url) || t.chat))
   s.archive = s.archive.filter((a) => !/^skiff:/.test(a.url) || a.chat)
   for (const tab of s.tabs) tab.sessionPartition ||= findSpace(s, tab.spaceId)?.sessionPartition || 'persist:main'
   loadOrganization(s, raw)

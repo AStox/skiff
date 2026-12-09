@@ -175,6 +175,54 @@ test.describe('client hints, permissions and service worker identity', () => {
   })
 })
 
+test('everyday browser basics: mute, duplicate, view-source, background links, persistent-storage and window.prompt', async ({ skiff }) => {
+  test.setTimeout(90_000)
+  const home = (await skiff.state()).spaces[0]
+  const tab = await skiff.rpc('tabs.create', { url: skiff.origin + '/basics/one', spaceId: home.id })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const page = await skiff.page('/basics/one')
+  await expect(page.getByRole('heading', { name: 'Local fixture page' })).toBeVisible()
+
+  // persistent-storage permission is granted automatically.
+  expect(await page.evaluate(async () => (await navigator.permissions.query({ name: 'persistent-storage' })).state)).toBe('granted')
+
+  // tabs.mute toggles audio mute on the live webContents and reports it in state.
+  expect(await skiff.rpc('tabs.mute', { id: tab.id })).toEqual({ id: tab.id, muted: true })
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id)?.muted).toBe(true)
+  expect(await skiff.app.evaluate(({ webContents }, url) => webContents.getAllWebContents().find((w) => w.getURL() === url)?.isAudioMuted(), tab.url)).toBe(true)
+  expect(await skiff.rpc('tabs.mute', { id: tab.id, muted: false })).toEqual({ id: tab.id, muted: false })
+
+  // Ctrl+click (Linux) / Meta+click (macOS) opens a link in the background without stealing focus.
+  const mod = process.platform === 'darwin' ? 'Meta' : 'Control'
+  const beforeCount = (await skiff.state()).tabs.length
+  await page.getByRole('link', { name: 'Open in new tab' }).click({ modifiers: [mod] })
+  await expect.poll(async () => (await skiff.state()).tabs.length).toBe(beforeCount + 1)
+  expect((await skiff.state()).activeTabBySpace[home.id]).toBe(tab.id)
+
+  // tabs.duplicate opens a copy in the same space and profile.
+  const dup = await skiff.rpc('tabs.duplicate', { id: tab.id })
+  expect(dup.url).toBe(tab.url)
+  expect(dup.spaceId).toBe(tab.spaceId)
+  expect(dup.sessionPartition).toBe(tab.sessionPartition)
+
+  // tabs.viewSource opens a view-source tab showing the raw HTML source.
+  const src = await skiff.rpc('tabs.viewSource', { id: tab.id })
+  expect(src.url).toBe(`view-source:${tab.url}`)
+  await expect.poll(() => skiff.app.evaluate(async ({ webContents }, url) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)
+    return wc && !wc.isLoading() ? wc.executeJavaScript('document.body.innerText').catch(() => '') : ''
+  }, src.url)).toContain('<h1>Local fixture page</h1>')
+
+  // window.prompt opens Skiff's modal and returns the submitted value.
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const answer = page.evaluate(() => window.prompt('Enter code', 'init'))
+  const promptWin = await skiff.app.waitForEvent('window', { predicate: (w) => w.url().includes('js-prompt.html') })
+  await expect(promptWin.locator('#message')).toHaveText('Enter code')
+  await promptWin.locator('#input').fill('42')
+  await promptWin.locator('#input').press('Enter').catch(() => {})
+  expect(await answer).toBe('42')
+})
+
 test('a compatible tab stays pinned through navigation and restart in a native profile', async ({ skiff }) => {
   test.setTimeout(120_000)
   const home = (await skiff.state()).spaces[0]

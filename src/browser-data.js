@@ -10,11 +10,11 @@ const plog = require('./log').scope('permissions')
 
 const DAY = 86400000
 const OWNER = 'stock.browser-data'
-// Chrome grants these without a user prompt; denying them breaks Storage Access (reCAPTCHA) and makes permission queries look headless.
+// Chrome grants these without a user prompt; denying them breaks Storage Access (reCAPTCHA), offline apps and makes permission queries look headless.
 const automatic = new Set([
   'fullscreen', 'pointerLock', 'clipboard-sanitized-write',
   'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock',
-  'payment-handler', 'storage-access', 'top-level-storage-access'
+  'payment-handler', 'persistent-storage', 'storage-access', 'top-level-storage-access'
 ])
 const webPermissionMap = {
   notifications: 'notifications', geolocation: 'geolocation', midi: 'midi',

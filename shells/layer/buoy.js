@@ -188,7 +188,7 @@ function renderDock(box, spaces, extra) {
     const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
     return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
   })
-  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), home, active, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), home, active, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)

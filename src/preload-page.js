@@ -297,6 +297,36 @@ if (/^https?:$/.test(location.protocol)) {
   })
 }
 
+// Electron does not implement window.prompt() and does not focus the owning tab when a web Notification is clicked.
+if (/^https?:$/.test(location.protocol)) {
+  contextBridge.executeInMainWorld({
+    func: (askPrompt, onNotifyClick) => {
+      if (typeof window.prompt === 'function') {
+        window.prompt = new Proxy(window.prompt, {
+          apply(_target, _self, args) {
+            const message = args[0] === undefined ? '' : String(args[0])
+            const defaultValue = args[1] === undefined ? '' : String(args[1])
+            return askPrompt(message, defaultValue)
+          }
+        })
+      }
+      if (typeof window.Notification === 'function') {
+        window.Notification = new Proxy(window.Notification, {
+          construct(target, args, newTarget) {
+            const notice = Reflect.construct(target, args, newTarget)
+            try { notice.addEventListener('click', () => onNotifyClick()) } catch {}
+            return notice
+          }
+        })
+      }
+    },
+    args: [
+      (message, defaultValue) => ipcRenderer.sendSync('skiff:js-prompt', { message, defaultValue }),
+      () => ipcRenderer.send('skiff:notification-click')
+    ]
+  })
+}
+
 // Electron shows no authenticator window, so a WebAuthn request would wait silently for its timeout. The page world's
 // get/create are wrapped (a Proxy, so name and length stay) to ask the host for a popup (src/passkey.js) whose Cancel
 // aborts the request. Conditional (autofill) and publicKey-less calls go straight through. Keep this last: a throw here ends the file.

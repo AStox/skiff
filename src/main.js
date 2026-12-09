@@ -36,6 +36,8 @@ const { createSyncServer } = require('./sync-server')
 const D = require('./desktops')
 const { createHttpAuth } = require('./http-auth')
 const { createPasskey } = require('./passkey')
+const { createJsPrompt } = require('./js-prompt')
+const { buildPageContextMenu, createExternalUrlHandler, createCertHandler, createDevicePicker, errorPageUrl } = require('./page-basics')
 
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
@@ -537,6 +539,13 @@ function moveToSpaceMenu(id) {
   return [{ label: 'Move to Space', submenu: targets.map((space) => ({ label: space.name, click: () => move(space.id).catch(console.error) })) }]
 }
 
+const errorPageFile = path.join(__dirname, 'error-page.html')
+const errorPagePrefix = pathToFileURL(errorPageFile).href
+const openExternalApp = createExternalUrlHandler({ dialog, shell, getWindow: () => win })
+const certHandler = createCertHandler({ dialog, getWindow: () => win })
+const devicePicker = createDevicePicker({ dialog, getWindow: () => win })
+const jsPrompt = createJsPrompt({ BrowserWindow, ipcMain, fallbackWindow: () => win })
+
 function createView(tab) {
   if (tab.chat) return createChatView(tab)
   const { id } = tab
@@ -549,6 +558,7 @@ function createView(tab) {
   views.set(id, view)
   pageFeatures?.attach(tab, view)
   extensions.watchTab(wc)
+  devicePicker.attachWebContents(wc, partition)
   const update = (fields, live) => {
     const t = S.findTab(state, id)
     if (!t || views.get(id) !== view) return
@@ -625,21 +635,91 @@ function createView(tab) {
     const current = S.findTab(state, id)
     if (current) browserData?.recordVisit(current, { url: wc.getURL(), title: wc.getTitle() })
   })
+  wc.on('did-fail-load', (_e, code, description, validatedURL, isMainFrame) => {
+    const current = S.findTab(state, id)
+    if (!isMainFrame || code === -3 || !current || current.agent || views.get(id) !== view) return
+    if (!/^https?:\/\//i.test(validatedURL || '')) return
+    wc.loadURL(errorPageUrl(errorPageFile, { url: validatedURL, code, description })).catch(() => {})
+  })
+  wc.on('will-prevent-unload', (e) => {
+    const current = S.findTab(state, id)
+    if (quitting || !current || current.agent || views.get(id) !== view) return
+    const opts = { type: 'question', message: 'Leave site?', detail: 'Changes you made may not be saved.', buttons: ['Stay', 'Leave'], defaultId: 0, cancelId: 0, noLink: true }
+    const answer = win && !win.isDestroyed() ? dialog.showMessageBoxSync(win, opts) : dialog.showMessageBoxSync(opts)
+    if (answer === 1) e.preventDefault()
+  })
+  let hungPrompt = false
+  wc.on('unresponsive', () => {
+    const current = S.findTab(state, id)
+    if (hungPrompt || !current || current.agent || views.get(id) !== view || !shown.includes(view)) return
+    hungPrompt = true
+    let recovered = false
+    const onBack = () => { recovered = true }
+    wc.once('responsive', onBack)
+    const opts = { type: 'warning', message: 'This page is not responding', detail: current.title || current.url, buttons: ['Wait', 'Reload'], defaultId: 0, cancelId: 0, noLink: true }
+    Promise.resolve().then(() => (win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts))).then(({ response }) => {
+      wc.removeListener('responsive', onBack)
+      hungPrompt = false
+      if (!recovered && response === 1 && !wc.isDestroyed()) {
+        wc.forcefullyCrashRenderer?.()
+        loadTab(wc, current, current.url).catch(() => {})
+      }
+    }).catch(() => { wc.removeListener('responsive', onBack); hungPrompt = false })
+  })
   wc.on('context-menu', (_event, info) => {
-    const menu = [
-      { label: 'Find in Page', click: () => rpc('ui.openFind', { id }) },
-      { label: 'Read Article', click: () => rpc('ui.openReader', { id }) },
-      { label: 'Site Controls', click: () => rpc('ui.openTools', { section: 'sites', id }) },
-      ...moveToSpaceMenu(id),
-      ...(info.linkURL && /^https?:/.test(info.linkURL) ? [
-        { label: 'Peek Link', click: () => rpc('peek.open', { url: info.linkURL, sourceId: id }) },
-        { label: 'Open Link in Split', click: async () => {
-          const other = S.createTab(state, { url: info.linkURL, spaceId: tab.spaceId, activate: false })
-          other.sessionPartition = tab.sessionPartition
-          await rpc('split.set', { ids: [id, other.id] })
-        } }
-      ] : [])
-    ]
+    const current = S.findTab(state, id)
+    const url = wc.getURL()
+    const menu = buildPageContextMenu(info, {
+      mac: process.platform === 'darwin',
+      canGoBack: wc.navigationHistory.canGoBack(),
+      canGoForward: wc.navigationHistory.canGoForward(),
+      muted: wc.isAudioMuted(),
+      canViewSource: /^https?:\/\//i.test(url),
+      moveToSpace: moveToSpaceMenu(id),
+      replaceMisspelling: (word) => wc.replaceMisspelling(word),
+      addToDictionary: (word) => wc.session.addWordToSpellCheckerDictionary(word),
+      openInBackground: (href) => {
+        if (!current) return
+        const created = S.createTab(state, { url: href, spaceId: current.spaceId, parentId: current.id, activate: false }, Date.now())
+        created.sessionPartition = current.sessionPartition || 'persist:main'
+        changed()
+      },
+      peekLink: (href) => rpc('peek.open', { url: href, sourceId: id }),
+      openInSplit: async (href) => {
+        const other = S.createTab(state, { url: href, spaceId: tab.spaceId, activate: false })
+        other.sessionPartition = tab.sessionPartition
+        await rpc('split.set', { ids: [id, other.id] })
+      },
+      copyText: (text) => clipboard.writeText(text),
+      downloadURL: (href) => wc.downloadURL(href),
+      copyImageAt: (x, y) => wc.copyImageAt(x, y),
+      undo: () => wc.undo(),
+      redo: () => wc.redo(),
+      cut: () => wc.cut(),
+      copy: () => wc.copy(),
+      paste: () => wc.paste(),
+      pasteAndMatchStyle: () => wc.pasteAndMatchStyle(),
+      selectAll: () => wc.selectAll(),
+      lookUp: () => wc.showDefinitionForSelection?.(),
+      searchSelection: (text) => {
+        if (!current) return
+        const searchUrl = (state.settings.searchUrl || S.GOOGLE).replace('%s', encodeURIComponent(text))
+        const created = S.createTab(state, { url: searchUrl, spaceId: current.spaceId, parentId: current.id, activate: true }, Date.now())
+        created.sessionPartition = current.sessionPartition || 'persist:main'
+        changed()
+      },
+      back: () => rpc('tabs.back', { id }),
+      forward: () => rpc('tabs.forward', { id }),
+      reload: () => rpc('tabs.reload', { id }),
+      openFind: () => rpc('ui.openFind', { id }),
+      openReader: () => rpc('ui.openReader', { id }),
+      toggleMute: () => rpc('tabs.mute', { id }),
+      openSiteControls: () => rpc('ui.openTools', { section: 'sites', id }),
+      savePage: () => rpc('tabs.savePage', { id }),
+      print: () => rpc('tabs.print', { id }),
+      viewSource: () => rpc('tabs.viewSource', { id }),
+      inspectElement: (x, y) => wc.inspectElement(x, y)
+    })
     Menu.buildFromTemplate(menu).popup({ window: win })
   })
   // A main-frame address that wants another user agent than the page has (a listed site) is cancelled and loaded again with it, so no request goes out with the wrong one.
@@ -650,10 +730,11 @@ function createView(tab) {
     loadTab(wc, current, e.url).catch(() => {})
   }
   wc.on('will-navigate', (e) => {
-    if (/^(https?|chrome-extension):/.test(e.url)) return reidentify(e)
+    if (/^(?:https?|chrome-extension|view-source:https?):/.test(e.url)) return reidentify(e)
     e.preventDefault()
     // bb in a Skiff tab opens an app link by navigating to it.
-    if (tabLink(e.url)) openExternalUrl(e.url).catch(console.error)
+    if (tabLink(e.url)) return void openExternalUrl(e.url).catch(console.error)
+    openExternalApp(e.url, { partition, pageUrl: wc.getURL() }).catch(console.error)
   })
   const openWindow = ({ url, disposition }) => {
     // A sign-in popup (window.open with features) is a real child window, so the page keeps its handle and opener; any other new window is a tab.
@@ -667,8 +748,10 @@ function createView(tab) {
     } else if (opener && /^https?:/i.test(url)) {
       const created = S.createTab(state, { url, spaceId: opener.spaceId, parentId: opener.id, activate: false }, Date.now())
       created.sessionPartition = opener.sessionPartition || 'persist:main'
-      if (S.activeTab(state) === opener) S.activateTab(state, { id: created.id }, Date.now())
+      if (disposition !== 'background-tab' && S.activeTab(state) === opener) S.activateTab(state, { id: created.id }, Date.now())
       changed()
+    } else if (url && !/^https?:/i.test(url)) {
+      openExternalApp(url, { partition, pageUrl: wc.getURL() }).catch(console.error)
     }
     return { action: 'deny' }
   }
@@ -1798,13 +1881,55 @@ def('tabs.navigate', '{id?, url, browserIdentity?, agent?, look?}', "Navigate a 
 })
 def('tabs.back', '{id?}', 'Go back in a tab', step(-1))
 def('tabs.forward', '{id?}', 'Go forward in a tab', step(1))
-def('tabs.reload', '{id?, ignoreCache?}', 'Reload a tab; ignoreCache: true bypasses the cache', (p) => page((wc) => (p.ignoreCache === true ? wc.reloadIgnoringCache() : wc.reload()))(p))
+def('tabs.reload', '{id?, ignoreCache?}', 'Reload a tab; ignoreCache: true bypasses the cache', (p) => page((wc, tab) => {
+  if (wc.getURL().startsWith(errorPagePrefix)) return loadTab(wc, tab, tab.url).catch(() => {})
+  return p.ignoreCache === true ? wc.reloadIgnoringCache() : wc.reload()
+})(p))
 def('tabs.zoom', '{id?, delta}', 'Zoom a page in (1), out (-1) or back to 100% (0); returns {factor}, or null when the tab is not loaded', (p) => {
   if (![1, -1, 0].includes(p.delta)) throw S.err('bad_params', 'delta must be 1, -1 or 0')
   const wc = views.get(S.getTab(state, p.id).id)?.webContents
   return wc ? { factor: zoomStep(wc, p.delta) } : null
 })
 def('tabs.print', '{id?}', 'Print a tab', page((wc) => wc.print()))
+def('tabs.mute', '{id?, muted?}', 'Mute or unmute a tab; toggles when muted is omitted', (p) => {
+  const tab = S.getTab(state, p.id)
+  const wc = views.get(tab.id)?.webContents
+  if (!wc || wc.isDestroyed()) return null
+  const muted = p.muted === undefined ? !wc.isAudioMuted() : Boolean(p.muted)
+  wc.setAudioMuted(muted)
+  runtime.set(tab.id, { ...runtime.get(tab.id), muted })
+  changedSoon()
+  return { id: tab.id, muted }
+})
+def('tabs.duplicate', '{id?}', 'Open a copy of a tab in the same space and profile', (p) => {
+  const tab = S.getTab(state, p.id)
+  const url = views.get(tab.id)?.webContents.getURL() || tab.url
+  if (!/^https?:\/\//i.test(url)) throw S.err('bad_params', 'Only web tabs can be duplicated')
+  const created = S.createTab(state, { url, spaceId: tab.spaceId, parentId: tab.id, activate: true }, Date.now())
+  created.sessionPartition = tab.sessionPartition || 'persist:main'
+  changed()
+  return created
+})
+def('tabs.savePage', '{id?}', 'Save a web page to disk as HTML', async (p) => {
+  const tab = S.getTab(state, p.id)
+  const wc = views.get(tab.id)?.webContents
+  if (!wc || wc.isDestroyed() || !/^https?:\/\//i.test(wc.getURL())) throw S.err('bad_params', 'This tab has no web page to save')
+  const base = (wc.getTitle() || tab.title || 'page').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'page'
+  const opts = { title: 'Save Page As', defaultPath: path.join(app.getPath('downloads'), `${base}.html`), filters: [{ name: 'Webpage, Complete', extensions: ['html', 'htm'] }] }
+  const { canceled, filePath } = await (win && !win.isDestroyed() ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
+  if (canceled || !filePath) return { saved: false }
+  await wc.savePage(filePath, 'HTMLComplete')
+  return { saved: true, path: filePath }
+})
+def('tabs.viewSource', '{id?}', 'Open the HTML source of a web tab in a new tab', (p) => {
+  const tab = S.getTab(state, p.id)
+  const url = views.get(tab.id)?.webContents.getURL() || tab.url
+  if (!/^https?:\/\//i.test(url)) throw S.err('bad_params', 'View source requires an HTTP or HTTPS page')
+  const created = S.createTab(state, { url: `view-source:${url}`, spaceId: tab.spaceId, parentId: tab.id, activate: true }, Date.now())
+  created.sessionPartition = tab.sessionPartition || 'persist:main'
+  changed()
+  return created
+})
 def('tabs.copyUrl', '{id?}', 'Copy the address of a tab to the clipboard and show a confirmation; returns {url}, or null with no active tab', (p) => {
   if (p.id === undefined && !S.activeTab(state)) return null
   const tab = S.getTab(state, p.id)
@@ -2966,6 +3091,7 @@ function getSession(partition) {
   extensions.attach(ses, partition)
   ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-page.js') })
   browserData.attachSession(ses, partition)
+  devicePicker.attachSession(ses, partition)
   return ses
 }
 
@@ -3236,6 +3362,22 @@ function startUpdates() {
 }
 
 app.on('login', createHttpAuth({ BrowserWindow, ipcMain, fallbackWindow: () => win }))
+app.on('certificate-error', certHandler.onCertificateError)
+app.on('select-client-certificate', certHandler.onSelectClientCertificate)
+ipcMain.on('skiff:js-prompt', jsPrompt)
+ipcMain.on('skiff:notification-click', (e) => {
+  if (!state) return
+  const entry = [...views.entries()].find(([, view]) => view.webContents === e.sender)
+  if (!entry) return
+  const [tabId] = entry
+  if (!S.findTab(state, tabId)) return
+  call('tabs.activate', { id: tabId }).catch(console.error)
+  if (win && !win.isDestroyed()) {
+    if (win.isMinimized()) win.restore()
+    win.show()
+    win.focus()
+  }
+})
 createPasskey({ BrowserWindow, ipcMain, fallbackWindow: () => win })
 
 diag.install({ electronApp: app, ipcMain, roleOf, windowRole })

@@ -97,7 +97,8 @@
       "notarize": true,
       "extendInfo": {
         "NSCameraUsageDescription": "Web pages you visit can ask to use your camera.",
-        "NSMicrophoneUsageDescription": "Web pages you visit can ask to use your microphone."
+        "NSMicrophoneUsageDescription": "Web pages you visit can ask to use your microphone.",
+        "NSLocationUsageDescription": "Web pages you visit can ask for your location."
       }
     },
     "protocols": [
