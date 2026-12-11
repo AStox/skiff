@@ -179,12 +179,9 @@ async function enter(id) {
 const AGENT_WORDS = { working: 'working', idle: 'idle', done: 'done', asking: 'asks for this tab' }
 const agentStateOf = (tab) => (tab.agentRequest ? 'asking' : tab.agentState || 'idle')
 
-// The one mark an icon carries: the agent's state, else the speaker, else the unread dot (the page's own notice counts too).
+// The one mark an icon carries: the speaker, else the unread dot (agent tabs show their state with their border alone, no dot).
 function dockMark(tab) {
-  if (agentNameOf(tab)) {
-    const phase = agentStateOf(tab)
-    return h('span', { class: 'agent-dot', 'data-state': phase, 'data-unseen': phase === 'done' && tab.agentUnseen, 'aria-hidden': 'true' })
-  }
+  if (agentNameOf(tab)) return speaker(tab)
   return speaker(tab) || (tab.bucket === 'unread' || siteNotice(tab) ? h('span', { class: 'buoy-unread', 'aria-hidden': 'true' }) : null)
 }
 

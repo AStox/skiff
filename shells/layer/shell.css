@@ -287,14 +287,10 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 :is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more)[aria-expanded='true'] { background: color-mix(in srgb, var(--buoy-ink) 10%, transparent); }
 .buoy-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--buoy-rim); }
 
-/* Marks: an agent's state (a ring in the pill's colour so it parts from the icon), or the unread dot. */
-:is(#buoy-row, .bx-row) .buoy-tab .agent-dot { position: absolute; right: -1px; bottom: -1px; width: 8px; height: 8px; box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)); }
-:is(#buoy-row, .bx-row) .buoy-tab .agent-dot[data-state='asking'] { background: #e5484d; }
-:is(#buoy-row, .bx-row) .buoy-tab .agent-dot[data-unseen] { box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)), 0 0 0 3px rgba(47, 158, 91, .45); }
-/* Every agent tab sits in a slightly larger, color-coded capsule so agent activity is unmistakable at a glance. */
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab { min-width: 26px; height: 24px; margin: 0 1px; border-radius: 8px; background: color-mix(in srgb, #7a5af8 16%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 62%, transparent); }
+/* Every agent tab wears a color-coded border (no corner dot) so agent activity is unmistakable at a glance. */
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab { min-width: 26px; height: 24px; margin: 0 1px; border-radius: 8px; background: color-mix(in srgb, #7a5af8 16%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #7a5af8 72%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab .favicon { width: 16px; height: 16px; opacity: 1; }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #2f9e5b 18%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #2f9e5b 72%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #2f9e5b 18%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #2f9e5b 82%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #2f9e5b 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #2f9e5b, 0 0 0 1.5px rgba(47, 158, 91, .28); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #e5484d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #e5484d, 0 0 0 1.5px rgba(229, 72, 77, .28); }
 /* An agent acting on a tab: its icon sits in a rich purple capsule ringed by a 2px arc that circles it (a steady ring with reduced motion). */
@@ -306,8 +302,8 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 }
 @keyframes agent-ring { to { --ring-turn: 360deg; } }
 @media (prefers-color-scheme: dark) {
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { background: color-mix(in srgb, #9b82fb 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 68%, transparent); }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #3cb96d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #3cb96d 74%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { background: color-mix(in srgb, #9b82fb 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #9b82fb 76%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #3cb96d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #3cb96d 82%, transparent); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #3cb96d 28%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #3cb96d, 0 0 0 1.5px rgba(60, 185, 109, .32); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #f25f64 26%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #f25f64, 0 0 0 1.5px rgba(242, 95, 100, .34); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #9b82fb 30%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 52%, transparent); }
@@ -319,7 +315,7 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 /* Active tab wins size and keeps its accent ring even when an agent is also attached. */
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current { min-width: 28px; height: 26px; border-radius: 9px; box-shadow: inset 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, .2); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current .favicon { width: 18px; height: 18px; }
-.buoy-unread { position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1.5px var(--buoy-bg); }
+.buoy-unread { position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)); }
 @media (prefers-color-scheme: dark) {
   #buoy { box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .55), 0 0 0 .5px rgba(0, 0, 0, .8); }
 }
@@ -477,7 +473,7 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 .row[data-section='done'] .row-main > :is(.favicon, .label) { opacity: .5; }
 .mark { flex: none; display: grid; place-items: center; width: 12px; height: 12px; }
 .row .mark { color: var(--faint); }
-.mark[data-mark='unread']::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.mark[data-mark='unread']::before { content: ''; width: 7px; height: 7px; border-radius: 50%; background: #e5484d; }
 .mark[data-mark='active']::before { content: ''; width: 8px; height: 8px; border: 1.5px solid currentColor; border-radius: 50%; }
 .mark[data-mark='progress']::before { content: ''; width: 10px; height: 10px; border: 1.5px solid currentColor; border-top-color: transparent; border-radius: 50%; }
 @media (prefers-reduced-motion: no-preference) { .row .mark[data-mark='progress']::before { animation: mark-spin .9s linear infinite; } }
