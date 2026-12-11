@@ -1555,7 +1555,7 @@ test('scalar browser settings reject partial invalid writes and persist valid no
     assert.throws(() => S.setSettings(s, params), { code: 'bad_params' })
     assert.deepEqual(s.settings, before)
   }
-  const values = { historyRetentionDays: 0, downloadAskWhere: false, downloadDirectory: '/home/user/Downloads', memorySaver: true, memorySaverMinutes: 10080, transcriptRecovery: true, transcriptRetentionDays: 3650 }
+  const values = { historyRetentionDays: 0, downloadAskWhere: true, downloadDirectory: '/home/user/Downloads', memorySaver: true, memorySaverMinutes: 10080, transcriptRecovery: true, transcriptRetentionDays: 3650 }
   S.setSettings(s, values)
   const loaded = S.load(JSON.parse(JSON.stringify(S.persistable(s))))
   for (const [key, value] of Object.entries(values)) assert.equal(loaded.settings[key], value)

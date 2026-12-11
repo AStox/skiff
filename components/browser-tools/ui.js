@@ -114,9 +114,19 @@ async function downloads() {
   const data = await call('downloads.list', {includePrivate:privateDownloads})
   const privateToggle = input('', 'checkbox'); privateToggle.checked=privateDownloads
   privateToggle.addEventListener('change',() => {privateDownloads=privateToggle.checked;render()})
-  return [el('p', {}, 'Clearing this list never deletes downloaded files. Private download metadata lasts only in memory; files you explicitly save remain on disk.'),el('label',{class:'check'},privateToggle,'Show this session’s private downloads'), action('Clear finished downloads', 'downloads.clear'), ...empty(entries(data).filter(matching).map((item) => {
-    const active = ['progressing', 'pending', 'paused'].includes(item.state)
-    return row(item.filename, `${item.state} · ${item.receivedBytes || 0} / ${item.totalBytes || '?'} bytes · ${item.sourceTitle || item.sourceUrl || item.url}`, el('progress', { max: item.totalBytes || 1, value: item.receivedBytes || 0, 'aria-label': `Download progress: ${item.filename}` }), ...(active ? [action('Cancel', 'downloads.cancel', { id: item.id })] : item.state === 'completed' ? [action('Open file', 'downloads.open', { id: item.id }), action('Show in folder', 'downloads.reveal', { id: item.id })] : [action('Retry', 'downloads.retry', { id: item.id })]))
+  return [el('p', {}, 'Clearing this list never deletes downloaded files. Private download metadata lasts only in memory; files you explicitly save remain on disk.'),el('label',{class:'check'},privateToggle,'Show this session’s private downloads'), el('div', {class:'actions'}, action('Open downloads folder', 'downloads.openFolder'), action('Clear finished downloads', 'downloads.clear')), ...empty(entries(data).filter(matching).map((item) => {
+    const active = ['progressing', 'pending', 'paused'].includes(item.state) || Boolean(item.awaitingSave)
+    const status = item.awaitingSave ? 'waiting for save location' : item.state
+    const controls = active
+      ? [
+          ...(item.state === 'progressing' && !item.awaitingSave ? [action('Pause', 'downloads.pause', { id: item.id })] : []),
+          ...(item.state === 'paused' ? [action('Resume', 'downloads.resume', { id: item.id })] : []),
+          action('Cancel', 'downloads.cancel', { id: item.id })
+        ]
+      : item.state === 'completed'
+        ? [action('Open file', 'downloads.open', { id: item.id }), action('Show in folder', 'downloads.reveal', { id: item.id }), action('Remove', 'downloads.remove', { id: item.id })]
+        : [...(!/^blob:/i.test(item.url || '') ? [action('Retry', 'downloads.retry', { id: item.id })] : []), action('Remove', 'downloads.remove', { id: item.id })]
+    return row(item.filename, `${status} · ${item.receivedBytes || 0} / ${item.totalBytes || '?'} bytes · ${item.sourceTitle || item.sourceUrl || item.url}${item.error ? ` · ${item.error}` : ''}`, el('progress', { max: item.totalBytes || 1, value: item.receivedBytes || 0, 'aria-label': `Download progress: ${item.filename}` }), ...controls)
   }), 'No downloads yet.')]
 }
 async function sites() {

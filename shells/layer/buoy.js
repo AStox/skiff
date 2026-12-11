@@ -43,6 +43,10 @@ let hiding = null
 let noticeText = ''
 let noticeTimer
 let press = null
+let downloadsSeenAt = 0
+let downloadsFadeTimer
+const DL_RING_C = 2 * Math.PI * 9
+const DL_RECENT_MS = 30000
 // Whether the pill was last laid out as a column; null before the first state.
 let facing = null
 // The extension panel: the card turned into an extension's popup, with a header to drag it by. The popup's own view, in this window but made by the main process, lies over #ext-body.
@@ -85,17 +89,56 @@ function renderPill() {
   $('update-pill').hidden = !update
   $('update-pill').title = update
   $('update-pill').setAttribute('aria-label', update)
+  const dlKey = renderBuoyDownloads()
   pill.classList.toggle('drop', hiding === key)
   pill.classList.toggle('tinted', per)
   pill.dataset.key = key
   syncPlaces()
   const vertical = buoyVertical(state)
   if (vertical !== facing) turn(vertical)
-  renderDock($('buoy-dock'), per ? [space] : state.spaces, `${nameShown}|${space.name}|${note}|${update}|${vertical}`)
+  renderDock($('buoy-dock'), per ? [space] : state.spaces, `${nameShown}|${space.name}|${note}|${update}|${dlKey}|${vertical}`)
   renderExtras(vertical)
   for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(list === more.closest('.buoy-pill').dataset.key))
   fit()
   checkTip()
+}
+
+// Quiet download indicator on the resting Buoy: shows only while downloading or right after a download finishes.
+function renderBuoyDownloads() {
+  const btn = $('buoy-downloads')
+  if (!btn) return ''
+  const dl = state?.browserData?.downloads
+  const active = dl?.active || 0
+  const age = dl?.completedAt ? Date.now() - dl.completedAt : Infinity
+  const recentDone = Boolean(!active && dl?.completedAt && dl.completedAt > downloadsSeenAt && age < DL_RECENT_MS)
+  clearTimeout(downloadsFadeTimer)
+  if (recentDone) {
+    downloadsFadeTimer = setTimeout(() => { renderPill() }, Math.max(50, DL_RECENT_MS - age + 20))
+  }
+  const show = active > 0 || recentDone
+  btn.hidden = !show
+  if (!show) return ''
+  const paused = active > 0 && dl.paused === active
+  const indeterminate = active > 0 && (!dl.totalBytes || dl.awaitingSave === active)
+  const ratio = active > 0 && dl.totalBytes > 0 ? Math.min(1, dl.receivedBytes / dl.totalBytes) : recentDone ? 1 : 0
+  btn.classList.toggle('active', active > 0)
+  btn.classList.toggle('paused', paused)
+  btn.classList.toggle('indeterminate', indeterminate && !paused)
+  btn.classList.toggle('done', recentDone)
+  btn.style.setProperty('--dl-offset', String((1 - ratio) * DL_RING_C))
+  const count = $('buoy-downloads-count')
+  count.hidden = active <= 1
+  count.textContent = active > 1 ? String(active) : ''
+  const label = active > 0
+    ? (dl.awaitingSave > 0 && dl.awaitingSave === active
+      ? `Choose where to save ${active === 1 ? 'download' : `${active} downloads`}`
+      : paused ? `Downloads paused (${active})`
+        : dl.totalBytes > 0 ? `Downloading ${active === 1 ? '1 file' : `${active} files`} · ${Math.round(ratio * 100)}%`
+          : `Downloading ${active === 1 ? '1 file' : `${active} files`}`)
+    : 'Download complete · Open Downloads'
+  btn.title = label
+  btn.setAttribute('aria-label', label)
+  return `${active}|${recentDone ? 1 : 0}`
 }
 
 // With a pill per space, the active space's pill is #buoy (the card grows out of it); these are the others.
@@ -203,10 +246,13 @@ function renderDock(box, spaces, extra) {
     const rider = riders[0]
     const label = `${dockLabel(tab, rider)}${from.id !== home ? `, in ${from.name}` : ''}`
     const bring = Boolean(rider)
-    const working = agentNameOf(rider || tab) && agentStateOf(rider || tab) === 'working'
+    const agentTab = agentNameOf(rider || tab) ? (rider || tab) : null
+    const agentPhase = agentTab ? agentStateOf(agentTab) : ''
+    const agentUnseen = Boolean(agentTab && agentPhase === 'done' && agentTab.agentUnseen)
+    const working = agentPhase === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
     return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
       oncontextmenu: (event) => (group === 0 ? favoriteMenu : tabMenu)(event, tab)
     }, favicon(tab), dockMark(rider || tab))
@@ -530,6 +576,15 @@ document.addEventListener('pointerout', (e) => {
 wire(row)
 addGrips(pill)
 $('buoy-main').addEventListener('click', () => { if (!press?.moved) openCard('new') })
+$('buoy-downloads').addEventListener('click', () => {
+  if (press?.moved) return
+  downloadsSeenAt = Date.now()
+  if (open) {
+    clearBar()
+    grab()
+  } else openCard('new')
+  toggleDownloads(true)
+})
 $('update-pill').addEventListener('click', () => { if (!press?.moved) skiff.call('updates.install').catch((error) => notice(error.message || 'Update failed')) })
 appearance.addEventListener('change', renderPill)
 resizer.observe(row)

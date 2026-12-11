@@ -3,7 +3,7 @@
 const SWATCHES = ['#4f6bed', '#7c5ce0', '#d6336c', '#c2700e', '#2f9e5b', '#5f6b7a']
 const relative = new Intl.RelativeTimeFormat(undefined, { style: 'narrow' })
 
-const ui = { archive: false, settings: false, page: 'space', expanded: '', renaming: false, filter: 'all', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
+const ui = { archive: false, downloads: false, settings: false, page: 'space', expanded: '', renaming: false, filter: 'all', downloadFilter: 'all', downloadItems: [], downloadRequest: 0, downloadSpaceId: '', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
 const drawn = {}
 const importDialog = $('arc-import')
 let importer = null
@@ -273,6 +273,147 @@ async function restore(entry) {
   } catch (error) {
     showError(`${error.message || 'This archived tab could not be restored.'} Try again.`)
   }
+}
+
+const DL_CHIPS = [['all', 'All'], ['active', 'Active'], ['completed', 'Completed'], ['stopped', 'Stopped']]
+
+function dlBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 B'
+  if (bytes < 1024) return `${Math.round(bytes)} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let value = bytes / 1024
+  let i = 0
+  while (value >= 1024 && i < units.length - 1) { value /= 1024; i++ }
+  return `${value >= 10 ? Math.round(value) : value.toFixed(1)} ${units[i]}`
+}
+
+function dlActive(item) {
+  return item.state === 'progressing' || item.state === 'paused' || Boolean(item.awaitingSave)
+}
+
+function dlMeta(item) {
+  const host = hostOf(item.sourceUrl || item.url)
+  const parts = []
+  if (item.awaitingSave) {
+    parts.push('Choose where to save…')
+    if (item.receivedBytes > 0) parts.push(dlBytes(item.receivedBytes))
+    else if (item.totalBytes > 0) parts.push(dlBytes(item.totalBytes))
+  } else if (item.state === 'progressing') {
+    if (item.totalBytes > 0) {
+      const pct = Math.min(100, Math.round((item.receivedBytes || 0) * 100 / item.totalBytes))
+      parts.push(`${pct}%`)
+      parts.push(`${dlBytes(item.receivedBytes || 0)} / ${dlBytes(item.totalBytes)}`)
+    } else {
+      parts.push(dlBytes(item.receivedBytes || 0))
+    }
+    if (item.bytesPerSecond > 0) parts.push(`${dlBytes(item.bytesPerSecond)}/s`)
+  } else if (item.state === 'paused') {
+    parts.push('Paused')
+    parts.push(item.totalBytes > 0 ? `${dlBytes(item.receivedBytes || 0)} / ${dlBytes(item.totalBytes)}` : dlBytes(item.receivedBytes || 0))
+  } else if (item.state === 'completed') {
+    if (item.totalBytes > 0 || item.receivedBytes > 0) parts.push(dlBytes(item.totalBytes || item.receivedBytes))
+    if (item.updatedAt) parts.push(ago(item.updatedAt))
+  } else {
+    parts.push(item.state === 'cancelled' ? 'Cancelled' : 'Interrupted')
+    if (item.error) parts.push(item.error)
+  }
+  if (host) parts.push(host)
+  return parts.join(' · ')
+}
+
+function refreshDownloads() {
+  if (!state) return Promise.resolve()
+  const space = activeSpace()
+  ui.downloadSpaceId = space?.id || ''
+  const request = ++ui.downloadRequest
+  return Promise.resolve(skiff.call('downloads.list', { includePrivate: Boolean(space?.incognito) })).then((result) => {
+    if (request !== ui.downloadRequest) return
+    ui.downloadItems = Array.isArray(result?.entries) ? result.entries : []
+    renderPanel()
+  }).catch(() => {})
+}
+
+async function runDownloadAction(method, params, closeOnSuccess = false) {
+  const result = await call(method, params)
+  if (!result) return
+  if (closeOnSuccess) { closeCard(); return }
+  await refreshDownloads()
+}
+
+function downloadChips() {
+  const items = ui.downloadItems
+  const counts = {
+    all: items.length,
+    active: items.filter(dlActive).length,
+    completed: items.filter((item) => item.state === 'completed').length,
+    stopped: items.filter((item) => item.state === 'cancelled' || item.state === 'interrupted').length
+  }
+  return DL_CHIPS.map(([key, label]) => h('button', {
+    class: `chip${key === 'all' ? ' all' : ''}`, type: 'button', 'data-dl-filter': key, 'aria-pressed': String(ui.downloadFilter === key),
+    onclick: () => { ui.downloadFilter = key; renderPanel() }
+  }, label, h('span', { class: 'n' }, String(counts[key]))))
+}
+
+function downloadRow(item) {
+  const active = dlActive(item)
+  const completed = item.state === 'completed'
+  const paused = item.state === 'paused'
+  const stopped = item.state === 'cancelled' || item.state === 'interrupted'
+  const pct = item.totalBytes > 0 ? Math.min(100, Math.round((item.receivedBytes || 0) * 100 / item.totalBytes)) : 0
+  const indeterminate = active && !paused && (!item.totalBytes || item.awaitingSave)
+  const glyph = completed ? 'file' : paused ? 'pause' : stopped ? 'x' : 'download'
+  const canRetry = stopped && !/^blob:/i.test(item.url || '')
+  const main = h('button', {
+    class: 'row-main dl-main', type: 'button',
+    title: completed ? `${item.path || item.filename}\nClick to open` : (item.error || item.url || item.filename),
+    disabled: !completed,
+    onclick: () => { if (completed) runDownloadAction('downloads.open', { id: item.id }, true) }
+  },
+  h('span', { class: `dl-glyph${active ? ' active' : ''}${completed ? ' done' : ''}${stopped ? ' stopped' : ''}`, 'aria-hidden': 'true' }, icon(glyph)),
+  h('span', { class: 'dl-body' },
+    h('span', { class: 'dl-title-line' },
+      h('span', { class: 'label' }, item.filename),
+      item.private && h('span', { class: 'dl-tag' }, 'Private')),
+    h('span', { class: 'dl-meta' }, dlMeta(item)),
+    active && h('span', { class: `dl-bar${indeterminate ? ' indeterminate' : ''}${paused ? ' paused' : ''}`, role: 'progressbar', 'aria-label': `Download progress: ${item.filename}`, 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': indeterminate ? null : String(pct) },
+      h('span', { class: 'dl-bar-fill', style: indeterminate ? null : `width:${pct}%` }))))
+
+  const actions = []
+  if (item.state === 'progressing' && !item.awaitingSave) {
+    actions.push(h('button', { class: 'icon-btn', type: 'button', title: 'Pause', 'aria-label': `Pause ${item.filename}`, onclick: () => runDownloadAction('downloads.pause', { id: item.id }) }, icon('pause')))
+  } else if (paused) {
+    actions.push(h('button', { class: 'icon-btn', type: 'button', title: 'Resume', 'aria-label': `Resume ${item.filename}`, onclick: () => runDownloadAction('downloads.resume', { id: item.id }) }, icon('play')))
+  }
+  if (active) {
+    actions.push(h('button', { class: 'icon-btn', type: 'button', title: 'Cancel', 'aria-label': `Cancel ${item.filename}`, onclick: () => runDownloadAction('downloads.cancel', { id: item.id }) }, icon('x')))
+  }
+  if (completed) {
+    actions.push(h('button', { class: 'icon-btn reveal', type: 'button', title: 'Show in folder', 'aria-label': `Show ${item.filename} in folder`, onclick: () => runDownloadAction('downloads.reveal', { id: item.id }) }, icon('folder')))
+  }
+  if (canRetry) {
+    actions.push(h('button', { class: 'icon-btn', type: 'button', title: 'Retry', 'aria-label': `Retry ${item.filename}`, onclick: () => runDownloadAction('downloads.retry', { id: item.id }) }, icon('reload')))
+  }
+  if (!active) {
+    actions.push(h('button', { class: 'icon-btn reveal', type: 'button', title: 'Remove from list', 'aria-label': `Remove ${item.filename}`, onclick: () => runDownloadAction('downloads.remove', { id: item.id }) }, icon('x')))
+  }
+  return h('li', { class: `row dl-row${active ? ' dl-active' : ''}`, 'data-download-id': item.id, 'data-state': item.state }, main, actions)
+}
+
+function downloadRows() {
+  const items = ui.downloadItems
+  const filtered = ui.downloadFilter === 'all' ? items
+    : ui.downloadFilter === 'active' ? items.filter(dlActive)
+      : ui.downloadFilter === 'completed' ? items.filter((item) => item.state === 'completed')
+        : items.filter((item) => item.state === 'cancelled' || item.state === 'interrupted')
+  if (!items.length) {
+    return h('li', { class: 'hint archive-empty', 'data-static': true },
+      h('strong', {}, 'No downloads yet'),
+      h('p', {}, state.settings.downloadAskWhere ? 'Skiff asks where to save each file. Change this in Settings → Browsing.' : 'Files save directly to your Downloads folder.'),
+      h('div', { class: 'dl-empty-actions' },
+        h('button', { class: 'set-btn', type: 'button', onclick: () => call('downloads.openFolder') }, 'Open Downloads folder')))
+  }
+  if (!filtered.length) return h('li', { class: 'hint', 'data-static': true }, `No ${ui.downloadFilter} downloads.`)
+  return filtered.map(downloadRow)
 }
 
 const importCategories = [
@@ -580,7 +721,7 @@ async function runQuick(entry) {
 
 // A quick entry lands on the page its section names; a section not listed lands on Skiff, so a new quickPanel entry needs no change here.
 const SETTINGS_PAGES = [['space', 'This space'], ['browsing', 'Browsing'], ['agents', 'Agents'], ['skiff', 'Skiff']]
-const QUICK_PAGE = { tabs: 'browsing' }
+const QUICK_PAGE = { tabs: 'browsing', downloads: 'browsing' }
 const quickOn = (page) => ui.quick.filter((entry) => (QUICK_PAGE[entry.section] || 'skiff') === page)
 // Only an update that is ready waits for the user, so only its button is filled.
 const WAITING = new Set(['update'])
@@ -1051,6 +1192,16 @@ function focusAgents() {
 }
 
 function spaceHead(space, count, windows) {
+  if (ui.downloads) {
+    const active = ui.downloadItems.filter(dlActive).length
+    const finished = ui.downloadItems.filter((item) => !dlActive(item)).length
+    return [
+      h('h1', {}, 'Downloads'),
+      h('span', { id: 'space-count', class: 'count' }, active ? `${active} active` : `${ui.downloadItems.length} ${ui.downloadItems.length === 1 ? 'file' : 'files'}`),
+      h('button', { id: 'downloads-open-folder', class: 'icon-btn', type: 'button', title: 'Open Downloads folder', 'aria-label': 'Open Downloads folder', onclick: () => call('downloads.openFolder') }, icon('folder')),
+      finished > 0 && h('button', { id: 'downloads-clear', class: 'text-btn', type: 'button', onclick: () => runDownloadAction('downloads.clear', {}) }, 'Clear')
+    ]
+  }
   const plain = !ui.archive
   const dot = !ui.archive && h('span', { class: 'space-dot', 'aria-hidden': 'true' })
   if (!ui.renaming) return [
@@ -1281,7 +1432,7 @@ function tabTarget(event) {
     return { bucket, folder: '', parent: '', chip: true }
   }
   const box = event.target.closest('#favorites, #list')
-  if (!box || box.hidden || ui.archive || ui.settings) return null
+  if (!box || box.hidden || ui.archive || ui.downloads || ui.settings) return null
   const { clientX: x, clientY: y } = event
   const grid = box.id === 'favorites'
   const distance = (el) => {
@@ -1473,25 +1624,33 @@ function renderPanel() {
   $('reload').disabled = !tab
   section('extension-buttons', ui.extensionsRev, () => ui.extensions.filter((e) => e.id && e.popup).map(extensionButton))
   if (space.incognito && ui.page === 'space') ui.page = 'browsing'
+  const dlSummary = state.browserData?.downloads
+  const visibleDlCount = dlSummary ? (space.incognito ? (dlSummary.total || 0) + (dlSummary.privateCount || 0) : (dlSummary.total || 0)) : 0
+  const hasDownloads = Boolean(dlSummary && (visibleDlCount > 0 || dlSummary.active > 0))
+  $('downloads-toggle').hidden = !hasDownloads && !ui.downloads
+  $('downloads-toggle').setAttribute('aria-pressed', String(ui.downloads))
+  $('downloads-badge').textContent = dlSummary?.active ? String(dlSummary.active) : ''
+  $('downloads-badge').hidden = !(dlSummary?.active > 0)
+  if (ui.downloads && ui.downloadSpaceId !== space.id) refreshDownloads()
   $('archive-toggle').setAttribute('aria-pressed', String(ui.archive))
   $('archive-count').textContent = state.archive.length ? String(state.archive.length) : ''
   $('settings-toggle').setAttribute('aria-pressed', String(ui.settings))
   $('panel').hidden = !ui.settings
   $('list').hidden = ui.settings
-  $('list').setAttribute('aria-label', ui.archive ? 'Archived tabs' : 'Tabs')
-  if (!holds) $('favorites').hidden = !favorites.length || ui.settings || ui.archive
+  $('list').setAttribute('aria-label', ui.downloads ? 'Downloads' : ui.archive ? 'Archived tabs' : 'Tabs')
+  if (!holds) $('favorites').hidden = !favorites.length || ui.settings || ui.archive || ui.downloads
   $('favorites').classList.toggle('spread', favorites.length >= 5)
 
   if (!holds) section('favorites', [favorites, tab?.id], () => favorites.map((t) => favoriteTile(t, t.id === tab?.id)))
   const plain = state.tabs.filter((t) => !t.favorite && !t.pinned && t.spaceId === space.id).length
-  // The title row is for Archive, a rename and Incognito's close button; an ordinary space's name is on the Buoy, and the settings chips say where Settings is.
-  $('space-head').hidden = ui.settings || !(ui.archive || ui.renaming || space.incognito)
-  section('space-head', [space.id, space.name, plain, windows, ui.renaming, ui.archive], () => spaceHead(space, plain, windows))
+  // The title row is for Archive, Downloads, a rename and Incognito's close button; an ordinary space's name is on the Buoy, and the settings chips say where Settings is.
+  $('space-head').hidden = ui.settings || !(ui.archive || ui.downloads || ui.renaming || space.incognito)
+  section('space-head', [space.id, space.name, plain, windows, ui.renaming, ui.archive, ui.downloads, ui.downloads && ui.downloadItems.map((d) => [d.id, d.state, d.awaitingSave])], () => spaceHead(space, plain, windows))
   const counts = { all: tabs.length, ...Object.fromEntries(CHIPS.map(([key]) => [key, tabs.filter((t) => t.bucket === key).length])) }
-  $('chips').hidden = ui.archive
-  $('chips').setAttribute('aria-label', ui.settings ? 'Settings pages' : 'Filter tabs')
-  if (!holds) section('chips', ui.settings ? ['settings', ui.page, space.incognito] : counts, () => (ui.settings ? settingsChips(space.incognito) : chipRow(counts)))
-  if (!ui.settings) for (const chip of $('chips').children) chip.setAttribute('aria-pressed', String(chip.dataset.filter === ui.filter))
+  $('chips').hidden = ui.archive || (ui.downloads && !ui.downloadItems.length)
+  $('chips').setAttribute('aria-label', ui.settings ? 'Settings pages' : ui.downloads ? 'Filter downloads' : 'Filter tabs')
+  if (!holds) section('chips', ui.settings ? ['settings', ui.page, space.incognito] : ui.downloads ? ['downloads', ui.downloadFilter, ui.downloadItems.map((d) => [d.state, d.awaitingSave])] : counts, () => (ui.settings ? settingsChips(space.incognito) : ui.downloads ? downloadChips() : chipRow(counts)))
+  if (!ui.settings && !ui.downloads) for (const chip of $('chips').children) chip.setAttribute('aria-pressed', String(chip.dataset.filter === ui.filter))
   section('dots', state.spaces.map((s) => [s.id, s.name, s.color, s.incognito]), () => state.spaces.map((s) => spaceDot(s, s.id === space.id)))
   if (drawn.activeSpaceId !== space.id) {
     const from = state.spaces.findIndex((s) => s.id === drawn.activeSpaceId)
@@ -1511,11 +1670,12 @@ function renderPanel() {
   if (ui.settings) warmDefault()
   if (!holds) {
     let was
-    const others = ui.archive ? [] : otherGroups(space)
-    const rebuilt = section('list', ui.archive ? [state.archive] : [tabs, others, ui.filter, state.spaces.map((s) => [s.name, s.color]), tab?.id, state.collapsed, state.deskSize], () => {
+    const others = ui.archive || ui.downloads ? [] : otherGroups(space)
+    const rebuilt = section('list', ui.downloads ? ['downloads', ui.downloadItems, ui.downloadFilter, state.settings.downloadAskWhere] : ui.archive ? [state.archive] : [tabs, others, ui.filter, state.spaces.map((s) => [s.name, s.color]), tab?.id, state.collapsed, state.deskSize], () => {
       was = tops()
       const row = (t, depth) => tabRow(t, t.id === tab?.id, depth)
       const flat = (g) => [g.top.map((t) => otherRow(t)), SECTIONS.filter(([bucket]) => bucket !== 'later').map(([bucket]) => trail(g.plain.filter((t) => t.bucket === bucket)).map(([t, depth]) => otherRow(t, depth)))]
+      if (ui.downloads) return downloadRows()
       if (ui.archive) return archiveRows()
       const all = ui.filter === 'all'
       const statuses = ui.filter === 'later' ? [] : statusRows(tabs.filter((t) => !t.pinned), row, all ? null : ui.filter)
@@ -1531,7 +1691,7 @@ function renderPanel() {
         all && others.map((g) => [groupHead(g.space, g.top.length + g.plain.length), flat(g)])
       ]
     })
-    if (rebuilt && !still.matches) glide(was)
+    if (rebuilt && !still.matches && !ui.downloads && !ui.archive) glide(was)
   }
 
   const rename = $('rename')
@@ -1547,10 +1707,29 @@ $('reload').addEventListener('click', () => call('tabs.reload'))
 function toggleArchive() {
   if (importer || confirmation) return
   ui.archive = !ui.archive
+  ui.downloads = false
   ui.settings = false
   ui.renaming = false
   ui.imported = ''
   renderPanel()
+}
+
+function toggleDownloads(forceOpen) {
+  if (importer || confirmation) return
+  ui.downloads = forceOpen === true ? true : !ui.downloads
+  ui.archive = false
+  ui.settings = false
+  ui.renaming = false
+  ui.imported = ''
+  if (ui.downloads) {
+    downloadsSeenAt = Date.now()
+    ui.downloadFilter = 'all'
+    renderPill()
+    renderPanel()
+    refreshDownloads()
+  } else {
+    renderPanel()
+  }
 }
 
 // data.section 'agents' opens Settings (never closes it) at the Agents group.
@@ -1560,6 +1739,7 @@ function toggleSettings(data) {
   const opening = !ui.settings
   ui.settings = agents || !ui.settings
   ui.archive = false
+  ui.downloads = false
   ui.renaming = false
   if (ui.settings && opening) Object.assign(ui, { page: activeSpace().incognito ? 'browsing' : 'space', expanded: '' })
   if (ui.settings && agents) showAgents()
@@ -1568,12 +1748,14 @@ function toggleSettings(data) {
   Promise.all([refreshExtensions(), refreshAgents(), refreshQuick(), refreshDriver(false)]).then(() => { if (agents && ui.settings) focusAgents() })
 }
 
+$('downloads-toggle').addEventListener('click', () => toggleDownloads())
 $('archive-toggle').addEventListener('click', toggleArchive)
 $('add-space').addEventListener('click', async () => {
   if (importer || confirmation) return
   const space = await call('spaces.create', { name: `Space ${state.spaces.length + 1}` })
   if (!space) return
   ui.archive = false
+  ui.downloads = false
   ui.settings = false
   ui.renaming = true
   call('spaces.activate', { id: space.id })
@@ -1610,7 +1792,7 @@ $('confirm-accept').addEventListener('click', async () => {
 function resetPanel() {
   if (importer || confirmation) return
   if (drag) endDrag()
-  Object.assign(ui, { archive: false, settings: false, renaming: false, filter: 'all', imported: '' })
+  Object.assign(ui, { archive: false, downloads: false, settings: false, renaming: false, filter: 'all', downloadFilter: 'all', imported: '' })
   $('shell-error').hidden = true
   renderPanel()
 }
@@ -1690,8 +1872,11 @@ skiff.on('ai-agents', (next) => {
   ui.agents = next || []
   if (ui.settings) renderPanel()
 })
+skiff.on('browser-data-changed', (data) => {
+  if (data?.topic === 'downloads' && ui.downloads) refreshDownloads()
+})
 // A section of the panel's content shows only while the bar is empty, so a query is cleared.
-for (const [name, handler] of [['toggle-settings', toggleSettings], ['toggle-archive', toggleArchive], ['import-arc', importArc]]) {
+for (const [name, handler] of [['toggle-settings', toggleSettings], ['toggle-archive', toggleArchive], ['toggle-downloads', toggleDownloads], ['import-arc', importArc]]) {
   skiff.on(name, (data) => {
     if (open) {
       clearBar()

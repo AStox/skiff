@@ -7,6 +7,79 @@ const log = require('./log').scope('machines')
 
 const TIMEOUT = 8000
 const loginShell = () => (!process.env.SHELL || /(nologin|false)$/.test(process.env.SHELL) ? '/bin/sh' : process.env.SHELL)
+const parseSemver = (name) => {
+  const m = /^v?(\d+)(?:\.(\d+))?(?:\.(\d+))?$/.exec(String(name || '').trim())
+  return m ? [Number(m[1]), Number(m[2] || 0), Number(m[3] || 0)] : null
+}
+const cmpSemverDesc = (a, b) => {
+  const pa = parseSemver(a), pb = parseSemver(b)
+  if (!pa && !pb) return String(b).localeCompare(String(a))
+  if (!pa) return 1
+  if (!pb) return -1
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pb[i] - pa[i]
+  return 0
+}
+// Packaged macOS apps launch without interactive shell rc (~/.zshrc), so version managers like nvm/fnm/volta/mise are missing from PATH when login shells run `#!/usr/bin/env node` tools like `bb`.
+function nvmNodeBin(home, nvmDir) {
+  const root = nvmDir || path.join(home, '.nvm')
+  const versionsDir = path.join(root, 'versions', 'node')
+  let versions
+  try { versions = fs.readdirSync(versionsDir).filter((v) => v.startsWith('v')).sort(cmpSemverDesc) } catch { return null }
+  if (!versions.length) return null
+  let target = ''
+  try {
+    let alias = fs.readFileSync(path.join(root, 'alias', 'default'), 'utf8').trim()
+    for (let hop = 0; hop < 8 && alias; hop++) {
+      const aliasFile = path.join(root, 'alias', alias)
+      if (!fs.existsSync(aliasFile) || !fs.statSync(aliasFile).isFile()) break
+      const next = fs.readFileSync(aliasFile, 'utf8').trim()
+      if (!next || next === alias) break
+      alias = next
+    }
+    target = alias
+  } catch {}
+  let picked = null
+  if (target && !['node', 'stable', 'default'].includes(target)) {
+    const clean = target.replace(/^v/, '')
+    picked = versions.find((v) => v === target || v === `v${clean}` || v.startsWith(`v${clean}.`)) || null
+  }
+  picked ||= versions[0]
+  const bin = path.join(versionsDir, picked, 'bin')
+  return fs.existsSync(bin) ? bin : null
+}
+function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process.env.NVM_DIR } = {}) {
+  const existing = String(currentPath || '').split(path.delimiter).filter(Boolean)
+  const seen = new Set(existing)
+  const candidates = [
+    nvmNodeBin(home, nvmDir),
+    path.join(home, '.volta', 'bin'),
+    path.join(home, '.fnm', 'current', 'bin'),
+    path.join(home, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'bin'),
+    path.join(home, '.local', 'share', 'fnm', 'aliases', 'default', 'bin'),
+    path.join(home, '.local', 'share', 'mise', 'shims'),
+    path.join(home, '.asdf', 'shims'),
+    path.join(home, '.nodenv', 'shims'),
+    path.join(home, '.local', 'bin'),
+    path.join(home, '.bun', 'bin'),
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin'
+  ]
+  const out = [...existing]
+  for (const dir of candidates) {
+    if (!dir || seen.has(dir)) continue
+    try { if (fs.statSync(dir).isDirectory()) { out.push(dir); seen.add(dir) } } catch {}
+  }
+  return out.join(path.delimiter)
+}
+function shellEnv(opts = {}) {
+  const env = { ...process.env, ...opts.env }
+  if (process.platform !== 'win32') {
+    const home = env.HOME || os.homedir()
+    env.PATH = augmentedPath(env.PATH, { home, nvmDir: env.NVM_DIR })
+  }
+  return env
+}
 // The ssh host alias of a bb machine: its name lowercased, each run of other characters turned into one "-".
 const aliasOf = (name) => String(name).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 // Single quotes make the text one literal word for the shell that reads it.
@@ -60,7 +133,7 @@ function spawnCommand(command, opts = {}) {
       detached: false
     })
   }
-  return spawn(loginShell(), ['-lc', command], opts)
+  return spawn(loginShell(), ['-lc', command], { ...opts, env: shellEnv(opts) })
 }
 
 function execCommand(command, opts = {}, cb) {
@@ -73,7 +146,7 @@ function execCommand(command, opts = {}, cb) {
       windowsVerbatimArguments: true
     }, cb)
   }
-  return execFile(loginShell(), ['-lc', command], opts, cb)
+  return execFile(loginShell(), ['-lc', command], { ...opts, env: shellEnv(opts) }, cb)
 }
 
 function killTree(child) {
@@ -153,4 +226,4 @@ function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new
   }
 }
 
-module.exports = { createMachines, aliasOf, quote, winQuote, loginShell, prepareWinCommand, spawnCommand, execCommand, killTree }
+module.exports = { createMachines, aliasOf, quote, winQuote, loginShell, prepareWinCommand, spawnCommand, execCommand, killTree, nvmNodeBin, augmentedPath }

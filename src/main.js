@@ -3038,7 +3038,7 @@ function buildMenu() {
       { label: 'Find in Page', accelerator: 'CmdOrCtrl+F', click: () => rpc('ui.openFind') },
       { label: 'Browser Tools', accelerator: 'CmdOrCtrl+,', click: () => rpc('ui.openTools') },
       { label: 'History', accelerator: 'CmdOrCtrl+Y', click: () => rpc('ui.openTools', { section: 'history' }) },
-      { label: 'Downloads', click: () => rpc('ui.openTools', { section: 'downloads' }) },
+      { label: 'Downloads', click: () => rpc('ui.emit', { name: 'toggle-downloads' }) },
       { label: 'Make Interface Larger', click: () => zoomShell(win.webContents.getZoomLevel() + 0.5) },
       { label: 'Make Interface Smaller', click: () => zoomShell(win.webContents.getZoomLevel() - 0.5) },
       { label: 'Interface Actual Size', click: () => zoomShell(0) }

@@ -85,6 +85,11 @@ function paletteRows() {
   }
   const privateLabel = incognito ? 'Close Incognito' : 'Open Incognito'
   if (q.length > 1 && (privateLabel.toLowerCase().includes(q) || 'private'.startsWith(q))) rows.push({ label: privateLabel, hint: 'Space', icon: 'incognito', pick: async () => (await skiff.call('incognito.toggle')) && STAY })
+  if (q.length > 1 && 'downloads'.startsWith(q)) {
+    const dl = state.browserData?.downloads
+    const note = dl?.active ? `${dl.active} active` : dl?.total ? `${dl.total} ${dl.total === 1 ? 'file' : 'files'}` : 'Download manager'
+    rows.push({ label: 'Downloads', note, hint: 'Open', icon: 'download', pick: () => { clearBar(); toggleDownloads(true); return STAY } })
+  }
   for (const t of tabs) {
     if ((palette.mode === 'edit' && t === activeTab()) || !`${t.title} ${t.url}`.toLowerCase().includes(q)) continue
     rows.push({ label: t.title || t.url, host: hostOf(t.url), note: state.spaces.find((s) => s.id === t.spaceId)?.name, hint: 'Switch to tab', tab: t, pick: () => skiff.call('tabs.activate', { id: t.id }) })

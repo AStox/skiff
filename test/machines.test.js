@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { createMachines, aliasOf, quote } = require('../src/machines')
+const { createMachines, aliasOf, quote, nvmNodeBin, augmentedPath } = require('../src/machines')
 
 const LIST = JSON.stringify([
   { id: 'host_a', name: 'Latitude', status: 'connected' },
@@ -64,4 +64,29 @@ test('find refreshes once for an id it has not seen and returns only another mac
   assert.equal(await machines.find('host_c'), null)
   await machines.find('host_a')
   assert.equal(calls, 2)
+})
+
+test('nvmNodeBin resolves default and chained aliases to the highest matching semver and augmentedPath appends missing dirs without overriding PATH', () => {
+  const dir = home()
+  for (const v of ['v18.20.5', 'v22.23.4', 'v22.23.5', 'v24.0.0']) {
+    fs.mkdirSync(path.join(dir, '.nvm', 'versions', 'node', v, 'bin'), { recursive: true })
+  }
+  fs.mkdirSync(path.join(dir, '.nvm', 'alias', 'lts'), { recursive: true })
+  fs.mkdirSync(path.join(dir, '.local', 'bin'), { recursive: true })
+  // No alias file yet: picks highest installed semver.
+  assert.equal(nvmNodeBin(dir), path.join(dir, '.nvm', 'versions', 'node', 'v24.0.0', 'bin'))
+  // Major alias '22' picks highest 22.x.
+  fs.writeFileSync(path.join(dir, '.nvm', 'alias', 'default'), '22\n')
+  assert.equal(nvmNodeBin(dir), path.join(dir, '.nvm', 'versions', 'node', 'v22.23.5', 'bin'))
+  // Chained alias default -> lts/jod -> v22.23.4.
+  fs.writeFileSync(path.join(dir, '.nvm', 'alias', 'default'), 'lts/jod\n')
+  fs.writeFileSync(path.join(dir, '.nvm', 'alias', 'lts', 'jod'), 'v22.23.4\n')
+  assert.equal(nvmNodeBin(dir), path.join(dir, '.nvm', 'versions', 'node', 'v22.23.4', 'bin'))
+  // augmentedPath keeps caller PATH first and appends nvm + .local/bin without duplicates.
+  const custom = path.join(dir, 'custom-bin')
+  const joined = augmentedPath(`${custom}${path.delimiter}${path.join(dir, '.local', 'bin')}`, { home: dir, nvmDir: '' })
+  const parts = joined.split(path.delimiter)
+  assert.equal(parts[0], custom)
+  assert.equal(parts.filter((p) => p === path.join(dir, '.local', 'bin')).length, 1)
+  assert.ok(parts.includes(path.join(dir, '.nvm', 'versions', 'node', 'v22.23.4', 'bin')))
 })

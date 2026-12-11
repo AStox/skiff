@@ -30,6 +30,10 @@
   <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
   <symbol id="i-pin" viewBox="0 0 24 24"><path d="M12 17v5M9 10.8V4h6v6.8l3 3.2v2H6v-2z"/></symbol>
   <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11m0 0-4-4m4 4 4-4M4 18v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
   <symbol id="i-skiff" viewBox="0 0 16 16"><path d="M7.5 1.25C5.6 3.6 3.8 6.6 2.75 9.75H7.5zM8.75 3.75v6H13c-1.1-2.35-2.5-4.35-4.25-6zM1.25 11h13.5l-1.65 2.9a1.2 1.2 0 0 1-1.05.6h-8.1a1.2 1.2 0 0 1-1.05-.6z"/></symbol>
 </svg>
 
@@ -37,6 +41,7 @@
   <div id="buoy-row">
     <button id="buoy-main" type="button" aria-haspopup="dialog" aria-expanded="false" title="Open the command bar. Drag to move"><svg class="buoy-mark" aria-hidden="true"><use href="#i-skiff"/></svg><span id="buoy-name" hidden></span><span id="buoy-notice" hidden></span></button>
     <span id="buoy-dock" role="group" aria-label="Tabs" hidden></span>
+    <button id="buoy-downloads" class="buoy-downloads" type="button" hidden aria-label="Downloads" title="Downloads"><svg class="dl-ring" viewBox="0 0 22 22" aria-hidden="true"><circle class="dl-track" cx="11" cy="11" r="9"/><circle class="dl-fill" cx="11" cy="11" r="9"/></svg><svg class="icon dl-icon" aria-hidden="true"><use href="#i-download"/></svg><span id="buoy-downloads-count" hidden></span></button>
     <button id="update-pill" class="update-pill" type="button" hidden><span class="update-text">Update</span><svg class="icon update-arrow" aria-hidden="true"><use href="#i-arrow-up"/></svg></button>
   </div>
   <svg id="buoy-logo" class="buoy-mark" aria-hidden="true"><use href="#i-skiff"/></svg>
@@ -90,6 +95,7 @@
           <button id="add-space" class="icon-btn" aria-label="New space" title="New space"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg></button>
         </div>
         <div class="sidebar-tools">
+          <button id="downloads-toggle" class="icon-btn" aria-label="Downloads" title="Downloads" aria-pressed="false" hidden><svg class="icon" aria-hidden="true"><use href="#i-download"/></svg><span id="downloads-badge" class="dl-badge" aria-hidden="true" hidden></span></button>
           <button id="archive-toggle" class="text-btn" aria-label="Archive" title="Archive" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-archive"/></svg>Archive<span id="archive-count" class="count" aria-hidden="true"></span></button>
           <button id="settings-toggle" class="icon-btn" aria-label="Settings" title="Settings" aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg></button>
         </div>

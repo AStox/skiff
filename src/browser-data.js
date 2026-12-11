@@ -61,7 +61,35 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
   const pending = new Map()
   const disposers = []
   let timer = null
+  let progressTimer = null
+  let lastProgressNotify = 0
+  let stagingDir = null
+  let savePromptTail = Promise.resolve()
   let stopped = false
+  const unlinkQuiet = (filePath) => { if (!filePath) return; try { fs.unlinkSync(filePath) } catch {} }
+  const ensureStagingDir = () => {
+    if (!stagingDir) stagingDir = path.join(os.tmpdir(), `skiff-downloads-${process.pid}-${crypto.randomBytes(4).toString('hex')}`)
+    fs.mkdirSync(stagingDir, { recursive: true, mode: 0o700 })
+    return stagingDir
+  }
+  const moveFile = (src, dst) => {
+    fs.mkdirSync(path.dirname(dst), { recursive: true })
+    try {
+      fs.renameSync(src, dst)
+    } catch (err) {
+      if (err.code === 'EXDEV') {
+        fs.copyFileSync(src, dst)
+        unlinkQuiet(src)
+        return
+      }
+      if (err.code === 'EEXIST' || err.code === 'EPERM') {
+        unlinkQuiet(dst)
+        fs.renameSync(src, dst)
+        return
+      }
+      throw err
+    }
+  }
   const settings = () => getState()?.settings || {}
   const privatePartition = (partition) => !partition.startsWith('persist:') || !!getState()?.spaces?.some((s) => s.incognito && s.sessionPartition === partition)
   const partitionOf = (tab) => tab.sessionPartition || getState()?.spaces?.find((s) => s.id === tab.spaceId)?.sessionPartition || 'persist:main'
@@ -75,7 +103,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
   data.downloads = data.downloads.filter((r) => r && typeof r.partition === 'string' && !r.private && !privatePartition(r.partition))
   data.permissions = data.permissions.filter((r) => r && typeof r.partition === 'string' && !privatePartition(r.partition) && r.lifetime === 'remember' && originOf(r.origin))
   data.zoom = data.zoom.filter((r) => r && typeof r.partition === 'string' && !privatePartition(r.partition) && originOf(r.origin) && Number.isFinite(r.factor))
-  for (const row of data.downloads) if (['progressing', 'paused'].includes(row.state)) row.state = 'interrupted'
+  for (const row of data.downloads) if (['progressing', 'paused'].includes(row.state)) { row.state = 'interrupted'; row.awaitingSave = false; row.bytesPerSecond = 0; row.canResume = false }
   prune()
 
   function flush() {
@@ -154,6 +182,116 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     for (let n = 1; fs.existsSync(destination) || data.downloads.some((r) => liveDownloads.has(r.id) && r.path === destination); n++) destination = path.join(directory, `${base} (${n})${ext}`)
     return destination
   }
+  function notifyDownload(immediate = true) {
+    if (stopped) return
+    if (immediate) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+      lastProgressNotify = Date.now()
+      notify('downloads')
+      return
+    }
+    const now = Date.now()
+    if (now - lastProgressNotify >= 150) {
+      clearTimeout(progressTimer)
+      progressTimer = null
+      lastProgressNotify = now
+      notify('downloads')
+    } else if (!progressTimer) {
+      progressTimer = setTimeout(() => {
+        progressTimer = null
+        if (stopped) return
+        lastProgressNotify = Date.now()
+        notify('downloads')
+      }, 150 - (now - lastProgressNotify))
+      progressTimer.unref?.()
+    }
+  }
+  function finalizeStaged(row, live) {
+    try {
+      if (live.stagingPath && fs.existsSync(live.stagingPath)) moveFile(live.stagingPath, live.chosenPath)
+      row.path = live.chosenPath
+      row.filename = path.basename(live.chosenPath)
+      row.awaitingSave = false
+      row.bytesPerSecond = 0
+      row.canResume = false
+      row.state = 'completed'
+      row.updatedAt = Date.now()
+      liveDownloads.delete(row.id)
+      dlog.info('download done', { id: row.id, state: 'completed', savePath: path.basename(row.path), receivedBytes: row.receivedBytes, totalBytes: row.totalBytes, ms: Date.now() - row.startedAt })
+      notifyDownload(true)
+    } catch (e) {
+      unlinkQuiet(live.stagingPath)
+      row.awaitingSave = false
+      row.bytesPerSecond = 0
+      row.canResume = false
+      row.state = 'interrupted'
+      row.error = `Could not save download: ${e.message}`
+      row.updatedAt = Date.now()
+      liveDownloads.delete(row.id)
+      dlog.warn('download save failed', { id: row.id, err: e.message })
+      notifyDownload(true)
+    }
+  }
+  function cancelStaged(row, live, reason) {
+    live.cancelled = true
+    row.awaitingSave = false
+    row.bytesPerSecond = 0
+    row.canResume = false
+    row.state = 'cancelled'
+    if (reason) row.error = reason
+    row.updatedAt = Date.now()
+    liveDownloads.delete(row.id)
+    if (!live.itemDone) {
+      live.item.removeListener('updated', live.update)
+      live.item.removeListener('done', live.done)
+      try { live.item.cancel() } catch {}
+    }
+    unlinkQuiet(live.stagingPath)
+    dlog.info('download done', { id: row.id, state: 'cancelled', savePath: '', receivedBytes: row.receivedBytes, totalBytes: row.totalBytes, ms: Date.now() - row.startedAt })
+    notifyDownload(true)
+  }
+  // Serialize native save dialogs one at a time so concurrent downloads never collide on macOS NSSavePanel sheets.
+  function enqueueSavePrompt(row, live, directory) {
+    savePromptTail = savePromptTail.then(async () => {
+      if (stopped || live.cancelled || live.failed || !liveDownloads.has(row.id)) {
+        unlinkQuiet(live.stagingPath)
+        return
+      }
+      const options = {
+        title: row.private ? 'Save private download — saved files remain after closing private browsing' : 'Save download',
+        ...(directory && { defaultPath: path.join(directory, row.filename) })
+      }
+      const window = getWindow()
+      let result
+      try {
+        result = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options))
+      } catch (e) {
+        if (!stopped && !live.cancelled && !live.failed && liveDownloads.has(row.id)) {
+          dlog.warn('download save dialog failed', { id: row.id, err: e.message })
+          cancelStaged(row, live, `Could not open save dialog: ${e.message}`)
+        } else {
+          unlinkQuiet(live.stagingPath)
+        }
+        return
+      }
+      if (stopped || live.cancelled || live.failed || !liveDownloads.has(row.id)) {
+        unlinkQuiet(live.stagingPath)
+        return
+      }
+      if (!result || result.canceled || !result.filePath) {
+        cancelStaged(row, live)
+        return
+      }
+      live.chosenPath = result.filePath
+      row.awaitingSave = false
+      row.filename = path.basename(result.filePath)
+      row.path = result.filePath
+      row.updatedAt = Date.now()
+      if (live.stagedReady) finalizeStaged(row, live)
+      else notifyDownload(true)
+    }).catch(() => {})
+  }
   function onDownload(partition, event, item, wc, frame) {
     if (stopped) return
     const url = item.getURL()
@@ -161,16 +299,34 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     const index = wc ? -1 : retries.findIndex((r) => r.partition === partition && r.url === url)
     const retry = index < 0 ? null : retries.splice(index, 1)[0]
     const source = retry?.source || sourceOf(wc, partition, item, frame)
-    const row = { ...source, id: crypto.randomUUID(), url, filename: path.basename(item.getFilename()), path: item.getSavePath() || '', state: 'progressing', receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes(), startedAt: Date.now(), updatedAt: Date.now(), ...(retry && { retryOf: retry.id }) }
+    const rawName = path.basename(item.getFilename() || '') || 'download'
+    const row = {
+      ...source, id: crypto.randomUUID(), url, filename: rawName, path: item.getSavePath() || '',
+      state: 'progressing', receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes(),
+      bytesPerSecond: item.getCurrentBytesPerSecond?.() || 0, canResume: Boolean(item.canResume?.()),
+      awaitingSave: false, startedAt: Date.now(), updatedAt: Date.now(), ...(retry && { retryOf: retry.id })
+    }
     dlog.info('download start', { id: row.id, filename: row.filename, host: hostOf(url), totalBytes: row.totalBytes, partition, retry: Boolean(retry) })
+    const directory = settings().downloadDirectory || getDownloadDirectory()
+    const needsPrompt = Boolean(source.private || settings().downloadAskWhere)
+    let stagingPath = ''
     try {
-      const directory = settings().downloadDirectory || getDownloadDirectory()
-      if (source.private || settings().downloadAskWhere !== false) {
-        item.setSaveDialogOptions({ title: source.private ? 'Save private download — saved files remain after closing private browsing' : 'Save download', ...(directory && { defaultPath: path.join(directory, row.filename) }) })
+      if (needsPrompt) {
+        if (dialog?.showSaveDialog) {
+          stagingPath = path.join(ensureStagingDir(), `${row.id}-${rawName.replace(/[^a-zA-Z0-9._-]/g, '_')}`)
+          item.setSavePath(stagingPath)
+          row.awaitingSave = true
+          row.path = ''
+        } else {
+          item.setSaveDialogOptions({ title: source.private ? 'Save private download — saved files remain after closing private browsing' : 'Save download', ...(directory && { defaultPath: path.join(directory, row.filename) }) })
+        }
       } else {
         if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
         fs.mkdirSync(directory, { recursive: true })
-        item.setSavePath(uniquePath(directory, row.filename))
+        const destination = uniquePath(directory, row.filename)
+        item.setSavePath(destination)
+        row.path = destination
+        row.filename = path.basename(destination)
       }
     } catch (e) {
       dlog.warn('download destination failed', { id: row.id, err: e.message })
@@ -178,35 +334,79 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       row.error = `Could not prepare download destination: ${e.message}`
       data.downloads.push(row)
       item.cancel()
-      notify('downloads')
+      notifyDownload(true)
       return
     }
-    row.path = item.getSavePath() || row.path
+    if (!stagingPath) row.path = item.getSavePath() || row.path
     data.downloads.push(row)
     let step = 0
+    const live = { item, update: null, done: null, stagingPath, chosenPath: '', stagedReady: false, itemDone: false, cancelled: false, failed: false }
     const update = (_event, status) => {
-      if (stopped) return
-      row.state = status === 'progressing' && item.isPaused?.() ? 'paused' : status
+      if (stopped || live.cancelled) return
+      const prevState = row.state
+      const nextState = status === 'progressing' && item.isPaused?.() ? 'paused' : status
+      row.state = nextState
       row.receivedBytes = item.getReceivedBytes()
       row.totalBytes = item.getTotalBytes()
-      row.path = item.getSavePath() || row.path
+      row.bytesPerSecond = nextState === 'progressing' ? (item.getCurrentBytesPerSecond?.() || 0) : 0
+      row.canResume = Boolean(item.canResume?.())
+      if (!live.stagingPath) row.path = item.getSavePath() || row.path
       row.updatedAt = Date.now()
       if (row.totalBytes > 0 && status === 'progressing') {
         const quarter = Math.floor(row.receivedBytes * 4 / row.totalBytes)
         if (quarter > step && quarter < 4) { step = quarter; dlog.debug('download progress', { id: row.id, percent: quarter * 25, receivedBytes: row.receivedBytes, totalBytes: row.totalBytes }) }
       }
-      notify('downloads')
+      notifyDownload(nextState !== prevState || nextState !== 'progressing')
     }
     const done = (_event, status) => {
-      liveDownloads.delete(row.id)
-      dlog.info('download done', { id: row.id, state: status, savePath: path.basename(item.getSavePath() || ''), receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes(), ms: Date.now() - row.startedAt })
+      live.itemDone = true
       item.removeListener('updated', update)
+      if (stopped || live.cancelled) {
+        unlinkQuiet(live.stagingPath)
+        return
+      }
+      if (live.stagingPath) {
+        if (status === 'completed') {
+          row.receivedBytes = item.getReceivedBytes()
+          row.totalBytes = item.getTotalBytes()
+          row.bytesPerSecond = 0
+          row.canResume = false
+          row.updatedAt = Date.now()
+          live.stagedReady = true
+          if (live.chosenPath) finalizeStaged(row, live)
+          else {
+            dlog.debug('download staged', { id: row.id, receivedBytes: row.receivedBytes, totalBytes: row.totalBytes })
+            notifyDownload(true)
+          }
+        } else {
+          live.failed = true
+          row.awaitingSave = false
+          row.bytesPerSecond = 0
+          row.canResume = false
+          row.receivedBytes = item.getReceivedBytes()
+          row.totalBytes = item.getTotalBytes()
+          row.state = status
+          row.updatedAt = Date.now()
+          liveDownloads.delete(row.id)
+          unlinkQuiet(live.stagingPath)
+          dlog.info('download done', { id: row.id, state: status, savePath: '', receivedBytes: row.receivedBytes, totalBytes: row.totalBytes, ms: Date.now() - row.startedAt })
+          notifyDownload(true)
+        }
+        return
+      }
+      liveDownloads.delete(row.id)
+      row.bytesPerSecond = 0
+      row.canResume = false
+      dlog.info('download done', { id: row.id, state: status, savePath: path.basename(item.getSavePath() || ''), receivedBytes: item.getReceivedBytes(), totalBytes: item.getTotalBytes(), ms: Date.now() - row.startedAt })
       update(_event, status)
     }
-    liveDownloads.set(row.id, { item, update, done })
+    live.update = update
+    live.done = done
+    liveDownloads.set(row.id, live)
     item.on('updated', update)
     item.once('done', done)
-    notify('downloads')
+    notifyDownload(true)
+    if (stagingPath) enqueueSavePrompt(row, live, directory)
   }
 
   function site(params) {
@@ -402,15 +602,32 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     for (const request of pending.values()) if (request.partition === partition) request.finish(false)
     for (const row of data.downloads.filter((r) => r.partition === partition)) {
       const live = liveDownloads.get(row.id)
-      if (live) live.item.cancel()
+      if (!live) continue
+      live.cancelled = true
+      liveDownloads.delete(row.id)
+      if (!live.itemDone) {
+        live.item.removeListener('updated', live.update)
+        live.item.removeListener('done', live.done)
+        try { live.item.cancel() } catch {}
+      }
+      unlinkQuiet(live.stagingPath)
     }
     for (const kind of ['history', 'downloads', 'permissions', 'zoom']) removeRows(kind, (r) => r.partition === partition)
   }
   function snapshot() {
     prune()
+    const activeRows = [...liveDownloads.keys()].map((id) => data.downloads.find((r) => r.id === id)).filter(Boolean)
+    const knownTotal = activeRows.length > 0 && activeRows.every((r) => r.totalBytes > 0)
+    const receivedBytes = activeRows.reduce((sum, r) => sum + (r.receivedBytes || 0), 0)
+    const totalBytes = knownTotal ? activeRows.reduce((sum, r) => sum + (r.totalBytes || 0), 0) : 0
+    const awaitingSave = activeRows.filter((r) => r.awaitingSave).length
+    const paused = activeRows.filter((r) => r.state === 'paused').length
+    const completedAt = data.downloads.reduce((max, r) => (r.state === 'completed' && r.updatedAt > max ? r.updatedAt : max), 0)
+    const normalCount = data.downloads.filter((r) => !r.private).length
     return {
-      historyCount: data.history.length, downloadCount: data.downloads.filter((r) => !r.private).length,
-      activeDownloads: [...liveDownloads.keys()].map((id) => download(id).tabId).filter(Boolean),
+      historyCount: data.history.length, downloadCount: normalCount,
+      activeDownloads: activeRows.map((r) => r.tabId).filter(Boolean),
+      downloads: { active: activeRows.length, awaitingSave, paused, receivedBytes, totalBytes, total: normalCount, privateCount: data.downloads.length - normalCount, completedAt },
       pendingPermissions: [...pending.values()].map(({ finish, ...row }) => clone(row))
     }
   }
@@ -431,13 +648,45 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       return openTab({ url: row.url, sessionPartition: row.partition, ...(spaceId && { spaceId }), activate: true })
     })
     add('downloads.list', 'List downloads; private metadata is opt-in and disappears on private close. Saved files remain.', { ...profile, includePrivate: { type: 'boolean' } }, [], ({ partition, includePrivate = false }) => ({ entries: clone(data.downloads.filter((r) => (!partition || r.partition === partition) && (includePrivate || !r.private)).slice().reverse()) }))
+    add('downloads.pause', 'Pause an active progressing download.', id, ['id'], ({ id }) => {
+      const row = download(id), live = liveDownloads.get(id)
+      if (!live || live.itemDone || row.state !== 'progressing') throw error('bad_params', 'Download cannot be paused')
+      if (typeof live.item.pause !== 'function') throw error('unavailable', 'Pausing downloads is unavailable')
+      live.item.pause()
+      row.state = 'paused'
+      row.bytesPerSecond = 0
+      row.canResume = Boolean(live.item.canResume?.() ?? true)
+      row.updatedAt = Date.now()
+      notifyDownload(true)
+      return clone(row)
+    })
+    add('downloads.resume', 'Resume a paused or resumable interrupted download.', id, ['id'], ({ id }) => {
+      const row = download(id), live = liveDownloads.get(id)
+      if (!live || live.itemDone || !(row.state === 'paused' || (row.state === 'interrupted' && live.item.canResume?.()))) throw error('bad_params', 'Download cannot be resumed')
+      if (typeof live.item.resume !== 'function') throw error('unavailable', 'Resuming downloads is unavailable')
+      live.item.resume()
+      row.state = 'progressing'
+      row.updatedAt = Date.now()
+      notifyDownload(true)
+      return clone(row)
+    })
     add('downloads.cancel', 'Cancel an active download without deleting a completed file.', id, ['id'], ({ id }) => {
       const row = download(id), live = liveDownloads.get(id)
       if (!live) throw error('bad_params', 'Download is not active')
+      if (live.stagingPath) {
+        cancelStaged(row, live)
+        return clone(row)
+      }
+      live.cancelled = true
+      liveDownloads.delete(id)
+      live.item.removeListener('updated', live.update)
+      live.item.removeListener('done', live.done)
       live.item.cancel()
       row.state = 'cancelled'
+      row.bytesPerSecond = 0
+      row.canResume = false
       row.updatedAt = Date.now()
-      notify('downloads')
+      notifyDownload(true)
       return clone(row)
     })
     add('downloads.open', 'Open a completed saved file with its default application.', id, ['id'], async ({ id }) => {
@@ -455,9 +704,19 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       shell.showItemInFolder(row.path)
       return { ok: true }
     })
+    add('downloads.openFolder', 'Open the default download directory in the file manager.', {}, [], async () => {
+      const directory = settings().downloadDirectory || getDownloadDirectory()
+      if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
+      fs.mkdirSync(directory, { recursive: true })
+      if (!shell?.openPath) throw error('unavailable', 'File manager is unavailable')
+      const message = await shell.openPath(directory)
+      if (message) throw error('open_failed', message)
+      return { ok: true, path: directory }
+    })
     add('downloads.retry', 'Restart an interrupted or cancelled download in its original profile; a new file download is created.', id, ['id'], ({ id }) => {
       const row = download(id)
       if (!['interrupted', 'cancelled'].includes(row.state)) throw error('bad_params', 'Only interrupted or cancelled downloads can be restarted')
+      if (/^blob:/i.test(row.url)) throw error('bad_params', 'Temporary page downloads cannot be restarted; trigger the download from the page again')
       const session = [...sessions].find(([, entry]) => entry.partition === row.partition)?.[0]
       if (!session) throw error('unavailable', 'Open a tab in the original profile before restarting this download')
       if (retries.some((r) => r.id === id && r.expiresAt > Date.now())) throw error('bad_params', 'A restart is already pending')
@@ -465,6 +724,11 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       retries.push(retry)
       try { session.downloadURL(row.url) } catch (e) { retries.splice(retries.indexOf(retry), 1); throw e }
       return { ...clone(row), restartRequested: true }
+    })
+    add('downloads.remove', 'Remove one finished download entry without deleting its saved file.', id, ['id'], ({ id }) => {
+      download(id)
+      if (liveDownloads.has(id)) throw error('bad_params', 'Cancel an active download before removing it')
+      return removeRows('downloads', (r) => r.id === id)
     })
     add('downloads.clear', 'Forget finished download metadata, never saved files or active downloads.', profile, [], ({ partition }) => removeRows('downloads', (r) => (!partition || r.partition === partition) && !liveDownloads.has(r.id)))
     add('permissions.list', 'List exact-origin profile permission decisions and pending requests.', siteFields, [], ({ partition, origin }) => ({ entries: clone(data.permissions.filter((r) => (!partition || r.partition === partition) && (!origin || r.origin === origin))), pending: snapshot().pendingPermissions.filter((r) => (!partition || r.partition === partition) && (!origin || r.origin === origin)) }))
@@ -485,7 +749,17 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       session.setPermissionRequestHandler(null)
       session.setDisplayMediaRequestHandler?.(null)
     }
-    for (const { item, update, done } of liveDownloads.values()) { item.removeListener('updated', update); item.removeListener('done', done) }
+    clearTimeout(progressTimer)
+    progressTimer = null
+    for (const { item, update, done, stagingPath } of liveDownloads.values()) {
+      item.removeListener('updated', update)
+      item.removeListener('done', done)
+      unlinkQuiet(stagingPath)
+    }
+    if (stagingDir) {
+      try { fs.rmSync(stagingDir, { recursive: true, force: true }) } catch {}
+      stagingDir = null
+    }
     for (const [wc, { destroy }] of contents) wc.removeListener?.('destroyed', destroy)
     sessions.clear()
     contents.clear()

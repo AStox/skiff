@@ -26,18 +26,25 @@ class FakeSession extends EventEmitter {
   downloadURL(url) { this.requestedURL = url; this.emit('will-download', {}, new FakeDownload(url), null) }
 }
 class FakeDownload extends EventEmitter {
-  constructor(url = 'https://files.test/report.pdf') { super(); this.url = url; this.bytes = 0; this.total = 100; this.file = ''; this.paused = false }
+  constructor(url = 'https://files.test/report.pdf', filename = 'report.pdf', total = 100) {
+    super()
+    this.url = url; this.filename = filename; this.bytes = 0; this.total = total; this.file = ''; this.paused = false; this.speed = 0; this.resumable = true
+  }
   getURL() { return this.url }
-  getFilename() { return 'report.pdf' }
+  getFilename() { return this.filename }
   getSavePath() { return this.file }
   setSavePath(file) { this.file = file }
   setSaveDialogOptions(options) { this.options = options }
   getReceivedBytes() { return this.bytes }
   getTotalBytes() { return this.total }
+  getCurrentBytesPerSecond() { return this.paused ? 0 : this.speed }
   isPaused() { return this.paused }
+  canResume() { return this.resumable }
+  pause() { this.paused = true; this.emit('updated', {}, 'progressing') }
+  resume() { this.paused = false; this.emit('updated', {}, 'progressing') }
   cancel() { this.emit('done', {}, 'cancelled') }
-  update(bytes) { this.bytes = bytes; this.emit('updated', {}, 'progressing') }
-  complete(file) { this.file = file; this.bytes = this.total; this.emit('done', {}, 'completed') }
+  update(bytes, speed = 0) { this.bytes = bytes; this.speed = speed; this.emit('updated', {}, 'progressing') }
+  complete(file) { if (file) this.file = file; this.bytes = this.total; this.emit('done', {}, 'completed') }
 }
 function fixture(t, overrides = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-browser-data-'))
@@ -490,4 +497,159 @@ test('Chrome-default non-sensitive permissions and storage-access are granted au
   await f.call('permissions.set', grant('persist:main', { permission: 'media', decision: 'allow' }))
   assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'camera'), 'granted')
   assert.equal(f.manager.permissionState(session, 'https://example.test/page', 'microphone'), 'granted')
+})
+
+test('concurrent prompted downloads serialize native save dialogs, stage files safely, and handle fast, cancelled and slow completions', async (t) => {
+  const prompts = []
+  let inFlight = 0, maxInFlight = 0
+  const showSaveDialog = async (_win, options) => {
+    inFlight++
+    maxInFlight = Math.max(maxInFlight, inFlight)
+    return new Promise((resolve) => {
+      prompts.push({ options, resolve: (val) => { inFlight--; resolve(val) } })
+    })
+  }
+  const f = fixture(t, { dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog }, getWindow: () => ({ id: 1 }) })
+  f.state.settings.downloadAskWhere = true
+  f.state.settings.downloadDirectory = f.dir
+  const session = new FakeSession(), wc = new FakeContents('https://bank.test/export')
+  f.manager.attachSession(session, 'persist:main')
+  f.manager.applyZoom(wc, tab('bank-tab'))
+
+  const d1 = new FakeDownload('blob:https://bank.test/1', 'credit-card.csv', 50)
+  const d2 = new FakeDownload('blob:https://bank.test/2', 'chequing.csv', 40)
+  const d3 = new FakeDownload('https://bank.test/3.csv', 'savings.csv', 80)
+  session.emit('will-download', {}, d1, wc)
+  session.emit('will-download', {}, d2, wc)
+  session.emit('will-download', {}, d3, wc)
+
+  // Every item gets a staging path immediately so Electron never opens colliding sheets.
+  assert.ok(d1.getSavePath() && d2.getSavePath() && d3.getSavePath())
+  assert.equal(new Set([d1.getSavePath(), d2.getSavePath(), d3.getSavePath()]).size, 3)
+  assert.equal(f.manager.snapshot().downloads.active, 3)
+  assert.equal(f.manager.snapshot().downloads.awaitingSave, 3)
+
+  // Write real bytes to staging paths and finish d1 & d2 before their save dialogs resolve.
+  fs.writeFileSync(d1.getSavePath(), 'cc,100\n')
+  fs.writeFileSync(d2.getSavePath(), 'chq,200\n')
+  fs.writeFileSync(d3.getSavePath(), 'sav,300\n')
+  d1.complete()
+  d2.complete()
+
+  await turn()
+  // Only the first save dialog is open; the other two wait in queue.
+  assert.equal(prompts.length, 1)
+  assert.equal(maxInFlight, 1)
+  assert.match(prompts[0].options.defaultPath, /credit-card\.csv$/)
+
+  // 1. User saves d1 (already staged) under a renamed path.
+  const dest1 = path.join(f.dir, 'renamed-cc.csv')
+  prompts[0].resolve({ canceled: false, filePath: dest1 })
+  await turn(); await turn()
+  assert.equal(fs.readFileSync(dest1, 'utf8'), 'cc,100\n')
+  assert.equal(fs.existsSync(d1.getSavePath()), false)
+
+  // 2. Second dialog opens strictly after the first closes; user cancels d2.
+  assert.equal(prompts.length, 2)
+  assert.equal(maxInFlight, 1)
+  assert.match(prompts[1].options.defaultPath, /chequing\.csv$/)
+  prompts[1].resolve({ canceled: true, filePath: '' })
+  await turn(); await turn()
+  assert.equal(fs.existsSync(d2.getSavePath()), false)
+
+  // 3. Third dialog opens; user picks destination BEFORE d3 finishes streaming.
+  assert.equal(prompts.length, 3)
+  assert.equal(maxInFlight, 1)
+  const dest3 = path.join(f.dir, 'savings.csv')
+  prompts[2].resolve({ canceled: false, filePath: dest3 })
+  await turn(); await turn()
+  assert.equal(f.manager.snapshot().downloads.active, 1)
+  assert.equal(f.manager.snapshot().downloads.awaitingSave, 0)
+  d3.complete()
+  assert.equal(fs.readFileSync(dest3, 'utf8'), 'sav,300\n')
+  assert.equal(fs.existsSync(d3.getSavePath()), false)
+  assert.equal(f.manager.snapshot().downloads.active, 0)
+
+  const list = (await f.call('downloads.list')).entries
+  const byName = Object.fromEntries(list.map((r) => [r.filename, r]))
+  assert.equal(byName['renamed-cc.csv'].state, 'completed')
+  assert.equal(byName['renamed-cc.csv'].path, dest1)
+  assert.equal(byName['chequing.csv'].state, 'cancelled')
+  assert.equal(byName['savings.csv'].state, 'completed')
+  assert.equal(byName['savings.csv'].path, dest3)
+  // Retrying a blob: URL fails cleanly with an actionable error.
+  await assert.rejects(f.call('downloads.retry', { id: byName['chequing.csv'].id }), { code: 'bad_params', message: /Temporary page downloads/ })
+})
+
+test('cancelling a queued download skips its save dialog and deletes its staging file', async (t) => {
+  const prompts = []
+  const showSaveDialog = async (_win, options) => new Promise((resolve) => prompts.push({ options, resolve }))
+  const f = fixture(t, { dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog }, getWindow: () => ({ id: 1 }) })
+  f.state.settings.downloadAskWhere = true
+  f.state.settings.downloadDirectory = f.dir
+  const session = new FakeSession()
+  f.manager.attachSession(session, 'persist:main')
+
+  const first = new FakeDownload('https://files.test/a.bin', 'a.bin', 20)
+  const second = new FakeDownload('https://files.test/b.bin', 'b.bin', 20)
+  session.emit('will-download', {}, first, null)
+  session.emit('will-download', {}, second, null)
+  fs.writeFileSync(first.getSavePath(), 'aaa')
+  fs.writeFileSync(second.getSavePath(), 'bbb')
+  await turn()
+  assert.equal(prompts.length, 1)
+
+  const queued = (await f.call('downloads.list')).entries.find((r) => r.filename === 'b.bin')
+  await f.call('downloads.cancel', { id: queued.id })
+  assert.equal(fs.existsSync(second.getSavePath()), false)
+
+  const dest = path.join(f.dir, 'a.bin')
+  first.complete()
+  prompts[0].resolve({ canceled: false, filePath: dest })
+  await turn(); await turn()
+  assert.equal(prompts.length, 1)
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'aaa')
+})
+
+test('pause, resume, remove, openFolder and snapshot summary manage downloads end to end', async (t) => {
+  const opened = []
+  const f = fixture(t, { shell: { openPath: async (p) => { opened.push(p); return '' }, showItemInFolder() {} } })
+  f.state.settings.downloadAskWhere = false
+  f.state.settings.downloadDirectory = f.dir
+  const session = new FakeSession()
+  f.manager.attachSession(session, 'persist:main')
+
+  const item = new FakeDownload('https://files.test/archive.zip', 'archive.zip', 1000)
+  session.emit('will-download', {}, item, null)
+  item.update(250, 500)
+  let snap = f.manager.snapshot().downloads
+  assert.equal(snap.active, 1)
+  assert.equal(snap.receivedBytes, 250)
+  assert.equal(snap.totalBytes, 1000)
+  assert.equal(snap.paused, 0)
+
+  const row = (await f.call('downloads.list')).entries[0]
+  assert.equal(row.bytesPerSecond, 500)
+  await f.call('downloads.pause', { id: row.id })
+  assert.equal((await f.call('downloads.list')).entries[0].state, 'paused')
+  assert.equal(f.manager.snapshot().downloads.paused, 1)
+  await assert.rejects(f.call('downloads.remove', { id: row.id }), { code: 'bad_params' })
+
+  await f.call('downloads.resume', { id: row.id })
+  assert.equal((await f.call('downloads.list')).entries[0].state, 'progressing')
+  assert.equal(f.manager.snapshot().downloads.paused, 0)
+
+  fs.writeFileSync(item.getSavePath(), 'zipdata')
+  item.complete()
+  snap = f.manager.snapshot().downloads
+  assert.equal(snap.active, 0)
+  assert.ok(snap.completedAt > 0)
+
+  const folder = await f.call('downloads.openFolder')
+  assert.equal(folder.path, f.dir)
+  assert.deepEqual(opened, [f.dir])
+
+  assert.deepEqual(await f.call('downloads.remove', { id: row.id }), { deleted: 1 })
+  assert.equal((await f.call('downloads.list')).entries.length, 0)
+  assert.equal(fs.existsSync(item.getSavePath()), true)
 })
