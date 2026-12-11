@@ -64,7 +64,7 @@ function section(id, key, build) {
 }
 
 const activeSpace = () => state.spaces.find((s) => s.id === state.activeSpaceId)
-const activeTab = () => state.tabs.find((t) => t.id === state.activeTabBySpace[state.activeSpaceId])
+const activeTab = () => state.tabs.find((t) => t.id === (state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]))
 
 // Picking a tab shows its window in front, hidden or not, and every other window of the space with it.
 async function show(tab) {

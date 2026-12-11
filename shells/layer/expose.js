@@ -177,16 +177,18 @@ function prepare() {
   return prepared
 }
 // layer.js ends a foreground set before exposé shows, so every window of the space is laid out.
-const deskKey = (st) => JSON.stringify([st.activeSpaceId, st.desktops?.current, deskWindows({ ...st, deskOnly: null }).map((w) => [w.tab.id, w.rect, w.active])])
+const deskKey = (st) => JSON.stringify([isPrivateSpace(st, st.activeSpaceId), st.activeTabId, st.desktops?.current, deskWindows({ ...st, deskOnly: null }).map((w) => [w.tab.id, w.rect, w.active])])
 
 async function plan() {
   const st = state ||= await skiff.call('state.get').catch(() => null)
   if (!st) return null
   const active = activeTabOf(st)
+  const priv = isPrivateSpace(st, st.activeSpaceId)
+  const deskVisible = st.spaces.filter((sp) => isPrivateSpace(st, sp.id) === priv).flatMap((sp) => visibleTabs(st, sp.id))
   const wins = deskWindows({ ...st, deskOnly: null }).map((w, z) => ({ tab: w.tab, rect: w.rect, z, hidden: false, active: w.active }))
-  const hidden = visibleTabs(st, st.activeSpaceId).filter((t) => t !== active && onDesktop(st, t) && t.desk?.hidden).map((tab) => ({ tab, rect: rectOf(st, tab), z: 0, hidden: true }))
+  const hidden = deskVisible.filter((t) => t !== active && onDesktop(st, t) && t.desk?.hidden).map((tab) => ({ tab, rect: rectOf(st, tab), z: 0, hidden: true }))
   // Pictures of other desktops' tabs are never to be had (they are not on screen), so their cards show no picture.
-  const elsewhere = visibleTabs(st, st.activeSpaceId).filter((t) => !t.userPeek && !onDesktop(st, t) && desktopOf(st, t)).map((tab) => ({ tab, rect: rectOf(st, tab), z: 0, hidden: true, group: desktopOf(st, tab) })).sort((a, b) => a.group.number - b.group.number)
+  const elsewhere = deskVisible.filter((t) => !t.userPeek && !onDesktop(st, t) && desktopOf(st, t)).map((tab) => ({ tab, rect: rectOf(st, tab), z: 0, hidden: true, group: desktopOf(st, tab) })).sort((a, b) => a.group.number - b.group.number)
   const shelf = [...hidden, ...elsewhere]
   const room = shelf.length ? SHELF + LABEL + CARD_GAP + (elsewhere.length ? TAG : 0) : 0
   const box = clearOf({ x: PAD.side, y: PAD.top, width: innerWidth - 2 * PAD.side, height: innerHeight - PAD.top - PAD.bottom }, buoyRects(st))
@@ -231,7 +233,7 @@ async function openExpose() {
   token.veil = dim(layout.holes, pulled)
   await pending.ready
   if (shown !== token) return
-  Object.assign(token, { space: st.activeSpaceId, active: active?.id, desktop: st.desktops?.current, cards })
+  Object.assign(token, { space: st.activeSpaceId, private: isPrivateSpace(st, st.activeSpaceId), active: active?.id, desktop: st.desktops?.current, cards })
   $('empty').hidden = cards.length > 0
   const glide = !still()
   const motion = pulled ? { duration: MS, easing: 'linear', fill: 'both' } : glide ? { duration: MS, easing: EASE, fill: 'backwards' } : { duration: 150, easing: 'ease-out', fill: 'backwards' }
@@ -491,7 +493,8 @@ skiff.on('state', (next) => {
   state = next
   if (!shown?.space || closing) return
   if (next.desktops?.current !== shown.desktop) return closeExpose()
-  const id = next.activeTabBySpace[next.activeSpaceId]
-  if (id !== shown.active || next.activeSpaceId !== shown.space) closeExpose(shown.cards.find((c) => c.tab.id === id))
+  const id = next.activeTabId ?? next.activeTabBySpace?.[next.activeSpaceId]
+  const priv = isPrivateSpace(next, next.activeSpaceId)
+  if (id !== shown.active || priv !== shown.private) closeExpose(shown.cards.find((c) => c.tab.id === id))
 })
 document.fonts.addEventListener('loadingdone', () => earWidths.clear())

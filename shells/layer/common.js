@@ -267,9 +267,9 @@ function defaultRect(state, tab) {
   return { x: Math.round((W - w) / 2) + 28 * n, y: Math.round((H - h) / 2) + 28 * n, width: w, height: h }
 }
 const rectOf = (state, tab) => (tab.desk ? { x: tab.desk.x, y: tab.desk.y, width: tab.desk.width, height: tab.desk.height } : defaultRect(state, tab))
-const activeTabOf = (state) => state.tabs.find((t) => t.id === state.activeTabBySpace[state.activeSpaceId])
-// A space's active tab is shown, except one an old save left active in a space that is not (it comes back when that space does); the core's isShown says the same.
-const isShown = (state, tab) => (state.activeTabBySpace[tab.spaceId] === tab.id && (tab.spaceId === state.activeSpaceId || !tab.desk?.hidden)) || (tab.desk ? !tab.desk.hidden : isPlain(tab) && !tab.agent)
+const activeTabOf = (state) => state.tabs.find((t) => t.id === (state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]))
+// Visibility is per-tab, independent of which space was last picked for creating new tabs; the core's isShown says the same.
+const isShown = (state, tab) => (tab.desk ? !tab.desk.hidden : (activeTabOf(state)?.id === tab.id || (isPlain(tab) && !tab.agent)))
 const isPrivateSpace = (state, spaceId) => Boolean(state.spaces.find((s) => s.id === spaceId)?.incognito)
 // The core sets state.desktops only where macOS desktops are known; each tab belongs to one, and the desk shows the current desktop's.
 const onDesktop = (state, tab) => !state.desktops || tab.desktopId === state.desktops.current

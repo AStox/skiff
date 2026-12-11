@@ -105,7 +105,7 @@ test('a favorite stays in its space across activate, unfavorite and move', () =>
   S.moveTab(s, { id: fav.id, spaceId: home, index: 0 }, 6)
   assert.deepEqual([fav.spaceId, fav.favorite], [home, true])
   assert.deepEqual(ids(S.visibleTabs(s, home)), [fav.id, other.id])
-  assert.deepEqual(s.activeTabBySpace, { [work.id]: plain.id })
+  assert.deepEqual([S.activeTab(s).id, s.activeSpaceId], [fav.id, home])
 })
 
 test('imported favorites land in the first space of their setup, or in a normal space without one', () => {
@@ -716,7 +716,7 @@ test('every ordinary tab is a window; favorites and pinned tabs only while activ
   assert.deepEqual(ids(S.shownTabs(s)), [c.id, a.id, pin.id, b.id])
 })
 
-test('one desk: every ordinary space shows together, switching space moves nothing, incognito stays apart', () => {
+test('one desk: every ordinary space shows together, switching space changes neither active tab nor z-order, incognito stays apart', () => {
   const s = S.load()
   s.deskSize = { width: 1000, height: 800 }
   const home = s.activeSpaceId
@@ -727,34 +727,38 @@ test('one desk: every ordinary space shows together, switching space moves nothi
   assert.deepEqual(ids(S.shownTabs(s)), [a.id, w.id])
   const zs = [a.desk.z, w.desk.z]
   S.activateSpace(s, { id: home })
-  assert.deepEqual(ids(S.shownTabs(s)), [w.id, a.id], 'the new space\'s active tab comes forward')
-  assert.deepEqual([a.desk.z > w.desk.z, [a.desk.hidden, w.desk.hidden]], [true, [undefined, undefined]])
-  assert.notDeepEqual([a.desk.z, w.desk.z], zs)
-  S.activateTab(s, { id: w.id }, 3)
-  assert.equal(s.activeSpaceId, work.id)
-  assert.deepEqual(ids(S.shownTabs(s)), [a.id, w.id])
+  assert.equal(s.activeSpaceId, home, 'new tabs will target home')
+  assert.equal(S.activeTab(s).id, w.id, 'active tab does not change when picking another ordinary space')
+  assert.deepEqual(ids(S.shownTabs(s)), [a.id, w.id], 'z-order does not change')
+  assert.deepEqual([a.desk.z, w.desk.z], zs)
+  S.activateTab(s, { id: a.id }, 3)
+  assert.equal(s.activeSpaceId, home)
+  assert.deepEqual(ids(S.shownTabs(s)), [w.id, a.id])
   const secret = S.openIncognito(s)
   const p = S.createTab(s, { url: 'p.example', spaceId: secret.id }, 4)
   assert.deepEqual(ids(S.shownTabs(s)), [p.id], 'only incognito while it is active')
-  S.activateSpace(s, { id: home })
-  assert.deepEqual(ids(S.shownTabs(s)), [w.id, a.id], 'ordinary windows come back with it and incognito stays away')
+  S.activateSpace(s, { id: work.id })
+  assert.deepEqual(ids(S.shownTabs(s)), [w.id, a.id], 'ordinary windows come back in their exact order and incognito stays away')
+  assert.equal(S.activeTab(s).id, a.id, 'restores the ordinary tab that was active before incognito')
 })
 
-test('closing or hiding the front window of a space never hands that space another space\'s window', () => {
+test('hiding the active window hands focus to the next shown window on the desk across spaces', () => {
   const s = S.load()
   s.deskSize = { width: 1000, height: 800 }
   const work = S.createSpace(s, { name: 'Work' })
   const a = S.createTab(s, { url: 'a.example' }, 1)
   const b = S.createTab(s, { url: 'b.example' }, 2)
-  S.createTab(s, { url: 'w.example', spaceId: work.id, activate: false }, 3)
-  S.activateSpace(s, { id: s.spaces[0].id })
+  const w = S.createTab(s, { url: 'w.example', spaceId: work.id, activate: false }, 3)
   S.hideDesk(s, { id: b.id })
-  assert.equal(s.activeTabBySpace[s.activeSpaceId], a.id)
+  assert.equal(S.activeTab(s).id, w.id)
+  assert.equal(s.activeSpaceId, work.id)
+  S.hideDesk(s, { id: w.id })
+  assert.equal(S.activeTab(s).id, a.id)
   S.hideDesk(s, { id: a.id })
-  assert.equal(s.activeTabBySpace[s.activeSpaceId], undefined)
+  assert.equal(S.activeTab(s), undefined)
 })
 
-test('a save from before spaces shared the desk keeps other spaces\' unplaced windows off it, and their active tab until that space returns', () => {
+test('a save from before spaces shared the desk keeps other spaces\' unplaced windows off it until explicitly activated', () => {
   const raw = S.persistable(S.load())
   const home = raw.spaces[0].id
   raw.spaces.push({ id: 'sw', name: 'Work', color: '#123456' })
@@ -770,6 +774,8 @@ test('a save from before spaces shared the desk keeps other spaces\' unplaced wi
   const s = S.load(raw)
   assert.deepEqual(ids(S.shownTabs(s)), ['p1', 'h1'])
   S.activateSpace(s, { id: 'sw' })
+  assert.deepEqual(ids(S.shownTabs(s)), ['p1', 'h1'], 'selecting another space never unhides windows')
+  S.activateTab(s, { id: 'u1' }, 2)
   assert.deepEqual(ids(S.shownTabs(s)), ['h1', 'p1', 'u1'])
 })
 
@@ -1618,8 +1624,8 @@ test('user peeks require an active-space source but allow independent nonselecte
   assert.equal(s.spaces.find((x) => x.id === privateSpace.id).incognito, true)
 })
 
-test('every space-selection path dismisses a peek without archiving it or retaining private content', () => {
-  for (const transition of ['activateSpace', 'cycleSpace', 'openIncognito', 'activateTab', 'removeSpace']) {
+test('switching tabs, crossing incognito, or removing its space dismisses a peek without archiving it or retaining private content', () => {
+  for (const transition of ['openIncognito', 'activateTab', 'removeSpace']) {
     const s = S.load()
     const home = s.activeSpaceId
     const homeTab = S.createTab(s, { url: 'home.example' }, 1)
@@ -1627,8 +1633,6 @@ test('every space-selection path dismisses a peek without archiving it or retain
     S.activateSpace(s, { id: work.id })
     const source = S.createTab(s, { url: 'source.example' }, 2)
     const peek = S.createPeek(s, { url: 'https://peek.example/' }, 3)
-    if (transition === 'activateSpace') S.activateSpace(s, { id: home })
-    if (transition === 'cycleSpace') S.cycleSpace(s, { delta: 1 })
     if (transition === 'openIncognito') S.openIncognito(s)
     if (transition === 'activateTab') S.activateTab(s, { id: homeTab.id }, 4)
     if (transition === 'removeSpace') S.removeSpace(s, { id: work.id }, 4)
@@ -1640,8 +1644,7 @@ test('every space-selection path dismisses a peek without archiving it or retain
     S.openIncognito(s)
     const privateSource = S.createTab(s, { url: 'private.example' }, 5)
     const privatePeek = S.createPeek(s, { url: 'https://private-peek.example/' }, 6)
-    if (transition === 'cycleSpace') S.cycleSpace(s, { delta: 1 })
-    else if (transition === 'activateTab') S.activateTab(s, { id: homeTab.id }, 7)
+    if (transition === 'activateTab') S.activateTab(s, { id: homeTab.id }, 7)
     else if (transition === 'removeSpace') S.removeSpace(s, { id: privateSource.spaceId }, 7)
     else S.activateSpace(s, { id: home })
     assert.equal(s.userPeek, null, `${transition}: private departure`)
@@ -1760,19 +1763,19 @@ test('buckets: showing an unread or done tab makes it active; progress stays', (
   assert.equal(bucket(s, a), 'active')
 })
 
-test('buckets: switching to a space, or closing the active tab, shows the tab that appears', () => {
+test('buckets: activating a tab or closing the active tab marks the tab that appears active, while selecting a space leaves it unread', () => {
   const s = S.load()
   const home = s.activeSpaceId
   const work = S.createSpace(s, { name: 'Work' })
   const a = S.createTab(s, { url: 'a.example', spaceId: work.id }, 0)
   S.setBucket(s, { id: a.id, bucket: 'unread' }, 1)
   const b = S.createTab(s, { url: 'b.example', spaceId: home }, 0)
-  S.activateSpace(s, { id: home })
   S.activateTab(s, { id: b.id }, 1)
   assert.equal(bucket(s, a), 'unread')
   S.activateSpace(s, { id: work.id })
+  assert.equal(bucket(s, a), 'unread', 'selecting a space does not activate or show its tabs')
+  S.activateTab(s, { id: a.id }, 2)
   assert.equal(bucket(s, a), 'active')
-  S.setBucket(s, { id: a.id, bucket: 'unread' }, 2)
   const c = S.createTab(s, { url: 'c.example', spaceId: work.id }, 2)
   S.setBucket(s, { id: a.id, bucket: 'done' }, 2)
   S.closeTab(s, { id: c.id }, 3)

@@ -461,6 +461,7 @@ function apply(journal, s) {
   if (!s.spaces.some((space) => space.id === s.activeSpaceId)) s.activeSpaceId = s.spaces.find((space) => !space.incognito).id
   s.activeTabBySpace ||= {}
   for (const [spaceId, id] of Object.entries(s.activeTabBySpace)) if (!s.tabs.some((tab) => tab.id === id && tab.spaceId === spaceId)) delete s.activeTabBySpace[spaceId]
+  if (s.activeTabId && !s.tabs.some((tab) => tab.id === s.activeTabId)) s.activeTabId = s.activeTabBySpace[s.activeSpaceId] || null
   s.splitBySpace ||= {}
   for (const [key, record] of Object.entries(journal.records)) {
     if (!key.startsWith('splits/')) continue

@@ -33,7 +33,7 @@ function row(tab, current) {
 function render() {
   if (!state) return
   paintSpace(state)
-  const active = state.activeTabBySpace[state.activeSpaceId]
+  const active = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
   // List collapse never changes the desk's independent live windows.
   const listed = (tab) => {
     if (tab.userPeek) return false
@@ -49,20 +49,19 @@ function render() {
   // Headings by space where there are two or more, and by desktop within a space where there are two or more desktops.
   const named = state.spaces.length > 1
   const desktops = state.desktops?.list.length > 1 ? state.desktops : null
-  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), state.activeSpaceId, active, desktops])
+  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), active, desktops])
   if (key !== drawn) {
     drawn = key
     const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
-    const line = (space, t) => row(t, space.id === state.activeSpaceId && t.id === active)
+    const line = (space, t) => row(t, t.id === active)
     const group = (space, tabs, d) => [h('li', { class: 'desk-head', 'data-desktop': String(d.number) }, `Desktop ${d.number}${d.id === desktops.current ? ' · this desktop' : ''}`), ...tabs.filter((t) => t.desktopId === d.id).map((t) => line(space, t))]
     const body = (space, tabs) => (desktops ? desktops.list.filter((d) => tabs.some((t) => t.desktopId === d.id)).flatMap((d) => group(space, tabs, d)) : tabs.map((t) => line(space, t)))
-    // As on the Buoy, each space is a block tinted in its colour, the active one more strongly; with one space the list stays plain.
+    // As on the Buoy, each space is a block softly tinted in its colour; with one space the list stays plain.
     const items = spaces.flatMap(({ space, tabs }) => {
-      const block = [...(named ? [h('li', { class: 'desk-head', 'data-space': space.id }, h('span', { class: 'space-dot', 'aria-hidden': 'true' }), `${space.name}${space.id === state.activeSpaceId ? ' · this space' : ''}`)] : []), ...body(space, tabs)]
+      const block = [...(named ? [h('li', { class: 'desk-head', 'data-space': space.id }, h('span', { class: 'space-dot', 'aria-hidden': 'true' }), space.name)] : []), ...body(space, tabs)]
       if (!named) return block
       for (const li of block) {
         li.classList.add('seg')
-        li.classList.toggle('on', space.id === state.activeSpaceId)
         li.style.setProperty('--accent', space.color)
       }
       block[0].classList.add('seg-first')
@@ -116,10 +115,11 @@ skiff.on('tablist-open', (data) => {
 })
 skiff.on('buoy-moved', fit)
 skiff.on('state', (next) => {
-  const was = state && [state.activeSpaceId, state.activeTabBySpace[state.activeSpaceId]]
+  const was = state && (state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId])
   state = next
+  const now = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
   // Another window brought forward, by a click on it or a favorite, is a click outside the list.
-  if (was && was[0] === state.activeSpaceId && was[1] !== state.activeTabBySpace[state.activeSpaceId]) close()
+  if (was && was !== now) close()
   render()
 })
 skiff.call('state.get').then((first) => {

@@ -74,8 +74,9 @@ test('the desk shows only the current desktop\'s windows of the active space', (
   assert.deepEqual(ids(S.visibleTabs(s)), [a.id, b.id, c.id])
 })
 
-test('a desktop change shows the latest tab of the space on that desktop, or none', () => {
+test('a desktop change restores the tab left active on that desktop across all ordinary spaces, and sets activeSpaceId to its space', () => {
   const s = two()
+  const home = s.activeSpaceId
   const a = S.createTab(s, { url: 'https://a.example' }, 1)
   const b = S.createTab(s, { url: 'https://b.example' }, 2)
   S.setDesktops(s, TWO(1), 3)
@@ -90,14 +91,20 @@ test('a desktop change shows the latest tab of the space on that desktop, or non
   assert.equal(S.activeTab(s).id, d.id)
   S.setDesktops(s, TWO(3), 11)
   assert.equal(S.activeTab(s).id, a.id, 'back where it was left')
-  // A space with no tab on the new desktop has no active tab.
+  // Cross-space desktop switching: Space A tab on Desktop 1, Space B tab on Desktop 2 (plus a Space B tab on Desktop 1).
+  // Coming back to Desktop 1 must restore Space A's tab — never hunt for a Space B tab on Desktop 1.
   const work = S.createSpace(s, { name: 'Work' })
-  S.createTab(s, { url: 'https://w.example', spaceId: work.id }, 12)
-  S.activateSpace(s, { id: work.id })
-  S.setDesktops(s, TWO(1), 13)
-  assert.equal(S.activeTab(s), undefined)
-  assert.deepEqual(ids(S.shownTabs(s)), [c.id, d.id], 'the other space still shows its windows of this desktop')
-  assert.equal(S.activeTab({ ...s, activeSpaceId: s.spaces[0].id }).id, d.id)
+  const w1 = S.createTab(s, { url: 'https://w1.example', spaceId: work.id }, 12)
+  S.activateTab(s, { id: a.id }, 13)
+  assert.deepEqual([S.activeTab(s).id, s.activeSpaceId], [a.id, home])
+  S.setDesktops(s, TWO(1), 14)
+  const w2 = S.createTab(s, { url: 'https://w2.example', spaceId: work.id }, 15)
+  assert.deepEqual([S.activeTab(s).id, s.activeSpaceId], [w2.id, work.id])
+  S.setDesktops(s, TWO(3), 16)
+  assert.deepEqual([S.activeTab(s).id, s.activeSpaceId], [a.id, home], 'Desktop 1 keeps its Space A tab instead of picking Space B w1')
+  assert.deepEqual(ids(S.shownTabs(s)), [b.id, w1.id, a.id])
+  S.setDesktops(s, TWO(1), 17)
+  assert.deepEqual([S.activeTab(s).id, s.activeSpaceId], [w2.id, work.id], 'Desktop 2 keeps its Space B tab')
 })
 
 test('a desktop change never brings back a closed favorite', () => {

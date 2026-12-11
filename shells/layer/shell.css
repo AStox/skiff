@@ -226,14 +226,12 @@ html.dragging :is(#buoy, .bx), html.dragging :is(#buoy, .bx) * { cursor: grabbin
 :is(#buoy, .bx)[data-ends='end'] .buoy-grip[data-end='start'], :is(#buoy, .bx)[data-ends='start'] .buoy-grip[data-end='end'], #buoy.open .buoy-grip, #buoy.morphing .buoy-grip { display: none; }
 html.resizing-h, html.resizing-h * { cursor: ew-resize !important; }
 html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
-/* Spaces: a segment of the shared pill, or with a pill per space the pill itself, is tinted in its space's colour, the active space's more strongly. */
+/* Spaces: each space segment (or per-space pill) wears a soft tint of its colour, with no "active space" highlight competing with the active tab. */
 .buoy-seg { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); display: flex; flex: none; align-items: center; gap: 2px; height: 26px; padding: 0 3px; border-radius: 13px; background: var(--seg-bg); }
-.buoy-seg.active { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); }
 :is(#buoy-dock, .bx-dock):has(.buoy-seg) { gap: 4px; padding-right: 2px; }
 :is(#buoy, .bx).vertical .buoy-seg { flex-direction: column; width: 26px; height: auto; padding: 3px 0; }
 :is(#buoy, .bx).vertical :is(#buoy-dock, .bx-dock):has(.buoy-seg) { padding: 0 0 2px; }
 :is(#buoy, .bx).tinted { --seg-bg: color-mix(in srgb, var(--accent) var(--tint), var(--buoy-bg)); background: var(--seg-bg); }
-#buoy.tinted { --seg-bg: color-mix(in srgb, var(--accent) var(--tint-on), var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px var(--accent), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); }
 :is(#buoy, .bx).drop { background: var(--accent); color: #fff; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent), 0 4px 10px rgba(0, 0, 0, .2); transform: scale(1.06); }
 :is(#buoy, .bx).drop #buoy-notice, :is(#buoy, .bx).drop :is(#buoy-more, .bx-more) { color: #fff; }
 :is(#buoy-row, .bx-row) button { color: inherit; }

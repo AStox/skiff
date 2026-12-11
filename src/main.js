@@ -868,7 +868,7 @@ function deskLayout() {
   if (!pageVisible) return []
   const tabs = S.shownTabs(state).filter((t) => !desk.only || desk.only.includes(t.id))
   const preview = desk.preview && S.findTab(state, desk.preview.id)
-  if (preview && preview.spaceId === state.activeSpaceId && !tabs.includes(preview)) tabs.push(preview)
+  if (preview && S.isIncognito(state, preview.spaceId) === S.isIncognito(state, state.activeSpaceId) && !tabs.includes(preview)) tabs.push(preview)
   const radius = Math.round(10 * win.webContents.getZoomFactor())
   const f = frameInsets()
   const rects = S.arrange(state, state.settings.tabLayout)
@@ -887,11 +887,11 @@ function deskLayout() {
   })
 }
 
-// The foreground set keeps the windows still on the desk and takes in the active one; it ends with its last window, a space switch (spaces.activate, spaces.cycle) or the desk swapping to incognito.
+// The foreground set keeps the windows still on the desk and takes in the active one; it ends with its last window or the desk swapping to incognito.
 function trimOnly() {
   const ids = S.shownTabs(state).map((t) => t.id)
   const kept = desk.only.filter((id) => ids.includes(id))
-  const active = state.activeTabBySpace[state.activeSpaceId]
+  const active = state.activeTabId
   const next = !kept.length ? null : kept.includes(active) || !ids.includes(active) ? kept : [...kept, active]
   if (JSON.stringify(next) === JSON.stringify(desk.only)) return
   desk.only = next
@@ -930,8 +930,8 @@ function syncView() {
   heading = 0
   laidOutSpace = deskMode ? state.activeSpaceId : null
   laidOutPrivate = deskMode ? inIncognito : null
-  // A drag belongs to the space it started in, so a switch ends it where it is.
-  if (spaceChanged && desk.preview) {
+  // A drag belongs to the desk it started on, so switching into or out of incognito ends it where it is.
+  if (switched && desk.preview) {
     desk.preview = null
     for (const wc of shellContents()) sendEvent(wc, 'drag-cancel', null)
   }
@@ -1495,7 +1495,7 @@ function refitDesk() {
 
 // Whether the desk window feature is on: a desk shell on a Mac whose desktops can be read; reports whether anything it keeps changed.
 function readDesktops() {
-  const before = JSON.stringify([state.desktops, state.tabs.map((t) => t.desktopId), state.activeTabBySpace])
+  const before = JSON.stringify([state.desktops, state.tabs.map((t) => t.desktopId), state.activeTabId, state.activeSpaceId, state.activeTabBySpace])
   let info = null
   const list = deskMode && desktops ? desktops.list() : []
   if (list.length) {
@@ -1504,7 +1504,7 @@ function readDesktops() {
     info = { list, current: ids.includes(now) ? now : ids.includes(state.desktops?.current) ? state.desktops.current : ids[0] }
   }
   S.setDesktops(state, info, Date.now())
-  return JSON.stringify([state.desktops, state.tabs.map((t) => t.desktopId), state.activeTabBySpace]) !== before
+  return JSON.stringify([state.desktops, state.tabs.map((t) => t.desktopId), state.activeTabId, state.activeSpaceId, state.activeTabBySpace]) !== before
 }
 
 function desktopsChanged() {
@@ -1804,13 +1804,14 @@ const removeSpace = async (p) => {
 }
 def('spaces.remove', '{id}', "Remove a space and archive its tabs; the last normal space is refused; removing the incognito space drops its tabs and wipes everything sites stored in its session (cookies, cache, site storage); only the blocker's own data stays", removeSpace)
 const switchSpace = mutate(S.activateSpace)
-def('spaces.activate', '{id}', 'Switch to a space: it becomes the active one and its active tab comes forward; no window moves, and a foreground set of windows ends', (p) => {
-  desk.only = null
+def('spaces.activate', '{id}', 'Select a space for creating new tabs and browsing its list; switching between ordinary spaces never changes visible or active tabs, while entering or leaving incognito switches desks', (p) => {
+  if (S.isIncognito(state, state.activeSpaceId) !== S.isIncognito(state, p.id)) desk.only = null
   return switchSpace(p)
 })
-def('spaces.cycle', '{delta}', 'Switch to the next (1) or previous (-1) space, wrapping around; no window moves, except that entering or leaving incognito slides the desk the way delta points', (p) => {
-  desk.only = null
+def('spaces.cycle', '{delta}', 'Select the next (1) or previous (-1) space for new tabs, wrapping around; no window moves, except entering or leaving incognito slides the desk', (p) => {
+  const wasIncognito = S.isIncognito(state, state.activeSpaceId)
   const result = S.cycleSpace(state, p)
+  if (wasIncognito !== S.isIncognito(state, state.activeSpaceId)) desk.only = null
   heading = Math.sign(p.delta)
   changed()
   return result

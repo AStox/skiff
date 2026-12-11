@@ -91,7 +91,7 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 
 const findSpace = (s, id) => s.spaces.find((x) => x.id === id)
 const findTab = (s, id) => s.tabs.find((x) => x.id === id)
-const activeTab = (s) => findTab(s, s.activeTabBySpace[s.activeSpaceId])
+const activeTab = (s) => findTab(s, s.activeTabId)
 const isPlain = (t) => !t.favorite && !t.pinned
 const BUCKETS = ['favorites', 'unread', 'active', 'progress', 'later', 'done']
 // ponytail: a done tab waits a fixed day before it is archived
@@ -121,17 +121,41 @@ const deskParentOf = (t) => t.deskParentId || t.parentId
 const byZ = (a, b) => a.desk.z - b.desk.z || a.lastActiveAt - b.lastActiveAt
 const deskTabs = (s, spaceId = s.activeSpaceId) => s.tabs.filter((t) => t.desk && sameDesk(s, t.spaceId, spaceId)).sort(byZ)
 // An agent's tab is on the desk only once the user showed it, even if it was opened where there was no desk to give it a window.
-// A space's active tab is shown, except one an old save left active in a space that is not (it comes back when that space does).
-const isShown = (s, tab) => (s.activeTabBySpace[tab.spaceId] === tab.id && (tab.spaceId === s.activeSpaceId || !tab.desk?.hidden)) || (tab.desk ? !tab.desk.hidden : isPlain(tab) && !tab.agent)
+// Visibility is strictly per-tab, never controlled by which space was last picked for creating new tabs.
+const isShown = (s, tab) => (tab.desk ? !tab.desk.hidden : (s.activeTabId === tab.id || (isPlain(tab) && !tab.agent)))
 // s.desktops {current, list: [{id, number}]} is runtime state, set only where macOS desktops are known; without it every tab is on the one desktop.
 const onDesktop = (s, tab) => !s.desktops || tab.desktopId === s.desktops.current
 const here = (s) => (s.desktops ? { desktopId: s.desktops.current } : {})
 const desktopNumber = (s, id) => s.desktops?.list.find((d) => d.id === id)?.number ?? null
-// Back to front: unplaced ordinary tabs in tab order, then placed ones by z, the active space's active tab last. Covers every space on the desk spaceId is on.
+// Back to front: unplaced ordinary tabs in tab order, then placed ones by z, the active tab last. Covers every space on the desk spaceId is on.
 function shownTabs(s, spaceId = s.activeSpaceId) {
   const tabs = s.tabs.filter((t) => sameDesk(s, t.spaceId, spaceId) && !t.userPeek && onDesktop(s, t) && isShown(s, t))
-  const active = tabs.find((t) => s.activeTabBySpace[s.activeSpaceId] === t.id)
+  const active = tabs.find((t) => t.id === s.activeTabId)
   return [...tabs.filter((t) => !t.desk), ...tabs.filter((t) => t.desk).sort(byZ)].filter((t) => t !== active).concat(active || [])
+}
+const deskVisibleTabs = (s, spaceId = s.activeSpaceId) => s.spaces.filter((sp) => sameDesk(s, sp.id, spaceId)).flatMap((sp) => visibleTabs(s, sp.id))
+function setActiveTab(s, tab, { syncSpace = true } = {}) {
+  s.activeTabId = tab ? tab.id : null
+  if (tab) {
+    s.activeTabBySpace[tab.spaceId] = tab.id
+    if (syncSpace) s.activeSpaceId = tab.spaceId
+    if (!isIncognito(s, tab.spaceId)) {
+      s.ordinaryActiveTabId = tab.id
+      if (s.desktops) {
+        s.activeTabByDesktop ||= {}
+        s.activeTabByDesktop[s.desktops.current] = tab.id
+      }
+    }
+  } else if (s.desktops && !isIncognito(s, s.activeSpaceId) && s.activeTabByDesktop) {
+    delete s.activeTabByDesktop[s.desktops.current]
+  }
+}
+function pickFrontShown(s, deskSpaceId, exclude = null) {
+  const candidates = s.tabs.filter((t) => t !== exclude && sameDesk(s, t.spaceId, deskSpaceId) && !t.userPeek && onDesktop(s, t) && isShown(s, t))
+  if (!candidates.length) return null
+  const placed = candidates.filter((t) => t.desk).sort(byZ)
+  if (placed.length) return placed.at(-1)
+  return candidates.sort((a, b) => (a.lastActiveAt || 0) - (b.lastActiveAt || 0)).at(-1)
 }
 const normalSpace = (s) => [findSpace(s, s.activeSpaceId), ...s.spaces].find((x) => x && !x.incognito)
 const origin = (url) => (URL.canParse(url) ? new URL(url).origin : '')
@@ -228,6 +252,7 @@ function load(raw = {}) {
     splitBySpace: {},
     spaces: (Array.isArray(raw.spaces) ? raw.spaces : []).filter((x) => !x.incognito),
     activeSpaceId: raw.activeSpaceId,
+    activeTabId: typeof raw.activeTabId === 'string' ? raw.activeTabId : null,
     tabs: (Array.isArray(raw.tabs) ? raw.tabs : []).filter((t) => !t.userPeek),
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
@@ -304,6 +329,8 @@ function load(raw = {}) {
   for (const [spaceId, tabId] of Object.entries(s.activeTabBySpace)) {
     if (!s.tabs.some((t) => t.spaceId === spaceId && t.id === tabId)) delete s.activeTabBySpace[spaceId]
   }
+  if (!findTab(s, s.activeTabId)) s.activeTabId = s.activeTabBySpace[s.activeSpaceId] || null
+  if (s.activeTabId) s.ordinaryActiveTabId = s.activeTabId
   for (const [spaceId, split] of Object.entries(isObject(raw.splitBySpace) ? raw.splitBySpace : {})) {
     try {
       if (split.ids?.every((id) => findTab(s, id)?.spaceId === spaceId)) setSplit(s, split)
@@ -313,15 +340,19 @@ function load(raw = {}) {
 }
 
 function release(s, tab) {
-  if (s.activeTabBySpace[tab.spaceId] !== tab.id) return
-  // Closing the tab you are in never lands you on an agent's tab.
-  const list = visibleTabs(s, tab.spaceId).filter((t) => (!(t.pinned || t.favorite) || t === tab) && (t === tab || !t.agent) && (!s.desktops || t.desktopId === tab.desktopId))
+  if (s.activeTabBySpace[tab.spaceId] === tab.id) delete s.activeTabBySpace[tab.spaceId]
+  if (s.ordinaryActiveTabId === tab.id) delete s.ordinaryActiveTabId
+  if (s.activeTabByDesktop) {
+    for (const [d, id] of Object.entries(s.activeTabByDesktop)) if (id === tab.id) delete s.activeTabByDesktop[d]
+  }
+  if (s.activeTabId !== tab.id) return
+  // Closing the tab you are in never lands you on an agent's tab, and picks across every space sharing this desk & desktop.
+  const list = deskVisibleTabs(s, tab.spaceId).filter((t) => (!(t.pinned || t.favorite) || t === tab) && (t === tab || !t.agent) && (!s.desktops || t.desktopId === tab.desktopId))
   // On the desk the window beneath comes forward, the opener first, so no other window changes place.
-  const beneath = tab.desk && shownTabs(s, tab.spaceId).filter((t) => t !== tab && t.desk && t.spaceId === tab.spaceId)
-  const next = (beneath?.find((t) => t.id === tab.parentId) || beneath?.at(-1)) || list[list.indexOf(tab) + 1] || list[list.indexOf(tab) - 1]
-  if (next) s.activeTabBySpace[tab.spaceId] = next.id
-  else delete s.activeTabBySpace[tab.spaceId]
-  if (tab.spaceId === s.activeSpaceId) look(s)
+  const beneath = tab.desk && shownTabs(s, tab.spaceId).filter((t) => t !== tab && t.desk && !t.agent)
+  const next = (beneath?.find((t) => t.id === tab.parentId) || beneath?.at(-1)) || list[list.indexOf(tab) + 1] || list[list.indexOf(tab) - 1] || null
+  setActiveTab(s, next)
+  if (next) look(s)
 }
 
 function detach(s, tab) {
@@ -655,7 +686,7 @@ function cleanupSplit(s, id) {
 function createPeek(s, p, now) {
   const source = getTab(s, p.sourceId)
   if (source.agent || source.userPeek || source.chat) throw bad('Peek source must be a user web tab')
-  if (source.spaceId !== s.activeSpaceId) throw bad('Peek source must be in the active space')
+  if (!sameDesk(s, source.spaceId, s.activeSpaceId)) throw bad('Peek source must be on the current desk')
   const url = webUrl(p.url)
   if (!/^https?:/.test(url)) throw bad('Peek requires an http or https URL')
   if (s.userPeek) dismissPeek(s, {})
@@ -795,18 +826,53 @@ function removeSpace(s, p, now) {
   s.folders = s.folders.filter((x) => x.spaceId !== space.id)
   s.linkRules = s.linkRules.filter((x) => x.spaceId !== space.id)
   for (const key of Object.keys(s.collapsed)) if (key.startsWith(`${space.id}/`)) delete s.collapsed[key]
-  if (s.activeSpaceId === space.id) s.activeSpaceId = s.spaces[Math.max(0, i - 1)].id
+  if (s.activeSpaceId === space.id) {
+    const fallbackSpace = s.spaces[Math.max(0, i - 1)].id
+    if (space.incognito) {
+      const remembered = s.desktops && s.activeTabByDesktop?.[s.desktops.current]
+      const candidate = findTab(s, remembered) || findTab(s, s.ordinaryActiveTabId)
+      const restored = (candidate && !isIncognito(s, candidate.spaceId) && !candidate.userPeek && onDesktop(s, candidate) && isShown(s, candidate) ? candidate : null) || pickFrontShown(s, fallbackSpace)
+      s.activeSpaceId = restored?.spaceId || fallbackSpace
+      setActiveTab(s, restored, { syncSpace: false })
+      if (restored) look(s)
+    } else {
+      s.activeSpaceId = activeTab(s)?.spaceId || fallbackSpace
+    }
+  }
   return null
 }
 
+// Spaces only choose which space new tabs open in (and show in the command bar); switching between ordinary spaces never changes the active or visible tabs.
+// Incognito still keeps its own isolated desk.
 function activateSpace(s, p) {
   const spaceId = getSpace(s, p.id).id
-  if (s.userPeek && getTab(s, s.userPeek).spaceId !== spaceId) dismissPeek(s, {})
+  const crossing = !sameDesk(s, s.activeSpaceId, spaceId)
+  if (!crossing) {
+    s.activeSpaceId = spaceId
+    return null
+  }
+  if (s.userPeek && !sameDesk(s, getTab(s, s.userPeek).spaceId, spaceId)) dismissPeek(s, {})
+  const leavingIncognito = isIncognito(s, s.activeSpaceId)
+  const prev = activeTab(s)
+  if (!leavingIncognito && prev && !isIncognito(s, prev.spaceId)) {
+    s.ordinaryActiveTabId = prev.id
+    if (s.desktops) {
+      s.activeTabByDesktop ||= {}
+      s.activeTabByDesktop[s.desktops.current] = prev.id
+    }
+  }
   s.activeSpaceId = spaceId
   if (p.show !== false) {
-    look(s)
-    const top = activeTab(s)
-    if (top?.desk && !top.userPeek && onDesktop(s, top) && isShown(s, top)) front(s, top)
+    let next = null
+    if (leavingIncognito) {
+      const remembered = s.desktops && s.activeTabByDesktop?.[s.desktops.current]
+      const candidate = findTab(s, remembered) || findTab(s, s.ordinaryActiveTabId)
+      next = (candidate && !isIncognito(s, candidate.spaceId) && !candidate.userPeek && onDesktop(s, candidate) && isShown(s, candidate) ? candidate : null) || pickFrontShown(s, spaceId)
+    } else {
+      next = pickFrontShown(s, spaceId)
+    }
+    setActiveTab(s, next, { syncSpace: false })
+    if (next) look(s)
   }
   return null
 }
@@ -837,24 +903,27 @@ function storedTabs(s) {
 function persistable(s) {
   const gone = new Set(s.spaces.filter((x) => x.incognito).map((x) => x.id))
   const keep = (map) => Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key.split('/')[0])))
-  const { deskSize, deskTop, deskFramed, deskAvoid, desktops, userPeek, ...rest } = s
+  const { deskSize, deskTop, deskFramed, deskAvoid, desktops, userPeek, activeTabByDesktop, ordinaryActiveTabId, ...rest } = s
   // A tab is saved without its open-intent; an agent tab with its agent's name only (who is working and who has control is runtime state).
   const stored = (t) => {
     if (t.agent === undefined && !t.intent) return t
     const { intent, ...saved } = t
     return Object.fromEntries(Object.entries(saved).filter(([key]) => !AGENT_RUNTIME.includes(key)))
   }
-  return { ...rest, spaces: s.spaces.filter((x) => !x.incognito), tabs: storedTabs(s).map(stored), folders: s.folders.filter((f) => !gone.has(f.spaceId)), splitBySpace: keep(s.splitBySpace), activeSpaceId: normalSpace(s).id, activeTabBySpace: keep(s.activeTabBySpace), collapsed: keep(s.collapsed) }
+  const savedTabs = storedTabs(s)
+  const savedActive = savedTabs.some((t) => t.id === s.activeTabId) ? s.activeTabId : (savedTabs.some((t) => t.id === s.ordinaryActiveTabId) ? s.ordinaryActiveTabId : null)
+  return { ...rest, spaces: s.spaces.filter((x) => !x.incognito), tabs: savedTabs.map(stored), folders: s.folders.filter((f) => !gone.has(f.spaceId)), splitBySpace: keep(s.splitBySpace), activeSpaceId: normalSpace(s).id, activeTabId: savedActive, activeTabBySpace: keep(s.activeTabBySpace), collapsed: keep(s.collapsed) }
 }
 
 // In a desk window (s.deskSize set) a favorite or pinned tab becomes a window when activated and stays one until hidden.
 function activateTab(s, p, now) {
   const tab = getTab(s, p.id)
   if (tab.userPeek) {
-    if (tab.spaceId !== s.activeSpaceId) throw bad('Peek must remain in the active space')
+    if (!sameDesk(s, tab.spaceId, s.activeSpaceId)) throw bad('Peek must remain on the current desk')
     s.userPeek = tab.id
     return tab
   }
+  if (s.userPeek && s.activeTabId !== tab.id) dismissPeek(s, {})
   for (let parent = findTab(s, tab.parentId); parent; parent = findTab(s, parent.parentId)) delete parent.trailCollapsed
   const split = s.splitBySpace[tab.spaceId]
   if (split?.ids.includes(tab.id)) split.activeId = tab.id
@@ -865,10 +934,10 @@ function activateTab(s, p, now) {
   }
   // macOS has no way to switch desktops, so a tab from another one comes here instead.
   if (s.desktops) tab.desktopId = s.desktops.current
-  activateSpace(s, { id: tab.spaceId, show: false })
   const previous = activeTab(s)
   if (previous) previous.lastActiveAt = now
-  s.activeTabBySpace[s.activeSpaceId] = tab.id
+  activateSpace(s, { id: tab.spaceId, show: false })
+  setActiveTab(s, tab)
   tab.lastActiveAt = now
   look(s)
   return tab
@@ -917,11 +986,15 @@ function closeTab(s, p, now) {
   }
   cleanupSplit(s, tab.id)
   if (tab.desk) tab.desk.hidden = true
-  if (s.activeTabBySpace[tab.spaceId] === tab.id) {
-    const next = s.tabs.filter((t) => !t.favorite && !t.pinned && !t.agent && t.spaceId === tab.spaceId && (!s.desktops || t.desktopId === tab.desktopId)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
-    if (next) s.activeTabBySpace[tab.spaceId] = next.id
-    else delete s.activeTabBySpace[tab.spaceId]
-    if (tab.spaceId === s.activeSpaceId) look(s)
+  if (s.activeTabBySpace[tab.spaceId] === tab.id) delete s.activeTabBySpace[tab.spaceId]
+  if (s.ordinaryActiveTabId === tab.id) delete s.ordinaryActiveTabId
+  if (s.activeTabByDesktop) {
+    for (const [d, id] of Object.entries(s.activeTabByDesktop)) if (id === tab.id) delete s.activeTabByDesktop[d]
+  }
+  if (s.activeTabId === tab.id) {
+    const next = s.tabs.filter((t) => t !== tab && !t.favorite && !t.pinned && !t.agent && sameDesk(s, t.spaceId, tab.spaceId) && (!s.desktops || t.desktopId === tab.desktopId) && isShown(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0] || null
+    setActiveTab(s, next)
+    if (next) look(s)
   }
   return { unloaded: tab.id }
 }
@@ -957,13 +1030,20 @@ function moveTab(s, p, now) {
     const destinationFolder = tab.folderId ? ensureFolder(s, p.spaceId, tab.folder) : null
     const opener = deskParentOf(tab)
     const opened = s.tabs.filter((t) => deskParentOf(t) === tab.id)
+    const wasActive = s.activeTabId === tab.id
+    const oldSpaceId = tab.spaceId
     cleanupSplit(s, tab.id)
-    release(s, tab)
+    if (!wasActive) release(s, tab)
+    else if (s.activeTabBySpace[oldSpaceId] === tab.id) delete s.activeTabBySpace[oldSpaceId]
     detach(s, tab)
     // The spaces share one desk, so the move leaves the trail but moves no window: the tab stays split from its opener, and the tabs opened from it stay split from it.
     if (opener) tab.deskParentId = opener
     for (const child of opened) child.deskParentId = tab.id
     tab.spaceId = p.spaceId
+    if (wasActive) {
+      s.activeSpaceId = p.spaceId
+      s.activeTabBySpace[p.spaceId] = tab.id
+    }
     if (destinationFolder) tab.folderId = destinationFolder.id
     joinSession(s, tab, getSpace(s, p.spaceId))
   }
@@ -1193,7 +1273,7 @@ function setCollapsed(s, p) {
 }
 
 // ponytail: pinned tabs are skipped because the state does not know which are loaded
-const cycleList = (s) => visibleTabs(s).filter((t) => !t.pinned && onDesktop(s, t))
+const cycleList = (s) => deskVisibleTabs(s).filter((t) => !t.pinned && onDesktop(s, t))
 
 function cycleTab(s, p, now) {
   const d = delta(p.delta)
@@ -1237,7 +1317,7 @@ function front(s, tab) {
 // A window opened in the background goes directly beneath the active one, never above it.
 function behind(s, tab) {
   const order = deskTabs(s, tab.spaceId).filter((t) => t !== tab)
-  const active = order.findIndex((t) => s.activeTabBySpace[s.activeSpaceId] === t.id)
+  const active = order.findIndex((t) => s.activeTabId === t.id)
   order.splice(active < 0 ? order.length : active, 0, tab)
   order.forEach((t, i) => { t.desk.z = i + 1 })
 }
@@ -1395,7 +1475,7 @@ function nestedLayout(s, mode, tabs, rects, area, T) {
   const pageOf = (c) => ({ x: c.x, y: c.y + T, w: c.w, h: c.h - T })
   const rectOf = (r) => ({ x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.w), height: Math.round(r.h) })
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
-  const activeId = s.activeTabBySpace[s.activeSpaceId]
+  const activeId = s.activeTabId
   let rank = 0
   for (const root of tabs.filter((t) => !ids.has(deskParentOf(t)))) {
     const members = [root, ...under(root)]
@@ -1580,10 +1660,15 @@ function hideDesk(s, p) {
   if (tab.userPeek) { dismissPeek(s, { id: tab.id }); return tab }
   cleanupSplit(s, tab.id)
   tab.desk = { ...(tab.desk || { ...defaultDesk(s, tab), z: 0 }), hidden: true }
-  if (s.activeTabBySpace[tab.spaceId] === tab.id) {
-    delete s.activeTabBySpace[tab.spaceId]
-    const next = shownTabs(s, tab.spaceId).filter((t) => t.spaceId === tab.spaceId).at(-1)
-    if (next) s.activeTabBySpace[tab.spaceId] = next.id
+  if (s.activeTabBySpace[tab.spaceId] === tab.id) delete s.activeTabBySpace[tab.spaceId]
+  if (s.ordinaryActiveTabId === tab.id) delete s.ordinaryActiveTabId
+  if (s.activeTabByDesktop) {
+    for (const [d, id] of Object.entries(s.activeTabByDesktop)) if (id === tab.id) delete s.activeTabByDesktop[d]
+  }
+  if (s.activeTabId === tab.id) {
+    const next = shownTabs(s, tab.spaceId).filter((t) => t !== tab && !t.agent).at(-1) || null
+    setActiveTab(s, next)
+    if (next) look(s)
   }
   return tab
 }
@@ -1616,24 +1701,39 @@ function defaultDesk(s, tab) {
   return { x: Math.round((width - w) / 2) + 28 * n, y: Math.round((height - h) / 2) + 28 * n, width: w, height: h }
 }
 
-// Adopt the desktop list {current, list} (null where there is none): a tab on a desktop that no longer exists joins the current one, and a space whose active tab is on another desktop, or that comes to a new desktop with none, shows the latest one here, or none.
+// Adopt the desktop list {current, list} (null where there is none): a tab on a desktop that no longer exists joins the current one, and moving to another desktop restores whatever tab was active there across all ordinary spaces (never trapped by the previous desktop's space).
 function setDesktops(s, info, now) {
   if (!info?.list?.length) {
     delete s.desktops
+    delete s.activeTabByDesktop
     return
   }
-  const moved = s.desktops && s.desktops.current !== info.current
-  s.desktops = { current: info.current, list: info.list.map(({ id, number }) => ({ id, number })) }
-  for (const tab of s.tabs) if (!s.desktops.list.some((d) => d.id === tab.desktopId)) tab.desktopId = info.current
-  for (const { id: spaceId } of s.spaces) {
-    const active = findTab(s, s.activeTabBySpace[spaceId])
-    if (active ? onDesktop(s, active) : !moved) continue
-    if (active) active.lastActiveAt = now
-    // Only a window that is showing: a closed favorite or an agent's hidden tab would open by being picked.
-    const next = s.tabs.filter((t) => t.spaceId === spaceId && !t.userPeek && onDesktop(s, t) && isShown(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0]
-    if (next) s.activeTabBySpace[spaceId] = next.id
-    else delete s.activeTabBySpace[spaceId]
+  const prevDesktop = s.desktops?.current
+  const moved = Boolean(s.desktops && prevDesktop !== info.current)
+  const prev = activeTab(s)
+  if (moved && prev && prevDesktop !== undefined) {
+    prev.lastActiveAt = now
+    if (!isIncognito(s, prev.spaceId) && prev.desktopId === prevDesktop) {
+      s.activeTabByDesktop ||= {}
+      s.activeTabByDesktop[prevDesktop] = prev.id
+    }
   }
+  s.desktops = { current: info.current, list: info.list.map(({ id, number }) => ({ id, number })) }
+  const liveDesktops = new Set(s.desktops.list.map((d) => d.id))
+  for (const tab of s.tabs) if (!liveDesktops.has(tab.desktopId)) tab.desktopId = info.current
+  if (s.activeTabByDesktop) {
+    for (const [d, id] of Object.entries(s.activeTabByDesktop)) {
+      if (!liveDesktops.has(Number(d)) || !findTab(s, id)) delete s.activeTabByDesktop[d]
+    }
+  }
+  if (prev && sameDesk(s, prev.spaceId, s.activeSpaceId) && onDesktop(s, prev) && isShown(s, prev)) return
+  if (!moved && !prev) return
+  if (prev) prev.lastActiveAt = now
+  const remembered = !isIncognito(s, s.activeSpaceId) && s.activeTabByDesktop?.[info.current]
+  const candidate = remembered && findTab(s, remembered)
+  const next = (candidate && sameDesk(s, candidate.spaceId, s.activeSpaceId) && !candidate.userPeek && onDesktop(s, candidate) && isShown(s, candidate) ? candidate : null)
+    || pickFrontShown(s, s.activeSpaceId)
+  setActiveTab(s, next)
 }
 
 function restore(s, p, now) {
@@ -1667,7 +1767,8 @@ function sweep(s, p, now) {
   const loading = new Set(p.loading)
   const settled = s.tabs.filter((t) => t.status === 'progress' && !t.chat && !loading.has(t.id))
   for (const tab of settled) mark(tab, 'unread')
-  const idle = (t) => !t.userPeek && t.agentState !== 'working' && !s.splitBySpace[t.spaceId]?.ids.includes(t.id) && s.activeTabBySpace[t.spaceId] !== t.id
+  const activeOnOtherDesktop = new Set(Object.values(s.activeTabByDesktop || {}))
+  const idle = (t) => !t.userPeek && t.agentState !== 'working' && !s.splitBySpace[t.spaceId]?.ids.includes(t.id) && s.activeTabId !== t.id && !activeOnOtherDesktop.has(t.id)
   const done = limit > 0 ? s.tabs.filter((t) => idle(t) && (bucketOf(t) === 'active' || bucketOf(t) === 'unread') && now - t.lastActiveAt > limit) : []
   for (const tab of done) mark(tab, 'done', now)
   const old = s.tabs.filter((t) => t.status === 'done' && idle(t) && !isIncognito(s, t.spaceId) && now - t.doneAt > DONE_HOURS * HOUR)
