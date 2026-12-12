@@ -90,3 +90,17 @@ test('nvmNodeBin resolves default and chained aliases to the highest matching se
   assert.equal(parts.filter((p) => p === path.join(dir, '.local', 'bin')).length, 1)
   assert.ok(parts.includes(path.join(dir, '.nvm', 'versions', 'node', 'v22.23.4', 'bin')))
 })
+
+test('readLocal collects host-id across all ~/.bb-machines folders and ignores folders without one', async () => {
+  const dir = home()
+  fs.mkdirSync(path.join(dir, '.bb-machines', 'a-empty'), { recursive: true })
+  fs.mkdirSync(path.join(dir, '.bb-machines', 'b-old'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.bb-machines', 'b-old', 'host-id'), 'host_old\n')
+  fs.mkdirSync(path.join(dir, '.bb-machines', 'c-current'), { recursive: true })
+  fs.writeFileSync(path.join(dir, '.bb-machines', 'c-current', 'host-id'), 'host_c\n')
+  const machines = createMachines({ home: dir, run: async () => LIST })
+  const list = await machines.list()
+  assert.deepEqual(list.map((m) => m.id), ['', 'host_a', 'host_b'])
+  assert.equal(machines.normalize('host_c'), '')
+  assert.equal(machines.normalize('host_old'), '')
+})

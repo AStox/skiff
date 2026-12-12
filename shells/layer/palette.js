@@ -187,7 +187,7 @@ function drawAsk() {
   const { entry, model, effort } = askChoice()
   $('palette-ask').textContent = entry ? `Ask ${entry.name}` : 'Ask an agent'
   fill($('palette-agent'), [...agents.map((a) => ({ value: a.name, name: a.name })), ...(entry ? [] : [{ value: '', name: 'No agent' }]), { value: ADD, name: 'Add an agent...' }], entry?.name || '')
-  fill($('palette-machine'), machines.some((m) => m.id === ask.machine) ? machines.map((m) => ({ value: m.id, name: machineName(m) })) : [{ value: '', name: 'This Mac' }], ask.machine)
+  fill($('palette-machine'), machines.some((m) => m.id === ask.machine) ? machines.map((m) => ({ value: m.id, name: machineName(m) })) : [{ value: '', name: document.documentElement.classList.contains('mac') ? 'This Mac' : 'This PC' }], ask.machine)
   $('palette-machine').parentElement.hidden = !entry || machines.length < 2
   const waiting = { value: '', name: entry?.status === 'error' ? 'Unavailable' : 'Loading...' }
   for (const [id, list, value] of [['palette-model', entry?.models, model], ['palette-effort', entry?.efforts, effort]]) {

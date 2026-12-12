@@ -12,9 +12,23 @@ const isDirectory = (file) => {
   try { return fs.lstatSync(file).isDirectory() } catch { return false }
 }
 
+function arcRoot(home, { platform = process.platform, localAppData = process.env.LOCALAPPDATA } = {}) {
+  if (platform !== 'win32') return path.join(home, 'Library', 'Application Support', 'Arc')
+  const base = localAppData || path.join(home, 'AppData', 'Local')
+  const packages = path.join(base, 'Packages')
+  try {
+    for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
+      if (!entry.isDirectory() || !/^TheBrowserCompany\.Arc_/i.test(entry.name)) continue
+      const candidate = path.join(packages, entry.name, 'LocalCache', 'Local', 'Arc')
+      if (isDirectory(candidate) && isDirectory(path.join(candidate, 'User Data'))) return candidate
+    }
+  } catch {}
+  return path.join(base, 'Arc')
+}
+
 // Metadata only: preview must never touch Login Data, Cookies, or Keychain.
-function discoverArc(home = os.homedir()) {
-  const root = path.join(home, 'Library', 'Application Support', 'Arc')
+function discoverArc(home = os.homedir(), opts = {}) {
+  const root = arcRoot(home, opts)
   const userData = path.join(root, 'User Data')
   if (!isDirectory(root) || !isDirectory(userData)) return { root, profiles: [] }
   let cache = {}

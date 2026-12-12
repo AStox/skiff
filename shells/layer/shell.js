@@ -520,7 +520,7 @@ function renderImport(focus = true) {
         h('button', { type: 'button', class: 'text-btn', disabled: !preview.profiles.length, onclick: () => selectProfiles(false) }, 'Clear selection')),
       options))
     if (preview.profiles.length) updateSelection(false)
-    if (!preview.profiles.length) content.push(h('p', { class: 'import-note' }, 'No Arc profiles were found. Open Arc once on this Mac, then try again.'))
+    if (!preview.profiles.length) content.push(h('p', { class: 'import-note' }, 'No Arc profiles were found. Open Arc once on this computer, then try again.'))
     if (preview.counts) {
       content.push(h('p', { class: 'import-note' },
         `In Arc: ${importCount(preview.counts.spaces)} spaces · ${importCount(preview.counts.favorites)} favorites · ${importCount(preview.counts.pinned)} pinned · ${importCount(preview.counts.tabs)} open tabs. Counts include all profiles.`))

@@ -394,3 +394,15 @@ test('fillArcIcons saves Arc icons for the Arc tabs of one profile, replaces an 
   assert.deepEqual(fs.readFileSync(path.join(dir, path.basename(saved))), png('good'))
   assert.equal(fillArcIcons(state, dir, f.profilePath), 0, 'a second fill changes nothing')
 })
+
+test('discoverArc finds Windows Arc under LocalAppData Packages', (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-win-arc-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const localAppData = path.join(home, 'AppData', 'Local')
+  const arcRoot = path.join(localAppData, 'Packages', 'TheBrowserCompany.Arc_ttt1ap7aakyb4', 'LocalCache', 'Local', 'Arc')
+  fs.mkdirSync(path.join(arcRoot, 'User Data', 'Default'), { recursive: true })
+  fs.writeFileSync(path.join(arcRoot, 'User Data', 'Local State'), JSON.stringify({ profile: { info_cache: { Default: { name: 'Personal' } } } }))
+  const discovered = discoverArc(home, { platform: 'win32', localAppData })
+  assert.equal(discovered.root, arcRoot)
+  assert.deepEqual(discovered.profiles.map((p) => ({ id: p.id, name: p.name })), [{ id: 'Default', name: 'Personal' }])
+})

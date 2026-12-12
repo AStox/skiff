@@ -37,7 +37,7 @@ function createImporter({ home, state, changed, getSession, confirm, vault, favi
     }
   }
   const preview = ({ profileId } = {}) => {
-    const source = discover(home)
+    const source = discover(home, { platform })
     const sourceSidebar = sidebar(source.root)
     const counts = { spaces: 0, favorites: 0, pinned: 0, tabs: 0 }
     for (const profile of source.profiles) {
@@ -63,7 +63,7 @@ function createImporter({ home, state, changed, getSession, confirm, vault, favi
     if (!Object.values(categories).some((v) => v === true)) throw S.err('bad_params', 'Choose at least one category.')
     if (typeof p.keepSpaces !== 'boolean') throw S.err('bad_params', 'keepSpaces must be true or false.')
     if ((categories.passwords || categories.logins) && platform !== 'darwin') throw S.err('bad_params', 'Password and sign-in migration requires macOS.')
-    const source = discover(home)
+    const source = discover(home, { platform })
     if (!Array.isArray(p.profileIds) || !p.profileIds.length || !p.profileIds.every((id) => typeof id === 'string')) throw S.err('bad_params', 'Choose Arc profiles from the preview.')
     const profilesById = new Map(source.profiles.map((profile) => [profile.id, profile]))
     const profiles = [...new Set(p.profileIds)].map((id) => profilesById.get(id))

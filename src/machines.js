@@ -171,24 +171,27 @@ function killTree(child) {
 // bb's machines, from `bb machine list --json` run in the user's shell (bb is on its PATH, not necessarily Skiff's).
 // The machine this app runs on is the one whose id is in ~/.bb-machines/*/host-id. Without bb the list is just this machine.
 function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new Promise((resolve, reject) => execCommand(command, { timeout: TIMEOUT, maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => (error ? reject(error) : resolve(stdout)))) } = {}) {
-  let localId = ''
+  let localIds = new Set()
   let remote = []
   let fetched = false
   let inflight = null
 
   function readLocal() {
+    const ids = new Set()
     const root = path.join(home, '.bb-machines')
-    try {
-      for (const folder of fs.readdirSync(root)) {
+    let folders = []
+    try { folders = fs.readdirSync(root) } catch { return ids }
+    for (const folder of folders) {
+      try {
         const id = fs.readFileSync(path.join(root, folder, 'host-id'), 'utf8').trim()
-        if (id) return id
-      }
-    } catch {}
-    return ''
+        if (id) ids.add(id)
+      } catch {}
+    }
+    return ids
   }
 
   async function refresh() {
-    localId = readLocal()
+    localIds = readLocal()
     let found = []
     try {
       const list = JSON.parse(await run(`${process.platform === 'win32' ? winQuote(bb) : bb} machine list --json`))
@@ -207,9 +210,9 @@ function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new
   }
 
   const here = { id: '', name: process.platform === 'win32' ? 'This PC' : 'This Mac', status: 'connected', local: true, alias: '' }
-  const all = () => [here, ...remote.filter((m) => !localId || m.id !== localId).map((m) => ({ ...m, local: false, alias: aliasOf(m.name) }))]
+  const all = () => [here, ...remote.filter((m) => !localIds.has(m.id)).map((m) => ({ ...m, local: false, alias: aliasOf(m.name) }))]
 
-  localId = readLocal()
+  localIds = readLocal()
   return {
     // {id, name, status, local, alias} with this machine first (id ''); the machine ids chats store are these ids.
     async list({ refresh: force = false } = {}) {
@@ -217,7 +220,7 @@ function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new
       return all()
     },
     // Folds this machine's own bb id into '' so a chat never ssh-es to itself.
-    normalize: (id) => (!id || id === localId ? '' : id),
+    normalize: (id) => (!id || localIds.has(id) ? '' : id),
     // A known remote machine, refreshing the list once when the id is not in it yet.
     async find(id) {
       if (!remote.some((m) => m.id === id)) await load()
