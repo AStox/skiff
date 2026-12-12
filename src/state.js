@@ -1594,6 +1594,48 @@ function nestedLayout(s, mode, tabs, rects, area, T) {
   return rects
 }
 
+// The desk page rectangle inside the outer margin and below the ear strip for full/nest/dolls layouts.
+function arrangedArea(s) {
+  if (!s.deskSize) return null
+  const { width: W, height: H, top: T } = deskOf(s)
+  return { x: MARGIN, y: MARGIN + T, width: Math.round(W - 2 * MARGIN), height: Math.round(H - 2 * MARGIN) - T }
+}
+
+const rectCovers = (a, b) => Boolean(a && b && a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height)
+
+// Marks completely occluded desk views (pages, and frames when ears are hidden or fully covered) so the window never stacks hidden WebContentsViews underneath the active tab.
+function cullPlaced(placed, { hideEars = false, fullArea = null, fullFrameArea = null, splitArea = null } = {}) {
+  const out = placed.map((p) => ({ ...p, hidePage: false, hideFrame: false }))
+  const covers = []
+  const coveredGroups = new Set()
+  const frameCovered = (p) => Boolean(p.frame && covers.some((c) => (!c.group || c.group !== p.group) && (rectCovers(c.opaque, p.frame) || (hideEars && c.frame && rectCovers(c.frame, p.frame)))))
+  for (let i = out.length - 1; i >= 0; i--) {
+    const p = out[i]
+    const pageRect = p.opaque || p.bounds
+    if (p.covered) {
+      p.hidePage = true
+      p.hideFrame = !p.rim || frameCovered(p)
+      continue
+    }
+    const pageCover = covers.find((c) => (!c.group || c.group !== p.group) && rectCovers(c.opaque, pageRect))
+    if (pageCover) {
+      p.hidePage = true
+      p.hideFrame = frameCovered(p)
+      continue
+    }
+    if (p.preview) continue
+    covers.push({ opaque: pageRect, frame: p.frame || null, group: null })
+    if (p.group === '__split__' && splitArea && !coveredGroups.has('__split__')) {
+      coveredGroups.add('__split__')
+      covers.push({ opaque: splitArea, frame: null, group: '__split__' })
+    } else if (p.group && fullArea && !coveredGroups.has(p.group)) {
+      coveredGroups.add(p.group)
+      covers.push({ opaque: fullArea, frame: fullFrameArea || null, group: p.group })
+    }
+  }
+  return out
+}
+
 // The largest rectangle of the desk that no rect overlaps: its sides lie on desk edges or rect edges, so trying every pair of those suffices.
 function largestGap(W, H, rects) {
   const xs = [...new Set([0, W, ...rects.flatMap((r) => [r.x, r.x + r.width])])].filter((x) => x >= 0 && x <= W).sort((a, b) => a - b)
@@ -1924,6 +1966,6 @@ module.exports = {
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
   createTab, closeTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
-  placeDesk, tileDesk, deskLayouts, arrange, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
+  placeDesk, tileDesk, deskLayouts, arrange, arrangedArea, cullPlaced, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
   agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep, setAgentPanel, agentInsets
 }

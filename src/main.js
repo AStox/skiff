@@ -316,11 +316,22 @@ function catchUpFrames() {
   }
 }
 
+// Last border radius set on an attached view, cleared on detach so re-attaching reapplies it once without redundant CALayer updates.
+const viewRadius = new WeakMap()
+const sameRect = (a, b) => Boolean(a && b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height)
+const applyBounds = (view, bounds) => { if (!sameRect(view.getBounds(), bounds)) view.setBounds(bounds) }
+const applyRadius = (view, radius) => {
+  if (radius === undefined || viewRadius.get(view) === radius) return
+  view.setBorderRadius(radius)
+  viewRadius.set(view, radius)
+}
+
 // A page view is in the window of its desktop only; one that moves or goes leaves a parked window.
 function leaveParked(view) {
   for (const rec of parked.values()) {
     if (!rec.shown.includes(view)) continue
     rec.win.contentView.removeChildView(view)
+    viewRadius.delete(view)
     rec.shown = rec.shown.filter((v) => v !== view)
     if (rec.attached === view) rec.attached = null
   }
@@ -332,6 +343,7 @@ function unshow(view) {
   slide?.moves.delete(view)
   if (!shown.includes(view) && !move?.leaving) return
   win.contentView.removeChildView(view)
+  viewRadius.delete(view)
   shown = shown.filter((v) => v !== view)
 }
 
@@ -871,19 +883,35 @@ function deskLayout() {
   if (preview && S.isIncognito(state, preview.spaceId) === S.isIncognito(state, state.activeSpaceId) && !tabs.includes(preview)) tabs.push(preview)
   const radius = Math.round(10 * win.webContents.getZoomFactor())
   const f = frameInsets()
-  const rects = S.arrange(state, state.settings.tabLayout)
+  const layoutMode = state.settings.tabLayout
+  const rects = S.arrange(state, layoutMode)
+  const arranged = ['full', 'nest', 'dolls'].includes(layoutMode)
+  const byId = new Map(tabs.map((t) => [t.id, t]))
+  const groupRoot = (t) => {
+    if (!arranged || !rects[t.id]) return null
+    if (rects[t.id].group) return rects[t.id].group
+    let cur = t
+    const visited = new Set([cur.id])
+    for (let parent = byId.get(cur.deskParentId || cur.parentId); parent && rects[parent.id] && !visited.has(parent.id); parent = byId.get(cur.deskParentId || cur.parentId)) {
+      visited.add(parent.id)
+      cur = parent
+    }
+    return cur.id
+  }
   // Nest and Dolls stack each group of windows in its own order, where the group's front window stands.
   const groupOf = (t) => rects[t.id]?.group ?? t.id
   const at = new Map(tabs.map((t, i) => [groupOf(t), i]))
   tabs.sort((a, b) => at.get(groupOf(a)) - at.get(groupOf(b)) || (rects[a.id]?.rank ?? 0) - (rects[b.id]?.rank ?? 0))
   return tabs.map((t) => {
-    const r = t === preview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
+    const isPreview = t === preview
+    const r = isPreview ? desk.preview : rects[t.id] || t.desk || S.defaultDesk(state, t)
+    const meta = { tiled: Boolean(r.tiled), covered: Boolean(r.covered), rim: Boolean(r.rim), group: isPreview ? null : groupRoot(t), preview: isPreview }
     // A window with a rim round it has a frame exactly the rim's size, which draws the rim and takes its clicks.
-    if (r.rim && f) return { tab: t, bounds: toDip(r), tiled: Boolean(r.tiled), radius, frame: toDip(r.rim) }
+    if (r.rim && f) return { tab: t, bounds: toDip(r), opaque: toDip(r.rim), radius, frame: toDip(r.rim), ...meta }
     // An agent tab's frame is thicker and holds its conversation, so its page is smaller inside the same window.
     const a = f && S.agentInsets(t, r.width, state.settings.agentSide)
     const page = a ? { x: r.x + a.left, y: r.y + a.top, width: Math.max(120, r.width - a.left - a.right), height: Math.max(80, r.height - a.top - a.bottom) } : r
-    return { tab: t, bounds: toDip(page), tiled: Boolean(r.tiled), radius: a ? Math.round(6 * win.webContents.getZoomFactor()) : radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }) }
+    return { tab: t, bounds: toDip(page), opaque: toDip(r), radius: a ? Math.round(6 * win.webContents.getZoomFactor()) : radius, frame: f && toDip({ x: r.x - f.left, y: r.y - f.top, width: r.width + f.left + f.right, height: r.height + f.top + f.bottom }), ...meta }
   })
 }
 
@@ -941,14 +969,16 @@ function syncView() {
   const saved = state.splitBySpace?.[state.activeSpaceId]
   const split = saved?.ids.every((id) => S.onDesktop(state, S.findTab(state, id))) ? saved : null
   splitBounds = null
+  let splitArea = null
   if (split && pageVisible) {
     const zoom = win.webContents.getZoomFactor()
     const [width, height] = win.getContentSize()
     const area = deskMode ? { x: 12, y: 48, width: width - 24, height: height - 72 } : pageBounds
     if (area) {
       const first = Math.round((area.width - 8) * split.ratio)
-      const pair = split.ids.map((id, i) => ({ tab: S.findTab(state, id), bounds: { x: area.x + (i ? first + 8 : 0), y: area.y, width: i ? area.width - first - 8 : first, height: area.height }, radius: 8 })).filter((p) => p.tab)
+      const pair = split.ids.map((id, i) => ({ tab: S.findTab(state, id), bounds: { x: area.x + (i ? first + 8 : 0), y: area.y, width: i ? area.width - first - 8 : first, height: area.height }, radius: 8, group: '__split__' })).filter((p) => p.tab)
       placed = [...placed.filter((p) => !split.ids.includes(p.tab.id)), ...pair]
+      if (pair.length === 2) splitArea = area
       splitBounds = { spaceId: state.activeSpaceId, x: area.x / zoom, y: area.y / zoom, width: area.width / zoom, height: area.height / zoom, dividerX: (area.x + first) / zoom, ratio: split.ratio }
     }
   }
@@ -965,12 +995,17 @@ function syncView() {
     const [width, height] = win.getContentSize()
     placed = [{ tab: covering.tab, bounds: { x: 0, y: 0, width, height }, radius: 0 }]
   }
+  const arranged = deskMode && !covering && ['full', 'nest', 'dolls'].includes(state.settings.tabLayout) ? S.arrangedArea(state) : null
+  const f = arranged && frameInsets()
+  const fullArea = arranged && toDip(arranged)
+  const fullFrameArea = arranged && f && toDip({ x: arranged.x - f.left, y: arranged.y - f.top, width: arranged.width + f.left + f.right, height: arranged.height + f.top + f.bottom })
+  placed = S.cullPlaced(placed, { hideEars: Boolean(state.settings.hideEars), fullArea, fullFrameArea, splitArea })
   const parts = placed.map((p) => {
     const mode = controlMode(p.tab)
     return [
-      ...(p.frame ? [{ tab: p.tab, view: frames.get(p.tab.id) || createFrame(p.tab.id), bounds: p.frame }] : []),
-      { tab: p.tab, view: views.get(p.tab.id) || createView(p.tab), bounds: p.bounds, radius: p.radius },
-      ...(mode ? [{ tab: p.tab, view: controls.get(p.tab.id) || createControl(p.tab.id), bounds: mode === 'lock' ? p.bounds : { ...p.bounds, height: Math.min(p.bounds.height, STRIP) }, radius: p.radius }] : [])
+      ...(p.frame && !p.hideFrame ? [{ tab: p.tab, view: frames.get(p.tab.id) || createFrame(p.tab.id), bounds: p.frame }] : []),
+      ...(!p.hidePage ? [{ tab: p.tab, view: views.get(p.tab.id) || createView(p.tab), bounds: p.bounds, radius: p.radius }] : []),
+      ...(mode && !p.hidePage ? [{ tab: p.tab, view: controls.get(p.tab.id) || createControl(p.tab.id), bounds: mode === 'lock' ? p.bounds : { ...p.bounds, height: Math.min(p.bounds.height, STRIP) }, radius: p.radius }] : [])
     ]
   })
   // Windows that share the area touch, so a run of them has its frames under all its pages: a frame's margin would otherwise cover its neighbour's page edge.
@@ -988,11 +1023,20 @@ function syncView() {
   if (switched && pageVisible && motion()) beginSlide(items, dir)
   else if (switched || !pageVisible) endSlide()
   if (next.length !== shown.length || next.some((view, i) => view !== shown[i])) {
-    for (const view of shown) if (!next.includes(view) && !slide?.moves.get(view)?.leaving) win.contentView.removeChildView(view)
+    for (const view of shown) if (!next.includes(view) && !slide?.moves.get(view)?.leaving) {
+      win.contentView.removeChildView(view)
+      viewRadius.delete(view)
+    }
+    const boundsOf = new Map(items.map((item) => [item.view, item.bounds]))
     next.forEach((view, i) => {
       leaveParked(view)
       if (agentViews.has(view)) agentWin?.contentView.removeChildView(view)
-      win.contentView.addChildView(view, i)
+      if (!win.contentView.children.includes(view)) {
+        const move = slide?.moves.get(view)
+        const initial = move ? move.from : boundsOf.get(view)
+        if (initial) applyBounds(view, initial)
+      }
+      if (win.contentView.children[i] !== view) win.contentView.addChildView(view, i)
     })
     shown = next
   }
@@ -1001,8 +1045,8 @@ function syncView() {
     // A window being dragged follows the pointer, not the slide.
     if (move && desk.preview?.id === t.id) slide.moves.delete(view)
     else if (move) move.to = bounds
-    if (!slide?.moves.has(view)) view.setBounds(bounds)
-    if (radius !== undefined) view.setBorderRadius(radius)
+    if (!slide?.moves.has(view)) applyBounds(view, bounds)
+    applyRadius(view, radius)
   }
   if (switched && slide) stepSlide()
   if (next.some((view) => seen.has(view) && seen.get(view) !== pushed)) queueMicrotask(catchUpFrames)
@@ -1077,9 +1121,10 @@ function parkAgents() {
 function wake(view) {
   if (!win?.isVisible() || !agentWin?.contentView.children.includes(view)) return
   agentWin.contentView.removeChildView(view)
-  win.contentView.addChildView(view, 0)
   view.setBounds({ x: 0, y: 0, width: 1, height: 1 })
+  win.contentView.addChildView(view, 0)
   win.contentView.removeChildView(view)
+  viewRadius.delete(view)
   agentWin.contentView.addChildView(view)
   view.setBounds(PARKED)
 }
@@ -1120,8 +1165,11 @@ function endSlide() {
   const { moves } = slide
   slide = null
   for (const [view, move] of moves) {
-    if (!move.leaving) view.setBounds(move.to)
-    else if (win && !shown.includes(view)) win.contentView.removeChildView(view)
+    if (!move.leaving) applyBounds(view, move.to)
+    else if (win && !shown.includes(view)) {
+      win.contentView.removeChildView(view)
+      viewRadius.delete(view)
+    }
   }
 }
 
@@ -1394,7 +1442,10 @@ async function recreateWindow() {
   if (!deskMode) state.window = old.getNormalBounds()
   extensions.closePopup()
   endSlide()
-  for (const view of shown) old.contentView.removeChildView(view)
+  for (const view of shown) {
+    old.contentView.removeChildView(view)
+    viewRadius.delete(view)
+  }
   shown = []
   attached = null
   try { await createWindow(old.getBounds()) }
@@ -1521,7 +1572,10 @@ function dropParked(id) {
     const rec = parked.get(key)
     parked.delete(key)
     if (!rec || rec.win.isDestroyed()) continue
-    for (const view of rec.shown) rec.win.contentView.removeChildView(view)
+    for (const view of rec.shown) {
+      rec.win.contentView.removeChildView(view)
+      viewRadius.delete(view)
+    }
     rec.win.destroy()
   }
 }

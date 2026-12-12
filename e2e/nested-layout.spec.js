@@ -73,10 +73,11 @@ test('Dolls is the default layout: a link opens inside the page it came from, sl
   }).toBe(true)
   expect(await frameAt(skiff, link.id)).toEqual(grown(await pageAt(skiff, '/next/one'), 6))
   expect(await frameAt(skiff, deep.id)).toEqual(grown(await pageAt(skiff, '/next/next/one'), 6))
-  // Back to front: the page behind, the page, then each child's rim and page over its parent.
+  // Back to front: the occluded page behind is detached, then the page and each child's rim and page over its parent.
   const stack = await order(skiff)
   const at = (item) => stack.indexOf(item)
-  expect(at('page:/other')).toBeLessThan(at('page:/one'))
+  expect(at('page:/other')).toBe(-1)
+  expect(at(`frame:${other.id}`)).toBe(-1)
   expect(at('page:/one')).toBeLessThan(at(`frame:${link.id}`))
   expect(at(`frame:${link.id}`)).toBeLessThan(at('page:/next/one'))
   expect(at('page:/next/one')).toBeLessThan(at(`frame:${deep.id}`))
@@ -93,10 +94,8 @@ test('Dolls is the default layout: a link opens inside the page it came from, sl
     return b && b.x + b.width === area.x + area.width - 16 && b.y + b.height === area.y + area.height - 16 && b.width < area.width / 2
   }).toBe(true)
   expect(await pageAt(skiff, '/one')).toEqual(area)
-  await expect.poll(() => pageAt(skiff, '/next/next/one')).toEqual(area)
-  const back = await order(skiff)
-  expect(back.indexOf('page:/next/next/one')).toBeLessThan(back.indexOf('page:/one'))
-  await expect.poll(() => frameOf(skiff, deep.id).evaluate(() => document.documentElement.classList.contains('covered'))).toBe(true)
+  await expect.poll(() => pageAt(skiff, '/next/next/one')).toBeUndefined()
+  expect(await frameAt(skiff, deep.id)).toBeUndefined()
   await grab(skiff, '11-dolls-parent')
 
   // A press on a rim goes to its window, and every window of the trail opens again.

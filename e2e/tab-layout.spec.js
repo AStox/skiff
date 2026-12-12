@@ -58,15 +58,15 @@ test('the Tab layout setting is free or full, full arranges without touching own
   await skiff.rpc('settings.set', { tabLayout: 'full' })
   const area = await areaOf(skiff)
   const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
-  await expect.poll(async () => Object.values(await byPath(skiff))).toEqual([whole, whole, whole])
+  await expect.poll(() => byPath(skiff)).toEqual({ '/three': whole })
   expect((await tabs(skiff)).map(rectOf)).toEqual([whole, whole, whole])
-  // Unrelated windows are not split, so each keeps its frame above the page below it and no tiled ring.
+  // Unrelated windows are not split, so each keeps its frame (for its ear) and no tiled ring.
   for (const t of created) await expect.poll(() => frameOf(skiff, t.id)?.evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
   await grab(skiff, '01-full-two-tabs')
 
   // A drag in Full snaps back, and the saved rect is untouched.
   await skiff.rpc('desk.place', { id: created[0].id, x: 300, y: 300, width: 400, height: 300 })
-  await expect.poll(async () => Object.values(await byPath(skiff))).toEqual([whole, whole, whole])
+  await expect.poll(() => byPath(skiff)).toEqual({ '/one': whole })
   await skiff.rpc('settings.set', { tabLayout: 'free' })
   await expect.poll(async () => JSON.stringify((await tabs(skiff)).map(rectOf))).toBe(JSON.stringify(created.map((t) => own[t.id])))
 })
@@ -78,7 +78,7 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   const one = await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })
   const area = await areaOf(skiff)
   const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
-  await expect.poll(() => byPath(skiff)).toMatchObject({ '/other': whole, '/one': whole })
+  await expect.poll(() => byPath(skiff)).toEqual({ '/one': whole })
   const tabOf = async (path) => (await skiff.state()).tabs.find((t) => t.url.endsWith(path))
   const rightOf = (a, b) => b.x === a.x + a.width + 1 && b.y === a.y && b.height === a.height
   const below = (a, b) => b.x === a.x && b.width === a.width && b.y === a.y + a.height + area.top + 1
@@ -90,7 +90,7 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   expect(b['/one']).toMatchObject({ x: area.x, y: area.y, height: area.height })
   expect(b['/next/one'].x + b['/next/one'].width).toBe(area.x + area.width)
   expect(b['/one'].width + 1 + b['/next/one'].width).toBe(area.width)
-  expect(b['/other']).toEqual(whole)
+  expect(b['/other']).toBeUndefined()
   expect((await tabOf('/next/one')).parentId).toBe(one.id)
   await grab(skiff, '02-one-link')
 
@@ -103,28 +103,29 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   expect(b['/next/next/one'].y + b['/next/next/one'].height).toBe(area.y + area.height)
   await grab(skiff, '03-link-from-child')
 
-  // A tab made another way covers the whole area, over everything.
+  // A tab made another way covers the whole area, over everything, detaching covered pages behind it.
   const fresh = await skiff.rpc('tabs.create', { url: `${skiff.origin}/fresh` })
-  await expect.poll(async () => (await byPath(skiff))['/fresh']).toEqual(whole)
+  await expect.poll(() => byPath(skiff)).toEqual({ '/fresh': whole })
   expect((await tabOf('/fresh')).parentId).toBeUndefined()
-  expect((await byPath(skiff))['/one']).toEqual(b['/one'])
 
   // Activating a split window brings its whole group above the unrelated tab, the raised window on top.
   const child = await tabOf('/next/one')
   await skiff.rpc('tabs.activate', { id: child.id })
-  await expect.poll(async () => (await views(skiff)).map((v) => v.path)).toEqual(['/other', '/fresh', '/one', '/next/next/one', '/next/one'])
+  await expect.poll(async () => (await views(skiff)).map((v) => v.path)).toEqual(['/one', '/next/next/one', '/next/one'])
   await grab(skiff, '04-group-in-front-of-tab')
   await grab(skiff, '05-group-in-front-of-tab-dark', 'dark')
 
-  // The group's frames lie under its pages and above the unrelated tab; the unrelated tab's frame stays right under its page.
+  // The group's frames lie under its pages and above the unrelated tabs' ears; occluded tabs keep their frames for their ears with no stacked page view behind.
   const list = await children(skiff)
   const at = (kind, name) => list.findIndex((c) => c.kind === kind && c.name === name)
   const grouped = [one.id, child.id, (await tabOf('/next/next/one')).id]
   const groupPaths = ['/one', '/next/one', '/next/next/one']
   for (const id of grouped) for (const path of groupPaths) expect(at('frame', id)).toBeLessThan(at('page', path))
-  for (const id of grouped) expect(at('frame', id)).toBeGreaterThan(at('page', '/fresh'))
-  expect(at('frame', fresh.id)).toBe(at('page', '/fresh') - 1)
-  expect(at('frame', other.id)).toBe(at('page', '/other') - 1)
+  for (const id of grouped) expect(at('frame', id)).toBeGreaterThan(at('frame', fresh.id))
+  expect(at('frame', fresh.id)).toBeGreaterThanOrEqual(0)
+  expect(at('frame', other.id)).toBeGreaterThanOrEqual(0)
+  expect(at('page', '/fresh')).toBe(-1)
+  expect(at('page', '/other')).toBe(-1)
   for (const id of grouped) await expect.poll(() => frameOf(skiff, id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(true)
   await expect.poll(() => frameOf(skiff, fresh.id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
 

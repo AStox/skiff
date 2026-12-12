@@ -389,3 +389,105 @@ test('in Full a placed or tiled window keeps its own rect, and free finds it whe
   S.placeDesk(s, { id: tabs[0].id, x: 300, y: 300, width: 400, height: 300 })
   assert.deepEqual(rects(s, tabs, 'free')[0], [300, 300, 400, 300])
 })
+
+test('cullPlaced detaches occluded pages in Full/Nest/Dolls and keeps ears only when hideEars is off', () => {
+  const fullArea = { x: 8, y: 8, width: 984, height: 784 }
+  const fullFrame = { x: -4, y: -4, width: 1008, height: 808 }
+  const stacked = ['a', 'b', 'c'].map((id) => ({ tab: { id }, bounds: fullArea, opaque: fullArea, frame: fullFrame, group: id }))
+
+  const hiddenEars = S.cullPlaced(stacked, { hideEars: true, fullArea, fullFrameArea: fullFrame })
+  assert.deepEqual(hiddenEars.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['a', true, true],
+    ['b', true, true],
+    ['c', false, false]
+  ])
+
+  const earArea = { x: 8, y: 38, width: 984, height: 754 }
+  const earFrame = { x: -4, y: 8, width: 1008, height: 796 }
+  const withEars = ['a', 'b', 'c'].map((id) => ({ tab: { id }, bounds: earArea, opaque: earArea, frame: earFrame, group: id }))
+  const shownEars = S.cullPlaced(withEars, { hideEars: false, fullArea: earArea, fullFrameArea: earFrame })
+  assert.deepEqual(shownEars.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['a', true, false],
+    ['b', true, false],
+    ['c', false, false]
+  ])
+})
+
+test('cullPlaced keeps open Nest/Dolls group members visible while hiding covered members and background groups', () => {
+  const fullArea = { x: 8, y: 8, width: 984, height: 784 }
+  const fullFrame = { x: -4, y: -4, width: 1008, height: 808 }
+  const left = { x: 8, y: 8, width: 488, height: 784 }
+  const right = { x: 502, y: 8, width: 490, height: 784 }
+  const nest = [
+    { tab: { id: 'other' }, bounds: fullArea, opaque: fullArea, frame: fullFrame, group: 'other' },
+    { tab: { id: 'overflow' }, bounds: right, opaque: right, frame: fullFrame, group: 'root', covered: true, rim: false },
+    { tab: { id: 'root' }, bounds: left, opaque: left, frame: fullFrame, group: 'root', tiled: true },
+    { tab: { id: 'child' }, bounds: right, opaque: right, frame: right, group: 'root', tiled: true, rim: true }
+  ]
+  const culledNest = S.cullPlaced(nest, { hideEars: true, fullArea, fullFrameArea: fullFrame })
+  assert.deepEqual(culledNest.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['other', true, true],
+    ['overflow', true, true],
+    ['root', false, false],
+    ['child', false, false]
+  ])
+
+  const inset = { x: 180, y: 120, width: 812, height: 672 }
+  const openAnc = { x: 14, y: 14, width: 972, height: 772 }
+  const dolls = [
+    { tab: { id: 'bgFar' }, bounds: inset, opaque: fullArea, frame: fullArea, group: 'bg', covered: true, rim: true },
+    { tab: { id: 'far' }, bounds: inset, opaque: fullArea, frame: fullArea, group: 'root', covered: true, rim: true },
+    { tab: { id: 'grandchild' }, bounds: inset, opaque: inset, frame: inset, group: 'root', covered: true, rim: false },
+    { tab: { id: 'openAnc' }, bounds: openAnc, opaque: openAnc, frame: openAnc, group: 'root', rim: true },
+    { tab: { id: 'child' }, bounds: inset, opaque: inset, frame: inset, group: 'root', rim: true }
+  ]
+  const culledDolls = S.cullPlaced(dolls, { hideEars: true, fullArea, fullFrameArea: fullFrame })
+  assert.deepEqual(culledDolls.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['bgFar', true, true],
+    ['far', true, false],
+    ['grandchild', true, true],
+    ['openAnc', false, false],
+    ['child', false, false]
+  ])
+})
+
+test('cullPlaced handles Free overlaps, dragged previews, manual splits, and agent frames', () => {
+  const a = { x: 80, y: 90, width: 620, height: 420 }
+  const b = { x: 460, y: 240, width: 700, height: 480 }
+  const partial = S.cullPlaced([
+    { tab: { id: 'a' }, bounds: a, opaque: a, frame: a },
+    { tab: { id: 'b' }, bounds: b, opaque: b, frame: b }
+  ], { hideEars: true })
+  assert.deepEqual(partial.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [['a', false, false], ['b', false, false]])
+
+  // Identical stacked windows in Free hide the covered one, except while the front window is a dragged preview.
+  const stacked = [
+    { tab: { id: 'back' }, bounds: a, opaque: a, frame: a },
+    { tab: { id: 'front' }, bounds: a, opaque: a, frame: a }
+  ]
+  assert.deepEqual(S.cullPlaced(stacked, { hideEars: true }).map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['back', true, true],
+    ['front', false, false]
+  ])
+  assert.deepEqual(S.cullPlaced([stacked[0], { ...stacked[1], preview: true }], { hideEars: true }).map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
+    ['back', false, false],
+    ['front', false, false]
+  ])
+
+  // An agent tab's opaque rect covers both its rail and page, and a split covers tabs inside splitArea.
+  const full = { x: 8, y: 8, width: 984, height: 784 }
+  const agentPage = { x: 52, y: 18, width: 930, height: 764 }
+  assert.deepEqual(S.cullPlaced([
+    { tab: { id: 'behind' }, bounds: full, opaque: full },
+    { tab: { id: 'agent' }, bounds: agentPage, opaque: full }
+  ], { hideEars: true }).map((p) => [p.tab.id, p.hidePage]), [['behind', true], ['agent', false]])
+
+  const splitArea = { x: 12, y: 48, width: 976, height: 728 }
+  const left = { x: 12, y: 48, width: 484, height: 728 }
+  const right = { x: 504, y: 48, width: 484, height: 728 }
+  assert.deepEqual(S.cullPlaced([
+    { tab: { id: 'behind' }, bounds: splitArea, opaque: splitArea },
+    { tab: { id: 's1' }, bounds: left, opaque: left, group: '__split__' },
+    { tab: { id: 's2' }, bounds: right, opaque: right, group: '__split__' }
+  ], { hideEars: true, splitArea }).map((p) => [p.tab.id, p.hidePage]), [['behind', true], ['s1', false], ['s2', false]])
+})
