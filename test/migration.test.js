@@ -85,7 +85,7 @@ test('profile discovery reads metadata only and excludes traversal and symlink p
   const reads = []
   const read = fs.readFileSync
   t.mock.method(fs, 'readFileSync', (file, ...args) => { reads.push(String(file)); return read(file, ...args) })
-  const found = discoverArc(f.home)
+  const found = discoverArc(f.home, { platform: 'darwin' })
   assert.equal(found.root, f.root)
   assert.deepEqual(found.profiles.map(({ id, name }) => ({ id, name })), [{ id: 'Default', name: 'Personal' }, { id: 'named-profile', name: 'Work' }, { id: 'Profile 1', name: 'Profile 1' }])
   assert.deepEqual(reads, [path.join(f.userData, 'Local State')])
@@ -95,8 +95,8 @@ test('profile discovery reads metadata only and excludes traversal and symlink p
 test('missing or malformed Local State discovers real standard directories only', (t) => {
   const f = fixture(t)
   fs.writeFileSync(path.join(f.userData, 'Local State'), '{broken')
-  assert.deepEqual(discoverArc(f.home).profiles.map((row) => row.id), ['Default'])
-  assert.deepEqual(discoverArc(path.join(f.home, 'missing')).profiles, [])
+  assert.deepEqual(discoverArc(f.home, { platform: 'darwin' }).profiles.map((row) => row.id), ['Default'])
+  assert.deepEqual(discoverArc(path.join(f.home, 'missing'), { platform: 'darwin' }).profiles, [])
 })
 
 test('unselected categories perform no filesystem, SQLite or Keychain work', async (t) => {
@@ -281,7 +281,7 @@ test('sidebar custom profile basenames supplement missing Local State without pa
   fs.writeFileSync(path.join(f.root, 'StorableSidebar.json'), JSON.stringify({
     sidebar: { containers: [{ spaces: ['work', { profile: { custom: { _0: { directoryBasename: 'arc-custom-profile' } } } }], topAppsContainerIDs: [{ custom: { _0: { directoryBasename: '../outside' } } }, 'apps'] }] }
   }))
-  assert.deepEqual(discoverArc(f.home).profiles.map(({ id, name }) => ({ id, name })), [
+  assert.deepEqual(discoverArc(f.home, { platform: 'darwin' }).profiles.map(({ id, name }) => ({ id, name })), [
     { id: 'Default', name: 'Default' }, { id: 'arc-custom-profile', name: 'arc-custom-profile' }
   ])
 })

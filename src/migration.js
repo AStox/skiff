@@ -12,9 +12,9 @@ const isDirectory = (file) => {
   try { return fs.lstatSync(file).isDirectory() } catch { return false }
 }
 
-function arcRoot(home, { platform = process.platform, localAppData = process.env.LOCALAPPDATA } = {}) {
+function arcRoot(home, { platform = process.platform, localAppData } = {}) {
   if (platform !== 'win32') return path.join(home, 'Library', 'Application Support', 'Arc')
-  const base = localAppData || path.join(home, 'AppData', 'Local')
+  const base = localAppData || (home === os.homedir() && process.env.LOCALAPPDATA) || path.join(home, 'AppData', 'Local')
   const packages = path.join(base, 'Packages')
   try {
     for (const entry of fs.readdirSync(packages, { withFileTypes: true })) {
