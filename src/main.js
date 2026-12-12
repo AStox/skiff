@@ -34,6 +34,7 @@ const { createTranscripts } = require('./transcripts')
 const { createSync } = require('./sync')
 const { createSyncServer } = require('./sync-server')
 const D = require('./desktops')
+const WF = require('./win-fullscreen')
 const { createHttpAuth } = require('./http-auth')
 const { createPasskey } = require('./passkey')
 const { createJsPrompt } = require('./js-prompt')
@@ -126,6 +127,11 @@ let shown = []
 let pageBounds = null
 // The tab whose page asked for element full screen (a video's button): its view covers the whole window until it leaves.
 let htmlFullscreen = null
+// True on Windows while another app (full-screen game or video) covers the desk's monitor, so float overlays stay out of the way.
+let externalFullscreen = false
+let winFullscreen = null
+let fullscreenTimer = null
+const floatsHidden = () => Boolean(htmlFullscreen || externalFullscreen)
 let saveTimer = null
 let pageVisible = true
 let importer
@@ -1080,11 +1086,12 @@ function exitHtmlFullscreen() {
   if (wc && !wc.isDestroyed()) wc.executeJavaScript('document.fullscreenElement && document.exitFullscreen()', true).catch(() => {})
 }
 
-// A float overlay is a window above the others, full-screen ones too, so it hides while a page covers the screen.
+// A float overlay is a window above the others, full-screen ones too, so it hides while a page or external full-screen app covers the screen.
 function floatsShown() {
+  const hide = floatsHidden()
   for (const o of overlays.values()) {
     if (!o.float || !o.shown || o.host.isDestroyed()) continue
-    if (htmlFullscreen) o.host.hide()
+    if (hide) o.host.hide()
     else o.host.showInactive()
   }
 }
@@ -1502,6 +1509,7 @@ function hideOverlay(name = 'main', refocus = true) {
 // A floating overlay can be clicked while another app is in front, so the window an overlay lives in comes forward before it takes the keyboard.
 function focusShell(o) {
   const w = o?.float ? o.host : win
+  if (o?.float && o.shown && !w.isDestroyed() && !w.isVisible() && !htmlFullscreen) w.show()
   if (deskMode && !w.isFocused()) {
     raisedAt = Date.now()
     if (process.platform === 'darwin') app.focus({ steal: true })
@@ -1711,6 +1719,28 @@ function createWindow(near = state.window, { quiet = false } = {}) {
 
 function watchPointer() {
   if (deskMode && !pointerTimer) pointerTimer = setInterval(pollPointer, 16)
+  if (deskMode && process.platform === 'win32' && !fullscreenTimer) {
+    winFullscreen ??= WF.open()
+    if (winFullscreen) {
+      pollFullscreen()
+      fullscreenTimer = setInterval(pollFullscreen, 250)
+    }
+  }
+}
+
+function pollFullscreen() {
+  if (!win || !deskMode || win.isDestroyed() || !winFullscreen) {
+    clearInterval(fullscreenTimer)
+    fullscreenTimer = null
+    externalFullscreen = false
+    return
+  }
+  let next = false
+  try { next = Boolean(winFullscreen.isFullscreen(win.getNativeWindowHandle())) } catch { return }
+  if (next === externalFullscreen) return
+  externalFullscreen = next
+  log.debug('external fullscreen changed', { active: next })
+  floatsShown()
 }
 
 // Empty parts of the desk window pass clicks to the apps below; the cursor position decides, since a transparent pixel cannot.
@@ -2198,7 +2228,7 @@ def('ui.showOverlay', '{file, bounds?, name?, focus?, float?, hit?, under?}', 'S
   }
   o.shown = true
   fitOverlay(o)
-  if (float && !wasShown && !htmlFullscreen) o.host.showInactive()
+  if (float && !wasShown && !floatsHidden()) o.host.showInactive()
   if (p.focus ?? (!wasShown || !same)) focusShell(o)
   return null
 })

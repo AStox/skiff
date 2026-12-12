@@ -51,10 +51,11 @@
       "!dist",
       "!PRODUCT.md",
       "!README.md",
-      "!node_modules/koffi/build/koffi/{freebsd,linux,musl,openbsd,win32}_*/**"
+      "!node_modules/koffi/build/koffi/{freebsd,linux,musl,openbsd}_*/**"
     ],
     "asarUnpack": [
       "node_modules/koffi/build/koffi/darwin_*/**",
+      "node_modules/koffi/build/koffi/win32_*/**",
       "src/client-hints/**"
     ],
     "win": {
