@@ -1739,7 +1739,7 @@ function pollFullscreen() {
   try { next = Boolean(winFullscreen.isFullscreen(win.getNativeWindowHandle())) } catch { return }
   if (next === externalFullscreen) return
   externalFullscreen = next
-  log.debug('external fullscreen changed', { active: next })
+  logger.debug('external fullscreen changed', { active: next })
   floatsShown()
 }
 
