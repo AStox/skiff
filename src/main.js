@@ -167,6 +167,9 @@ const noDesk = () => ({ hit: [], capture: false, preview: null, animate: true, o
 let desk = noDesk()
 let ignoring = false
 let pointerTimer = null
+let lastPointer = null
+let pointerMovedAt = 0
+let pointerDirty = true
 // Skiff is in front while its desk window, or a floating overlay clicked after it, has the keyboard.
 let inFront = false
 // The window the open extension popup lies in: the Buoy's float when it shows, else the desk window.
@@ -1063,6 +1066,7 @@ function syncView() {
   }
   parkAgents()
   syncDivider()
+  pointerDirty = true
 }
 
 function setHtmlFullscreen(id) {
@@ -1465,10 +1469,14 @@ function edgeBounds(b) {
   return { x: b.x < 0 ? Math.max(0, width + b.x) : b.x, y: b.y < 0 ? Math.max(0, height + b.y) : b.y, width: Math.min(b.width, width), height: Math.min(b.height, height) }
 }
 function fitOverlay(o) {
+  if (!win || win.isDestroyed() || win.isMinimized()) return
   const [width, height] = win.getContentSize()
+  if (width <= 0 || height <= 0) return
   const b = o.bounds ? edgeBounds(o.bounds) : { x: 0, y: 0, width, height }
   if (!o.float) return o.host.setBounds(b)
   const content = win.getContentBounds()
+  // Windows parks minimized windows at (-32000, -32000) physical px; ignore off-screen sentinel positions.
+  if (process.platform === 'win32' && (content.x <= -10000 || content.y <= -10000)) return
   o.host.setBounds({ ...b, x: content.x + b.x, y: content.y + b.y })
 }
 function cssRect(p) {
@@ -1497,13 +1505,33 @@ function hideOverlay(name = 'main', refocus = true) {
   if (o?.float) {
     overlays.delete(name)
     if (!o.host.isDestroyed()) o.host.destroy()
+    markPointerDirty()
     return
   }
   if (!o?.shown) return
   const focused = name === 'main' || o.host.webContents.isFocused()
   o.shown = false
   win?.contentView.removeChildView(o.host)
+  markPointerDirty()
   if (focused && refocus) (attached || win)?.webContents.focus()
+}
+
+// On Windows, avoid toggling setAlwaysOnTop when Skiff already owns focus or moveTop()+focus() succeeds, so DWM does not thrash z-order.
+function raiseWin32(w) {
+  if (BrowserWindow.getFocusedWindow()) {
+    w.show()
+    w.focus()
+    return
+  }
+  w.moveTop()
+  w.show()
+  w.focus()
+  if (!w.isFocused()) {
+    w.setAlwaysOnTop(true)
+    w.show()
+    w.focus()
+    w.setAlwaysOnTop(false)
+  }
 }
 
 // A floating overlay can be clicked while another app is in front, so the window an overlay lives in comes forward before it takes the keyboard.
@@ -1513,12 +1541,7 @@ function focusShell(o) {
   if (deskMode && !w.isFocused()) {
     raisedAt = Date.now()
     if (process.platform === 'darwin') app.focus({ steal: true })
-    else if (process.platform === 'win32' && w === win) {
-      w.setAlwaysOnTop(true)
-      w.show()
-      w.focus()
-      w.setAlwaysOnTop(false)
-    }
+    else if (process.platform === 'win32' && w === win) raiseWin32(w)
     w.focus()
   }
   (o?.host || win).webContents.focus()
@@ -1653,7 +1676,7 @@ function createWindow(near = state.window, { quiet = false } = {}) {
     clearTimeout(warmTimer)
     warmTimer = setTimeout(prewarm, 500)
   })
-  const fitOverlays = () => { if (win === w) for (const o of overlays.values()) if (o.shown) fitOverlay(o) }
+  const fitOverlays = () => { if (win === w) { for (const o of overlays.values()) if (o.shown) fitOverlay(o); markPointerDirty() } }
   win.on('move', fitOverlays)
   win.on('resize', () => {
     if (win !== w) return
@@ -1664,6 +1687,8 @@ function createWindow(near = state.window, { quiet = false } = {}) {
       if (state.settings.tabLayout !== 'free') soonTimer ??= setTimeout(pushState, 16)
     }
   })
+  win.on('minimize', () => { if (win === w) stopPointer() })
+  win.on('restore', () => { if (win === w) { fitOverlays(); watchPointer() } })
   win.on('enter-full-screen', () => { if (win === w) focusFullscreenPage() })
   win.on('leave-full-screen', () => { if (deskMode) refitDesk() })
   win.on('focus', () => {
@@ -1678,7 +1703,7 @@ function createWindow(near = state.window, { quiet = false } = {}) {
     extensions.windowFocus(false)
     focusLeft()
   })
-  for (const name of ['show', 'restore']) win.on(name, watchPointer)
+  win.on('show', watchPointer)
   win.on('close', () => {
     closingWindows.add(w)
     if (win !== w) return
@@ -1697,6 +1722,10 @@ function createWindow(near = state.window, { quiet = false } = {}) {
     }
     clearInterval(slide?.timer)
     slide = null
+    stopPointer()
+    clearInterval(fullscreenTimer)
+    fullscreenTimer = null
+    externalFullscreen = false
     clearTimeout(warmTimer)
     warmTimer = null
     win = null
@@ -1717,13 +1746,29 @@ function createWindow(near = state.window, { quiet = false } = {}) {
   return ready
 }
 
+function stopPointer() {
+  clearTimeout(pointerTimer)
+  pointerTimer = null
+  lastPointer = null
+}
+
+function markPointerDirty() {
+  pointerDirty = true
+  pointerMovedAt = Date.now()
+  if (deskMode && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) pollPointer()
+}
+
 function watchPointer() {
-  if (deskMode && !pointerTimer) pointerTimer = setInterval(pollPointer, 16)
+  if (deskMode) {
+    pointerDirty = true
+    pointerMovedAt = Date.now()
+    if (!pointerTimer) pollPointer()
+  }
   if (deskMode && process.platform === 'win32' && !fullscreenTimer) {
     winFullscreen ??= WF.open()
     if (winFullscreen) {
       pollFullscreen()
-      fullscreenTimer = setInterval(pollFullscreen, 250)
+      fullscreenTimer = setInterval(pollFullscreen, 500)
     }
   }
 }
@@ -1736,7 +1781,14 @@ function pollFullscreen() {
     return
   }
   let next = false
-  try { next = Boolean(winFullscreen.isFullscreen(win.getNativeWindowHandle())) } catch { return }
+  // When Skiff itself holds focus, no external app is full-screen; skip the Win32 FFI calls.
+  if (BrowserWindow.getFocusedWindow()) {
+    next = false
+  } else {
+    const anyFloat = [...overlays.values()].some((o) => o.float && o.shown && !o.host.isDestroyed())
+    if (!anyFloat && !externalFullscreen) return
+    try { next = Boolean(winFullscreen.isFullscreen(win.getNativeWindowHandle())) } catch { return }
+  }
   if (next === externalFullscreen) return
   externalFullscreen = next
   logger.debug('external fullscreen changed', { active: next })
@@ -1745,22 +1797,34 @@ function pollFullscreen() {
 
 // Empty parts of the desk window pass clicks to the apps below; the cursor position decides, since a transparent pixel cannot.
 function pollPointer() {
-  if (!win || !deskMode || !win.isVisible() || win.isMinimized()) {
-    clearInterval(pointerTimer)
-    pointerTimer = null
+  clearTimeout(pointerTimer)
+  pointerTimer = null
+  if (!win || !deskMode || win.isDestroyed() || !win.isVisible() || win.isMinimized()) {
+    lastPointer = null
     return
   }
+  const now = Date.now()
   const point = screen.getCursorScreenPoint()
-  const ignore = !desk.capture && !overDesk(point)
-  if (ignore !== ignoring) passClicks(win, ignoring = ignore)
-  for (const o of overlays.values()) {
-    if (!o.float || !o.shown) continue
-    const pass = !desk.capture && !overFloat(o, point)
-    if (pass !== o.ignoring) passClicks(o.host, o.ignoring = pass)
+  const moved = !lastPointer || point.x !== lastPointer.x || point.y !== lastPointer.y
+  if (moved || pointerDirty) {
+    lastPointer = point
+    pointerDirty = false
+    if (moved) pointerMovedAt = now
+    const ignore = !desk.capture && !overDesk(point)
+    if (ignore !== ignoring) passClicks(win, ignoring = ignore)
+    for (const o of overlays.values()) {
+      if (!o.float || !o.shown) continue
+      const pass = !desk.capture && !overFloat(o, point)
+      if (pass !== o.ignoring) passClicks(o.host, o.ignoring = pass)
+    }
   }
+  const idleMs = now - pointerMovedAt
+  const delay = idleMs < 250 ? 16 : idleMs < 2000 ? 50 : 100
+  pointerTimer = setTimeout(pollPointer, delay)
 }
 
-const passClicks = (w, pass) => (pass ? w.setIgnoreMouseEvents(true, { forward: true }) : w.setIgnoreMouseEvents(false))
+// On Windows, { forward: true } installs a global WH_MOUSE_LL hook and forwards mouse moves across the desktop into Chromium; none of the shells rely on forwarded moves over click-through regions.
+const passClicks = (w, pass) => (pass ? (process.platform === 'win32' ? w.setIgnoreMouseEvents(true) : w.setIgnoreMouseEvents(true, { forward: true })) : w.setIgnoreMouseEvents(false))
 
 // A floating overlay takes clicks on its hit rectangles only, so its transparent margin passes them to whatever is below.
 function overFloat(o, point) {
@@ -2169,7 +2233,7 @@ def('ui.setDesk', '{hit?, capture?, preview?, animate?, only?, avoid?}', "Desk s
   Object.assign(desk, next)
   syncView()
   if ('only' in next) pushState()
-  if (win) pollPointer()
+  if (win) markPointerDirty()
   return null
 })
 def('ui.setFrame', '{id, hit}', "Desk frames only, not saved: hit lists the frame's own clickable rectangles {x, y, width, height} in its CSS pixels; a click elsewhere in it goes to whatever is below, another window, the shell or the apps under the desk. A frame that never sets it takes every click", (p) => {
@@ -2177,7 +2241,7 @@ def('ui.setFrame', '{id, hit}', "Desk frames only, not saved: hit lists the fram
   if (!view) throw S.err('not_found', 'That tab has no frame')
   if (!Array.isArray(p.hit)) throw S.err('bad_params', 'hit must be a list of {x, y, width, height}')
   frameHits.set(view, p.hit.map(cssBounds))
-  if (win) pollPointer()
+  if (win) markPointerDirty()
   return null
 })
 def('ui.showOverlay', '{file, bounds?, name?, focus?, float?, hit?, under?}', 'Show a shell overlay, resolving independently bound component roles', async (p, context) => {
@@ -2228,6 +2292,7 @@ def('ui.showOverlay', '{file, bounds?, name?, focus?, float?, hit?, under?}', 'S
   }
   o.shown = true
   fitOverlay(o)
+  markPointerDirty()
   if (float && !wasShown && !floatsHidden()) o.host.showInactive()
   if (p.focus ?? (!wasShown || !same)) focusShell(o)
   return null
@@ -2286,12 +2351,7 @@ def('ui.raise', '', 'Bring the Skiff window in front of other apps and give the 
   if (!win.isFocused()) {
     raisedAt = Date.now()
     if (process.platform === 'darwin') app.focus({ steal: true })
-    else if (process.platform === 'win32') {
-      win.setAlwaysOnTop(true)
-      win.show()
-      win.focus()
-      win.setAlwaysOnTop(false)
-    }
+    else if (process.platform === 'win32') raiseWin32(win)
     win.focus()
   }
   ;(attached || win).webContents.focus()

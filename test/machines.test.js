@@ -104,3 +104,22 @@ test('readLocal collects host-id across all ~/.bb-machines folders and ignores f
   assert.equal(machines.normalize('host_c'), '')
   assert.equal(machines.normalize('host_old'), '')
 })
+
+test('augmentedPath on win32 appends .bb/bin, .bb-machines/*/npm, and APPDATA/npm with case-insensitive dedup', () => {
+  const dir = home()
+  const bbBin = path.join(dir, '.bb', 'bin')
+  const machineNpm = path.join(dir, '.bb-machines', 'host.getbb.app', 'npm')
+  const appdata = path.join(dir, 'AppData', 'Roaming')
+  const appdataNpm = path.join(appdata, 'npm')
+  for (const d of [bbBin, machineNpm, appdataNpm]) fs.mkdirSync(d, { recursive: true })
+  const joined = augmentedPath(`${bbBin.toUpperCase()};C:\\Windows\\System32`, {
+    home: dir,
+    platform: 'win32',
+    env: { APPDATA: appdata, LOCALAPPDATA: path.join(dir, 'AppData', 'Local') }
+  })
+  const parts = joined.split(';')
+  assert.equal(parts[0], bbBin.toUpperCase())
+  assert.equal(parts.filter((p) => p.toLowerCase() === bbBin.toLowerCase()).length, 1)
+  assert.ok(parts.includes(machineNpm))
+  assert.ok(parts.includes(appdataNpm))
+})

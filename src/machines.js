@@ -47,11 +47,35 @@ function nvmNodeBin(home, nvmDir) {
   const bin = path.join(versionsDir, picked, 'bin')
   return fs.existsSync(bin) ? bin : null
 }
-function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process.env.NVM_DIR } = {}) {
-  const existing = String(currentPath || '').split(path.delimiter).filter(Boolean)
-  const seen = new Set(existing)
-  const candidates = [
+function bbMachineBins(home) {
+  const root = path.join(home, '.bb-machines')
+  let folders = []
+  try { folders = fs.readdirSync(root) } catch { return [] }
+  const out = []
+  for (const folder of folders) {
+    out.push(path.join(root, folder, 'npm'))
+  }
+  return out
+}
+function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process.env.NVM_DIR, platform = process.platform, env = process.env } = {}) {
+  const win = platform === 'win32'
+  const delim = win ? ';' : path.delimiter
+  const norm = (p) => (win ? p.toLowerCase() : p)
+  const existing = String(currentPath || '').split(delim).filter(Boolean)
+  const seen = new Set(existing.map(norm))
+  const candidates = win ? [
+    path.join(home, '.bb', 'bin'),
+    ...bbMachineBins(home),
+    env.APPDATA ? path.join(env.APPDATA, 'npm') : null,
+    env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Programs', 'bb') : null,
+    path.join(home, '.volta', 'bin'),
+    env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Volta', 'bin') : null,
+    path.join(home, '.bun', 'bin'),
+    path.join(home, '.local', 'bin'),
+    path.join(home, 'scoop', 'shims')
+  ] : [
     nvmNodeBin(home, nvmDir),
+    path.join(home, '.bb', 'bin'),
     path.join(home, '.volta', 'bin'),
     path.join(home, '.fnm', 'current', 'bin'),
     path.join(home, 'Library', 'Application Support', 'fnm', 'aliases', 'default', 'bin'),
@@ -67,14 +91,18 @@ function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process
   ]
   const out = [...existing]
   for (const dir of candidates) {
-    if (!dir || seen.has(dir)) continue
-    try { if (fs.statSync(dir).isDirectory()) { out.push(dir); seen.add(dir) } } catch {}
+    if (!dir || seen.has(norm(dir))) continue
+    try { if (fs.statSync(dir).isDirectory()) { out.push(dir); seen.add(norm(dir)) } } catch {}
   }
-  return out.join(path.delimiter)
+  return out.join(delim)
 }
 function shellEnv(opts = {}) {
   const env = { ...process.env, ...opts.env }
-  if (process.platform !== 'win32') {
+  if (process.platform === 'win32') {
+    const pathKey = Object.keys(env).find((k) => k.toLowerCase() === 'path') || 'PATH'
+    const home = env.USERPROFILE || env.HOME || os.homedir()
+    env[pathKey] = augmentedPath(env[pathKey], { home, platform: 'win32', env })
+  } else {
     const home = env.HOME || os.homedir()
     env.PATH = augmentedPath(env.PATH, { home, nvmDir: env.NVM_DIR })
   }
@@ -127,7 +155,7 @@ function spawnCommand(command, opts = {}) {
     const prepared = prepareWinCommand(command)
     return spawn(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${prepared.command}"`], {
       ...opts,
-      env: { ...process.env, ...opts.env, ...prepared.env },
+      env: { ...shellEnv(opts), ...prepared.env },
       windowsHide: true,
       windowsVerbatimArguments: true,
       detached: false
@@ -141,7 +169,7 @@ function execCommand(command, opts = {}, cb) {
     const prepared = prepareWinCommand(command)
     return execFile(process.env.ComSpec || 'cmd.exe', ['/d', '/s', '/c', `"${prepared.command}"`], {
       ...opts,
-      env: { ...process.env, ...opts.env, ...prepared.env },
+      env: { ...shellEnv(opts), ...prepared.env },
       windowsHide: true,
       windowsVerbatimArguments: true
     }, cb)

@@ -22,6 +22,13 @@ async function call(method, params) {
   throw out.error
 }
 
+const eventListeners = new Map()
+ipcRenderer.on('skiff:event', (_e, eventName, data) => {
+  const listeners = eventListeners.get(eventName)
+  if (!listeners) return
+  for (const listener of [...listeners]) listener(data)
+})
+
 contextBridge.exposeInMainWorld('skiff', {
   assets: {
     browserTools,
@@ -45,11 +52,13 @@ contextBridge.exposeInMainWorld('skiff', {
     write: (file, content) => call('components.source.write', { file, content })
   },
   on: (name, listener) => {
-    const handler = (_e, eventName, data) => {
-      if (eventName === name) listener(data)
+    let listeners = eventListeners.get(name)
+    if (!listeners) eventListeners.set(name, listeners = new Set())
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (!listeners.size) eventListeners.delete(name)
     }
-    ipcRenderer.on('skiff:event', handler)
-    return () => ipcRenderer.removeListener('skiff:event', handler)
   }
 })
 
