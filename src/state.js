@@ -206,7 +206,13 @@ const validBrowserIdentity = ([partition, mode]) => /^persist:[a-zA-Z0-9._-]+$/.
 const loadBrowserIdentity = (value) => Object.fromEntries(Object.entries(isObject(value) ? value : {}).filter(validBrowserIdentity))
 const validTabIdentity = (value) => value === 'native' || value === 'compatible'
 // Sites that refuse the native identity, by exact hostname; the page is loaded with the listed one whatever its tab or profile says.
-const SITE_IDENTITY = { 'web.whatsapp.com': 'compatible' }
+const SITE_IDENTITY = {
+  'web.whatsapp.com': 'compatible',
+  'account.apple.com': 'compatible',
+  'appleid.apple.com': 'compatible',
+  'idmsa.apple.com': 'compatible',
+  'iforgot.apple.com': 'compatible'
+}
 const siteIdentity = (url) => {
   try {
     const parsed = new URL(url)

@@ -2,7 +2,12 @@
 // Electron's BrowserContext has no ClientHintsControllerDelegate, so Chromium sends no Sec-CH-UA* headers even though
 // navigator.userAgentData is exposed. Implementing this as an internal extension coexists with uBlock Origin's webRequest.
 const quote = (value) => `"${String(value).replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
-const formatBrands = (list) => list.map((b) => `${quote(b.brand)};v=${quote(b.version)}`).join(', ')
+const withChromeBrand = (list) => {
+  if (!Array.isArray(list) || !list.length || list.some((b) => b.brand === 'Google Chrome')) return list
+  const chromium = list.find((b) => b.brand === 'Chromium')
+  return chromium ? [...list, { brand: 'Google Chrome', version: chromium.version }] : list
+}
+const formatBrands = (list) => withChromeBrand(list).map((b) => `${quote(b.brand)};v=${quote(b.version)}`).join(', ')
 const originOf = (url) => { try { return new URL(url).origin } catch { return '' } }
 
 const data = navigator.userAgentData

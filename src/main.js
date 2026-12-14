@@ -2607,6 +2607,7 @@ command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive i
 command('agent.takeOver', 'The user takes control of a tab an agent is using: the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat', ids, ['id'], (p) => {
   const tab = mutate(S.takeOver)(p)
   driving.get(tab.id)?.abort(S.err('user_has_control', 'The user has taken over this tab. Stop using it and wait until they give it back.'))
+  agentBrowser.release(tab.id)
   tellAgent(tab, `The user took over tab ${tabLabel(tab)}. Stop using it until they give it back.`)
   return { tabId: tab.id, control: 'user' }
 })

@@ -121,13 +121,17 @@ test.describe('client hints, permissions and service worker identity', () => {
     const page = await skiff.page('/identity/accept-ch')
     await expect(page.getByRole('heading', { name: 'Local fixture page' })).toBeVisible()
     const hints = await page.evaluate(() => navigator.userAgentData?.toJSON())
+    expect(hints.brands.map((b) => b.brand)).toContain('Google Chrome')
     await expect.poll(() => skiff.identities.get('/identity/accept-ch')?.clientHints).toContain('"Chromium"')
+    expect(skiff.identities.get('/identity/accept-ch')?.clientHints).toContain('"Google Chrome"')
     expect(skiff.identities.get('/identity/accept-ch')?.mobile).toBe('?0')
     expect(skiff.identities.get('/identity/accept-ch')?.platform).toBe(`"${hints.platform}"`)
 
     await skiff.rpc('tabs.navigate', { id: tab.id, url: skiff.origin + '/identity/after-ch' })
     await expect(page.getByRole('heading', { name: 'Local fixture page' })).toBeVisible()
     await expect.poll(() => skiff.identities.get('/identity/after-ch')?.fullVersionList).toContain('"Chromium"')
+    expect(skiff.identities.get('/identity/after-ch')?.fullVersionList).toContain('"Google Chrome"')
+    expect(await page.evaluate(() => Boolean(window.chrome?.app && typeof window.chrome?.csi === 'function' && typeof window.chrome?.loadTimes === 'function'))).toBe(true)
 
     const probe = await page.evaluate(async () => {
       const query = async (name) => (await navigator.permissions.query({ name })).state

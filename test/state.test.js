@@ -488,7 +488,7 @@ test('browser identity settings do not create profiles or change moved and resto
 })
 
 test('the site list names an identity for exact http and https hosts only and stamps no tab', () => {
-  for (const url of ['https://web.whatsapp.com/', 'http://web.whatsapp.com/chat?x=1#y']) assert.equal(S.siteIdentity(url), 'compatible')
+  for (const url of ['https://web.whatsapp.com/', 'http://web.whatsapp.com/chat?x=1#y', 'https://account.apple.com/account', 'https://appleid.apple.com/sign-in', 'https://idmsa.apple.com/IDMSWebAuth/signin', 'https://iforgot.apple.com/unlock']) assert.equal(S.siteIdentity(url), 'compatible')
   for (const url of ['https://web.whatsapp.com.example.org/', 'https://www.web.whatsapp.com/', 'https://example.org/?site=web.whatsapp.com', 'ftp://web.whatsapp.com/',
     'skiff://chat/web.whatsapp.com', 'https://constructor/', 'https://__proto__/', 'web.whatsapp.com', '', undefined]) assert.equal(S.siteIdentity(url), undefined)
   const s = S.load()
