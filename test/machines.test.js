@@ -84,7 +84,7 @@ test('nvmNodeBin resolves default and chained aliases to the highest matching se
   assert.equal(nvmNodeBin(dir), path.join(dir, '.nvm', 'versions', 'node', 'v22.23.4', 'bin'))
   // augmentedPath keeps caller PATH first and appends nvm + .local/bin without duplicates.
   const custom = path.join(dir, 'custom-bin')
-  const joined = augmentedPath(`${custom}${path.delimiter}${path.join(dir, '.local', 'bin')}`, { home: dir, nvmDir: '' })
+  const joined = augmentedPath(`${custom}${path.delimiter}${path.join(dir, '.local', 'bin')}`, { home: dir, nvmDir: '', platform: 'darwin' })
   const parts = joined.split(path.delimiter)
   assert.equal(parts[0], custom)
   assert.equal(parts.filter((p) => p === path.join(dir, '.local', 'bin')).length, 1)
