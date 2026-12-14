@@ -116,7 +116,7 @@ function deskState([W, H]) {
     spaces: [{ id: 'work', name: 'Work', color: '#4f6bed' }, { id: 'personal', name: 'Personal', color: '#2f6b4f' }],
     activeSpaceId: 'work', tabs: withAgents([...tabs, ...DESK_THREADS]).map((t) => ({ ...t, bucket: S.bucketOf(t) })), activeTabBySpace: { work: 'github', personal: 'nytimes' }, collapsed: {}, agentTabs: [], peek: null,
     archive: [gone('a1', 'https://linear.app/skiff/issue/SKF-80', 'SKF-80 Buoy notices', 300), gone('a2', 'https://github.com/skiff/skiff/pull/38', 'skiff#38 Buoy pill', 2900)],
-    settings: { autoArchiveHours: 12, searchUrl: 'https://www.google.com/search?q=%s', shortcuts: {}, ai: { agents: [{ name: 'omp', command: 'omp acp' }, { name: 'Claude', command: 'npx -y @agentclientprotocol/claude-agent-acp' }], agent: 'omp', model: '', effort: '' } },
+    settings: { autoArchiveHour: 5, searchUrl: 'https://www.google.com/search?q=%s', shortcuts: {}, ai: { agents: [{ name: 'omp', command: 'omp acp' }, { name: 'Claude', command: 'npx -y @agentclientprotocol/claude-agent-acp' }], agent: 'omp', model: '', effort: '' } },
     // PREVIEW_UPDATE=1 has an update waiting.
     ...(process.env.PREVIEW_UPDATE && { update: { status: 'ready', version: '0.1.0-alpha.33' } }),
     window: { width: 1280, height: 800 },

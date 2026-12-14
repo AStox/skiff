@@ -2192,7 +2192,7 @@ const settingsActions = {
   }
 }
 
-def('settings.set', '{autoArchiveHours?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, driver?, browserIdentity?}', 'Change settings; driver {agent?, account?, model?, effort?} merges into the fast browser driver\'s choices (an empty string goes back to Skiff\'s pick: the default agent, a Haiku model, the lowest effort, the agent\'s own account); browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; native is the default, and a listed site (web.whatsapp.com) always loads as compatible. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
+def('settings.set', '{autoArchiveHour?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, driver?, browserIdentity?}', 'Change settings; driver {agent?, account?, model?, effort?} merges into the fast browser driver\'s choices (an empty string goes back to Skiff\'s pick: the default agent, a Haiku model, the lowest effort, the agent\'s own account); browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; native is the default, and a listed site (web.whatsapp.com) always loads as compatible. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
   for (const map of [p.shortcuts, p.globalShortcuts]) {
     for (const s of Object.values(S.isObject(map) ? map : {})) {
       if (!registry.has(s?.method)) throw S.err('bad_params', `Unknown method in shortcuts: ${s?.method}`)
@@ -2948,7 +2948,7 @@ command('host.search', 'Resolve a destination with the configured search URL', {
 command('host.archive', 'Apply native archive rules', {}, [], () => {
   const loading = [...runtime].filter(([, r]) => r.loading).map(([id]) => id)
   const result = S.sweep(state, { loading }, Date.now())
-  if (result.archived.length || result.done.length || result.settled.length) changed()
+  if (result.archived.length || result.settled.length) changed()
   return result
 })
 command('search.resolve', 'Resolve input using the selected search component', { text: string }, ['text'], (p, context) => behavior('search', p, context))

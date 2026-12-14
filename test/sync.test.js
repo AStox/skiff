@@ -27,7 +27,7 @@ function initial() {
     spaces: [{ id: 'home', name: 'Home', color: '#123456', profileId: 'main', sessionPartition: 'persist:main' }],
     profiles: [{ id: 'main', name: 'Default', partition: 'persist:main' }],
     tabs: [], folders: [], archive: [], activeSpaceId: 'home', activeTabBySpace: {},
-    splitBySpace: {}, settings: { autoArchiveHours: 12, memorySaver: false }
+    splitBySpace: {}, settings: { autoArchiveHour: 5, memorySaver: false }
   }
 }
 function tab(id, title = id) {
@@ -114,7 +114,7 @@ test('privacy projection excludes private, agent, peek, transcript, credentials,
   const text = JSON.stringify(payload)
   assert.equal(text.includes('SECRET_'), false)
   assert.deepEqual(Object.keys(payload.records).filter((key) => key.startsWith('tabs/')), ['tabs/normal'])
-  assert.equal(payload.records['preferences/autoArchiveHours'].value.value, 12)
+  assert.equal(payload.records['preferences/autoArchiveHour'].value.value, 5)
   assert.equal(a.state.tabs.some((x) => x.id === 'private-tab'), true)
 })
 
@@ -662,7 +662,6 @@ test('automatic archive remains restorable with the original ID after repeated t
   S.createTab(a.state, { url: 'https://example.com/active' }, 1)
   pair(a, b, { transport: 'folder', directory: f.shared })
   await a.sync.now(); await b.sync.now()
-  assert.ok(S.sweep(a.state, {}, 13 * 3600e3).done.includes(idle.id))
   const swept = S.sweep(a.state, {}, 38 * 3600e3)
   assert.ok(swept.archived.includes(idle.id))
   await a.sync.now(); await b.sync.now()

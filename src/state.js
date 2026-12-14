@@ -3,7 +3,6 @@ const crypto = require('node:crypto')
 
 const settingsCatalog = require('./settings-catalog')
 
-const HOUR = 3600e3
 const ORDER_STEP = 1000
 const COLORS = ['#4f6bed', '#7c5ce0', '#d6336c', '#c2700e', '#2f9e5b', '#5f6b7a']
 
@@ -94,8 +93,6 @@ const findTab = (s, id) => s.tabs.find((x) => x.id === id)
 const activeTab = (s) => findTab(s, s.activeTabId)
 const isPlain = (t) => !t.favorite && !t.pinned
 const BUCKETS = ['favorites', 'unread', 'active', 'progress', 'later', 'done']
-// ponytail: a done tab waits a fixed day before it is archived
-const DONE_HOURS = 24
 const bucketOf = (t) => (t.favorite ? 'favorites' : t.pinned ? 'later' : t.status || 'active')
 const mark = (tab, status, now) => {
   tab.status = status
@@ -263,13 +260,18 @@ function load(raw = {}) {
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
     collapsed: { ...raw.collapsed },
-    settings: { autoArchiveHours: 12, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: false, downloadDirectory: '', agentAutoArchive: true, hideEars: true, buoyPerSpace: false, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
+    settings: { autoArchiveHour: 5, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: false, downloadDirectory: '', agentAutoArchive: true, hideEars: true, buoyPerSpace: false, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
     window: { width: 1280, height: 800, ...raw.window },
     deskHosts: Object.fromEntries(Object.entries(isObject(raw.deskHosts) ? raw.deskHosts : {}).map(([host, rect]) => [host, deskRect(rect)]).filter(([, rect]) => rect).slice(-HOSTS))
   }
   // Before settings version 1 a saved DuckDuckGo URL is the old untouched default, not a choice
   if (!(s.settings.version >= 1) && s.settings.searchUrl === 'https://duckduckgo.com/?q=%s') s.settings.searchUrl = GOOGLE
   s.settings.version = 1
+  // The hours-idle rule became a daily hour; a saved zero or less meant "never archive".
+  if ('autoArchiveHours' in s.settings) {
+    if (!(s.settings.autoArchiveHours > 0) && raw.settings.autoArchiveHour === undefined) s.settings.autoArchiveHour = -1
+    delete s.settings.autoArchiveHours
+  }
   delete s.settings.shell
   for (const id of ['tabLayout', 'buoyOrientation']) if (!settingsCatalog.get(id).enum.includes(s.settings[id])) s.settings[id] = settingsCatalog.get(id).default
   const j = s.settings.shortcuts['CmdOrCtrl+J']
@@ -1808,20 +1810,23 @@ function clearArchive(s) {
   return null
 }
 
-// Step one: a tab not shown for the delay is done. Step two: a tab done for a day is archived. Progress tabs, favorites and pinned tabs stay.
+// Each day at autoArchiveHour o'clock, local time, the ordinary tabs go to the archive: every active, unread or done tab not shown
+// (or driven by its agent) since the latest such hour, so a Skiff that was closed or asleep then catches up at the next sweep.
+// Progress tabs, favorites, pinned tabs and the tabs on show stay. A negative hour turns it off.
 // loading lists the ids of pages still loading; a progress page that is not one of them (never loaded) is unread.
 function sweep(s, p, now) {
-  const limit = s.settings.autoArchiveHours * HOUR
+  const hour = s.settings.autoArchiveHour
+  const since = new Date(now)
+  since.setHours(hour, 0, 0, 0)
+  if (since > now) since.setDate(since.getDate() - 1)
   const loading = new Set(p.loading)
   const settled = s.tabs.filter((t) => t.status === 'progress' && !t.chat && !loading.has(t.id))
   for (const tab of settled) mark(tab, 'unread')
   const activeOnOtherDesktop = new Set(Object.values(s.activeTabByDesktop || {}))
   const idle = (t) => !t.userPeek && t.agentState !== 'working' && !s.splitBySpace[t.spaceId]?.ids.includes(t.id) && s.activeTabId !== t.id && !activeOnOtherDesktop.has(t.id)
-  const done = limit > 0 ? s.tabs.filter((t) => idle(t) && (bucketOf(t) === 'active' || bucketOf(t) === 'unread') && now - t.lastActiveAt > limit) : []
-  for (const tab of done) mark(tab, 'done', now)
-  const old = s.tabs.filter((t) => t.status === 'done' && idle(t) && !isIncognito(s, t.spaceId) && now - t.doneAt > DONE_HOURS * HOUR)
+  const old = hour >= 0 ? s.tabs.filter((t) => idle(t) && ['active', 'unread', 'done'].includes(bucketOf(t)) && !isIncognito(s, t.spaceId) && Math.max(t.lastActiveAt, t.agentAt || 0) < since) : []
   for (const tab of old) archiveTab(s, tab, now)
-  return { archived: old.map((t) => t.id), done: done.map((t) => t.id), settled: settled.map((t) => t.id) }
+  return { archived: old.map((t) => t.id), settled: settled.map((t) => t.id) }
 }
 
 function importSetup(s, setup, now) {
@@ -1939,10 +1944,7 @@ function setSettings(s, p) {
     if (typeof p.downloadDirectory !== 'string' || p.downloadDirectory.includes('\0') || p.downloadDirectory.length > 4096) throw bad('downloadDirectory must be a path string')
     next.downloadDirectory = p.downloadDirectory
   }
-  if (p.autoArchiveHours !== undefined) {
-    if (!Number.isFinite(p.autoArchiveHours)) throw bad('autoArchiveHours must be a number')
-    next.autoArchiveHours = p.autoArchiveHours
-  }
+  if (p.autoArchiveHour !== undefined) next.autoArchiveHour = settingsCatalog.validate('autoArchiveHour', p.autoArchiveHour)
   if (p.searchUrl !== undefined) {
     if (typeof p.searchUrl !== 'string' || !p.searchUrl.includes('%s')) throw bad('searchUrl must contain %s')
     webUrl(p.searchUrl)

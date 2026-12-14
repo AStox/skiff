@@ -25,7 +25,7 @@ test('a page leaves progress when it loads, one loaded in the background waits u
   expect((await skiff.rpc('tabs.list')).tabs.find((t) => t.id === first.id).bucket).toBe('favorites')
   await skiff.rpc('tabs.setFavorite', { id: first.id, favorite: false })
   expect(await bucketOf(skiff, first.id)).toBe('active')
-  expect(await skiff.rpc('archive.sweep')).toEqual({ archived: [], done: [], settled: [] })
+  expect(await skiff.rpc('archive.sweep')).toEqual({ archived: [], settled: [] })
 })
 
 const fakeAgent = path.join(__dirname, 'fake-agent.js')
@@ -92,7 +92,7 @@ test('the Layer card lists tabs and threads in one list that follows their bucke
   await dragToChip(buoy, row(page.id), chip('done'))
   await expect.poll(() => bucketOf(skiff, page.id)).toBe('done')
   await expect(row(page.id)).toHaveAttribute('data-section', 'done')
-  await expect(row(page.id).locator('.row-main')).toHaveAttribute('title', /archives in 24 h/)
+  await expect(row(page.id).locator('.row-main')).toHaveAttribute('title', /archives at 5:00/)
   await expect(row(page.id).locator('.when')).toHaveCount(0)
   expect(await sections()).toEqual(['active', 'done'])
 

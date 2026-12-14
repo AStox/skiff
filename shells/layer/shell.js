@@ -92,16 +92,10 @@ const BUCKET_NAMES = Object.fromEntries([['favorites', 'Favorites'], ...SECTIONS
 const BUCKETS = Object.keys(BUCKET_NAMES)
 // tabs.move orders among the tabs of one kind (and folder and parent), whatever their bucket.
 const kindOf = (bucket) => bucket === 'favorites' || bucket === 'later' ? bucket : 'plain'
-const DONE_MS = 24 * 36e5
 // The filter chips: bucket, label, and the line shown when the filter has no tabs.
 const CHIPS = [['unread', 'Unread', 'No unread tabs'], ['active', 'Active', 'No active tabs'], ['progress', 'In progress', 'No tabs in progress'], ['done', 'Done', 'No done tabs'], ['later', 'Pinned', 'No pinned tabs']]
 
-function archivesIn(doneAt) {
-  const minutes = Math.round((doneAt + DONE_MS - Date.now()) / 6e4)
-  return minutes < 1 ? 'archives soon' : minutes < 60 ? `archives in ${minutes} min` : `archives in ${Math.round(minutes / 60)} h`
-}
-
-const archiveNote = (tab) => (tab.bucket === 'done' && tab.doneAt ? `\n${archivesIn(tab.doneAt)}` : '')
+const archiveNote = (tab) => (tab.bucket === 'done' && state.settings.autoArchiveHour >= 0 ? `\narchives at ${state.settings.autoArchiveHour}:00` : '')
 
 // The status of a row of the open space, drawn the same in the chips: a dot, a ring, a broken ring, a check or a pin.
 function statusMark(bucket) {
@@ -731,6 +725,7 @@ const optionText = (value) => {
   return text[0].toUpperCase() + text.slice(1)
 }
 const unitOf = (entry, value) => {
+  if (/Hour$/.test(entry.id)) return Number(value) < 0 ? 'off' : ':00'
   const unit = /(Hours|Days|Minutes|Seconds)$/.exec(entry.id)?.[1].toLowerCase()
   return unit && (Number(value) === 1 ? unit.slice(0, -1) : unit)
 }

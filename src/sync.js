@@ -13,7 +13,7 @@ const MAX_RECORDS = 50000
 const ID = /^(?!(?:__proto__|constructor|prototype)$)[a-zA-Z0-9._-]{1,160}$/
 const DEVICE = /^[a-f0-9]{32}$/
 const PREFS = {
-  autoArchiveHours: [0, 8760],
+  autoArchiveHour: [-1, 23],
   historyRetentionDays: [0, 3650],
   memorySaverMinutes: [1, 10080],
   memorySaver: 'boolean',

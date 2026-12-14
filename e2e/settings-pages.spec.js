@@ -26,7 +26,7 @@ test('chips switch Settings between four pages, arrow keys move across them, and
   await card.locator('#settings-page-browsing').click()
   await expect(pressed(card)).toHaveText('Browsing')
   await expect(card.locator('#search-engine')).toBeVisible()
-  await expect(card.locator('#setting-autoArchiveHours')).toBeVisible()
+  await expect(card.locator('#setting-autoArchiveHour')).toBeVisible()
   await expect(card.locator('#space-name')).toHaveCount(0)
 
   await card.locator('#settings-page-agents').click()
@@ -55,12 +55,12 @@ test('chips switch Settings between four pages, arrow keys move across them, and
 test('a Browsing setting writes the setting, and the search engine menu changes searchUrl', async ({ skiff }) => {
   const card = await openSettings(skiff)
   await card.locator('#settings-page-browsing').click()
-  const hours = card.locator('#setting-autoArchiveHours')
-  await expect(hours).toHaveValue('12')
-  await expect(card.locator('#setting-autoArchiveHours + .set-unit')).toHaveText('hours')
+  const hours = card.locator('#setting-autoArchiveHour')
+  await expect(hours).toHaveValue('5')
+  await expect(card.locator('#setting-autoArchiveHour + .set-unit')).toHaveText(':00')
   await hours.fill('7')
   await hours.press('Tab')
-  await expect.poll(async () => (await skiff.state()).settings.autoArchiveHours).toBe(7)
+  await expect.poll(async () => (await skiff.state()).settings.autoArchiveHour).toBe(7)
 
   await card.locator('#search-engine').selectOption({ label: 'DuckDuckGo' })
   await expect.poll(async () => (await skiff.state()).settings.searchUrl).toBe('https://duckduckgo.com/?q=%s')

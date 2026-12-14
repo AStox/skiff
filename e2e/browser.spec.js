@@ -552,7 +552,7 @@ test('real page navigation and scrolling, new tabs and archive', async ({ skiff 
   await expect.poll(async () => (await skiff.state()).tabs.length).toBe(2)
 })
 
-test('settings are separate, rename and hours persist, delete cancels, keyboard focus is visible', async ({ skiff }) => {
+test('settings are separate, rename and the archive hour persist, delete cancels, keyboard focus is visible', async ({ skiff }) => {
   const [a, b] = await seedSpaces(skiff)
   const card = await skiff.card()
   const head = card.locator('#space-head')
@@ -563,9 +563,9 @@ test('settings are separate, rename and hours persist, delete cancels, keyboard 
   await card.locator('#space-name').press('Enter')
   await expect.poll(async () => (await skiff.state()).spaces.find((space) => space.id === a).name).toBe('Quiet workspace')
   await card.locator('#settings-page-browsing').click()
-  await card.locator('#setting-autoArchiveHours').fill('0')
-  await card.locator('#setting-autoArchiveHours').press('Tab')
-  await expect.poll(async () => (await skiff.state()).settings.autoArchiveHours).toBe(0)
+  await card.locator('#setting-autoArchiveHour').fill('0')
+  await card.locator('#setting-autoArchiveHour').press('Tab')
+  await expect.poll(async () => (await skiff.state()).settings.autoArchiveHour).toBe(0)
   await card.locator('#settings-page-space').click()
   await card.locator('#delete-space').click()
   await expect(card.locator('#confirm-box')).toBeVisible()
@@ -583,7 +583,7 @@ test('settings are separate, rename and hours persist, delete cancels, keyboard 
   await expect(dot(card, a)).not.toHaveCSS('outline-style', 'none')
   await skiff.restart()
   expect((await skiff.state()).spaces.find((space) => space.id === a).name).toBe('Quiet workspace')
-  expect((await skiff.state()).settings.autoArchiveHours).toBe(0)
+  expect((await skiff.state()).settings.autoArchiveHour).toBe(0)
 })
 
 test('background tab updates preserve the focused tab action and row', async ({ skiff }) => {
@@ -723,8 +723,8 @@ test('incognito opens from its shortcut, shares no cookies, archives and saves n
   await rendered(row.locator('img.favicon'))
   const secrets = [space.id, space.sessionPartition, tab.id, 'private']
   // The marker proves the file was rewritten after the incognito tab opened.
-  await skiff.rpc('settings.set', { autoArchiveHours: 11 })
-  await expect.poll(() => JSON.parse(disk()).settings.autoArchiveHours).toBe(11)
+  await skiff.rpc('settings.set', { autoArchiveHour: 11 })
+  await expect.poll(() => JSON.parse(disk()).settings.autoArchiveHour).toBe(11)
   for (const secret of secrets) expect(disk()).not.toContain(secret)
   await row.hover()
   await row.getByRole('button', { name: 'Close tab', exact: true }).click()
@@ -745,13 +745,13 @@ test('incognito opens from its shortcut, shares no cookies, archives and saves n
   await openInBar(skiff, `${skiff.origin}/private`)
   await skiff.page('/private')
   // Quitting with the incognito space open still saves the normal state, and only that.
-  await skiff.rpc('settings.set', { autoArchiveHours: 7 })
+  await skiff.rpc('settings.set', { autoArchiveHour: 7 })
   await skiff.restart()
   card = await skiff.card()
   await expect(card.locator('html')).not.toHaveClass(/incognito/)
   await expect(card.locator('#dots .dot')).toHaveCount(1)
   expect(kept(await skiff.state())).toEqual(normal)
-  expect((await skiff.state()).settings.autoArchiveHours).toBe(7)
+  expect((await skiff.state()).settings.autoArchiveHour).toBe(7)
   expect(disk()).not.toContain('private')
 })
 

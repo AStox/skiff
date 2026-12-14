@@ -5,38 +5,44 @@ const S = require('../src/state')
 
 const HOUR = 3600e3
 const ids = (list) => list.map((x) => x.id)
-const sweep = (s, now, loading) => {
-  const { archived, done } = S.sweep(s, { loading }, now)
-  return { archived, done }
-}
+const sweep = (s, now, loading) => S.sweep(s, { loading }, now).archived
+// A local time in January 2026.
+const at = (day, hour, minute = 0) => new Date(2026, 0, day, hour, minute).getTime()
 
-test('auto-archive takes only old, non-favorite, non-active tabs in two steps', () => {
+test('auto-archive takes every ordinary tab not shown since the daily hour, and never a favorite or the active tab', () => {
   const s = S.load()
-  const fav = S.createTab(s, { url: 'fav.example' }, 0)
-  S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  const old = S.createTab(s, { url: 'old.example' }, 0)
-  const edge = S.createTab(s, { url: 'edge.example' }, 1)
-  const active = S.createTab(s, { url: 'active.example' }, 1)
-  for (const tab of s.tabs) tab.lastActiveAt = tab === edge ? 1 : 0
+  const fav = S.createTab(s, { url: 'fav.example' }, at(1, 20))
+  S.setFavorite(s, { id: fav.id, favorite: true }, at(1, 20))
+  const old = S.createTab(s, { url: 'old.example' }, at(1, 20))
+  const edge = S.createTab(s, { url: 'edge.example' }, at(1, 20))
+  const agent = S.createTab(s, { url: 'agent.example', agent: 'omp' }, at(1, 20))
+  const active = S.createTab(s, { url: 'active.example' }, at(1, 20))
+  for (const tab of s.tabs) tab.lastActiveAt = at(1, 20)
+  edge.lastActiveAt = at(2, 5)
+  Object.assign(agent, { agentState: 'idle', agentAt: at(2, 5, 30) })
 
-  assert.deepEqual(sweep(s, 12 * HOUR), { archived: [], done: [] })
-  assert.deepEqual(sweep(s, 12 * HOUR + 1), { archived: [], done: [old.id] })
-  assert.deepEqual([old.status, old.doneAt], ['done', 12 * HOUR + 1])
-  assert.deepEqual(ids(s.tabs), [fav.id, old.id, edge.id, active.id])
-  assert.deepEqual(sweep(s, 36 * HOUR + 1), { archived: [], done: [edge.id] })
-  assert.deepEqual(sweep(s, 36 * HOUR + 2), { archived: [old.id], done: [] })
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [edge.id], done: [] })
+  assert.deepEqual(sweep(s, at(2, 4, 59)), [])
+  assert.deepEqual(sweep(s, at(2, 5)), [old.id])
+  assert.deepEqual(sweep(s, at(3, 4, 59)), [])
+  // Skiff was closed at five: the first sweep after it catches up.
+  assert.deepEqual(sweep(s, at(3, 9)), [edge.id, agent.id])
+  S.setSettings(s, { autoArchiveHour: 0 })
+  assert.deepEqual(sweep(s, at(9, 0)), [])
   assert.deepEqual(ids(s.tabs), [fav.id, active.id])
-  assert.deepEqual(ids(s.archive), [edge.id, old.id])
+  assert.deepEqual(ids(s.archive), [agent.id, edge.id, old.id])
 })
 
-test('autoArchiveHours 0 disables the sweep', () => {
+test('autoArchiveHour -1 disables the sweep, and a saved autoArchiveHours of zero stays off', () => {
   const s = S.load()
   S.createTab(s, { url: 'a.example' }, 0)
   S.createTab(s, { url: 'b.example' }, 0)
-  S.setSettings(s, { autoArchiveHours: 0 })
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [], done: [] })
+  S.setSettings(s, { autoArchiveHour: -1 })
+  assert.deepEqual(sweep(s, 1000 * HOUR), [])
   assert.equal(s.tabs.length, 2)
+  for (const hour of [24, -2, 5.5, '5']) assert.throws(() => S.setSettings(s, { autoArchiveHour: hour }), { code: 'bad_params' })
+  assert.deepEqual(S.load({ settings: { autoArchiveHours: 0 } }).settings, { ...S.load().settings, autoArchiveHour: -1 })
+  assert.deepEqual(S.load({ settings: { autoArchiveHours: 12 } }).settings, S.load().settings)
+  assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).settings.autoArchiveHour, -1)
 })
 
 test('close then restore returns the tab to its space and activates it', () => {
@@ -132,6 +138,7 @@ test('the incognito space is temporary: nothing in it is archived, moved across 
   S.setCollapsed(s, { folder: 'Docs', collapsed: true })
   assert.throws(() => S.moveTab(s, { id: a.id, spaceId: home }, 1), { code: 'bad_params' })
   assert.throws(() => S.moveTab(s, { id: kept.id, spaceId: space.id }, 1), { code: 'bad_params' })
+  kept.lastActiveAt = 1000 * HOUR
   assert.deepEqual(S.sweep(s, {}, 1000 * HOUR).archived, [])
   assert.deepEqual(S.closeTab(s, { id: a.id }, 2), { closed: a.id })
   assert.equal(s.archive.length, 0)
@@ -287,8 +294,7 @@ test('a pinned tab survives the sweep', () => {
   const plain = S.createTab(s, { url: 'plain.example' }, 0)
   const active = S.createTab(s, { url: 'active.example' }, 0)
   assert.equal(pinned.folder, 'Docs')
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [], done: [plain.id] })
-  assert.deepEqual(sweep(s, 1025 * HOUR), { archived: [plain.id], done: [] })
+  assert.deepEqual(sweep(s, 1000 * HOUR), [plain.id])
   assert.deepEqual(ids(s.tabs), [pinned.id, active.id])
 })
 
@@ -463,7 +469,7 @@ test('browser identity settings merge atomically, preserve the startup map and s
   for (const value of [null, [], 'native', { main: 'native' }, { 'persist:': 'native' }, { 'incognito-private': 'native' },
     { 'persist:bad/name': 'native' }, { 'persist:bad\n': 'native' }, { 'persist:main': true }, { 'persist:main': 'chrome' },
     { 'persist:main': 'compatible', 'persist:other': null }]) {
-    assert.throws(() => S.setSettings(s, { autoArchiveHours: 99, browserIdentity: value }), { code: 'bad_params' })
+    assert.throws(() => S.setSettings(s, { autoArchiveHour: 9, browserIdentity: value }), { code: 'bad_params' })
     assert.deepEqual(S.persistable(s), saved)
   }
 })
@@ -1187,10 +1193,9 @@ test('agent tabs move, pin and favorite like any tab, and sweep leaves a working
   S.setPinned(s, { id: agent.id, pinned: true }, 1)
   assert.equal(agent.agent, 'omp')
   S.setPinned(s, { id: agent.id, pinned: false }, 1)
-  const swept = S.sweep(s, { loading: [] }, 1000 * HOUR)
-  assert.deepEqual([swept.archived, swept.done], [[], []])
+  assert.deepEqual(S.sweep(s, { loading: [] }, 1000 * HOUR).archived, [])
   agent.agentState = 'idle'
-  assert.deepEqual(S.sweep(s, { loading: [] }, 1000 * HOUR).done, [agent.id])
+  assert.deepEqual(S.sweep(s, { loading: [] }, 1000 * HOUR).archived, [agent.id])
 })
 
 test('an agent drives only the tab it opened or was handed, and never one the user took over', () => {
@@ -1872,40 +1877,36 @@ test('buckets: chatState follows a chat working and stopping, and leaves other t
   assert.equal(bucket(s, chat), 'favorites')
 })
 
-test('buckets: the sweep settles pages that are not loading and never moves progress, favorite or pinned tabs to done', () => {
+test('buckets: the sweep settles pages that are not loading and never archives progress, favorite or pinned tabs', () => {
   const s = S.load()
   const [loading, idle, fav, later, active] = ['a', 'b', 'c', 'd', 'e'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
   S.setPinned(s, { id: later.id, pinned: true }, 0)
   for (const tab of s.tabs) tab.lastActiveAt = 0
-  assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1000 * HOUR), { archived: [], done: [idle.id], settled: [idle.id] })
-  assert.deepEqual([loading, idle, fav, later, active].map((t) => bucket(s, t)), ['progress', 'done', 'favorites', 'later', 'progress'])
-  assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1001 * HOUR), { archived: [], done: [], settled: [] })
-  assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1100 * HOUR), { archived: [idle.id], done: [], settled: [] })
+  assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1000 * HOUR), { archived: [idle.id], settled: [idle.id] })
+  assert.deepEqual([loading, fav, later, active].map((t) => bucket(s, t)), ['progress', 'favorites', 'later', 'progress'])
+  assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1100 * HOUR), { archived: [], settled: [] })
   assert.deepEqual(ids(s.tabs), [loading.id, fav.id, later.id, active.id])
   S.settle(s, loading.id, false)
-  assert.deepEqual(S.sweep(s, {}, 1100 * HOUR).done, [loading.id])
+  assert.deepEqual(S.sweep(s, {}, 1100 * HOUR).archived, [loading.id])
   assert.equal(bucket(s, S.findTab(s, active.id)), 'unread')
 })
 
-test('buckets: done waits a day, a shown done tab is active again, and the active tab and a split pair stay', () => {
+test('buckets: a done tab is archived with the rest, a shown done tab is active again, and the active tab and a split pair stay', () => {
   const s = S.load()
   const [a, b, c, d] = ['a', 'b', 'c', 'd'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
   for (const tab of s.tabs) S.settle(s, tab.id, false)
   S.setSplit(s, { ids: [a.id, b.id] }, 0)
   S.activateTab(s, { id: d.id }, 0)
   for (const tab of s.tabs) tab.lastActiveAt = 0
-  assert.deepEqual(sweep(s, 13 * HOUR), { archived: [], done: [c.id] })
-  assert.deepEqual([a, b, c, d].map((t) => bucket(s, t)), ['active', 'unread', 'done', 'active'])
-  assert.deepEqual(sweep(s, 13 * HOUR + 24 * HOUR), { archived: [], done: [] })
-  assert.deepEqual(sweep(s, 13 * HOUR + 24 * HOUR + 1), { archived: [c.id], done: [] })
-  S.setBucket(s, { id: b.id, bucket: 'done' }, 38 * HOUR)
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [], done: [] })
+  assert.deepEqual(sweep(s, 1000 * HOUR), [c.id])
+  assert.deepEqual([a, b, d].map((t) => bucket(s, t)), ['active', 'unread', 'active'])
+  for (const tab of [a, b]) S.setBucket(s, { id: tab.id, bucket: 'done' }, 1000 * HOUR)
+  assert.deepEqual(sweep(s, 1000 * HOUR), [])
   S.clearSplit(s)
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [b.id], done: [a.id] })
   S.activateTab(s, { id: a.id }, 1000 * HOUR)
   assert.deepEqual([bucket(s, a), a.doneAt], ['active', undefined])
-  assert.deepEqual(sweep(s, 1000 * HOUR + 1), { archived: [], done: [] })
+  assert.deepEqual(sweep(s, 1000 * HOUR + 1), [b.id])
   assert.deepEqual(ids(s.tabs), [a.id, d.id])
 })
 
@@ -1919,9 +1920,8 @@ test('buckets: incognito tabs move through the buckets but are never archived or
   S.setBucket(s, { id: b.id, bucket: 'unread' }, 1)
   S.activateTab(s, { id: a.id }, 2)
   assert.equal(bucket(s, a), 'active')
-  assert.deepEqual(sweep(s, 1000 * HOUR), { archived: [], done: [b.id] })
-  assert.deepEqual(sweep(s, 5000 * HOUR), { archived: [], done: [] })
-  assert.deepEqual([bucket(s, b), s.archive.length], ['done', 0])
+  assert.deepEqual(sweep(s, 1000 * HOUR), [])
+  assert.deepEqual([bucket(s, b), s.archive.length], ['unread', 0])
   assert.equal(S.persistable(s).tabs.some((t) => t.spaceId === space.id), false)
 })
 
