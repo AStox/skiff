@@ -123,11 +123,12 @@ const test = base.extend({
       if (route === '/passkey') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         return response.end(`<!doctype html><title>Passkey fixture</title><link rel="icon" href="data:,">
-<button id="get">get</button><button id="create">create</button><button id="conditional">conditional</button><button id="abortable">abortable</button><button id="abort">abort</button>
+<button id="get">get</button><button id="create">create</button><button id="conditional">conditional</button><button id="silent">silent</button><button id="platform-get">platform-get</button><button id="platform-create">platform-create</button><button id="usb-get">usb-get</button><button id="abortable">abortable</button><button id="abort">abort</button>
 <p id="result"></p><p id="dom"></p><p id="message"></p>
 <script>
   const show = (id, text) => { document.getElementById(id).textContent = text }
   const challenge = new Uint8Array(32)
+  const credId = new Uint8Array(16)
   const get = { challenge, rpId: 'localhost', timeout: 600000, userVerification: 'discouraged' }
   const create = { challenge, rp: { id: 'localhost', name: 'Fixture' }, user: { id: new Uint8Array(8), name: 'ada', displayName: 'Ada' }, pubKeyCredParams: [{ type: 'public-key', alg: -7 }], timeout: 600000 }
   const run = (start) => {
@@ -138,6 +139,10 @@ const test = base.extend({
   document.getElementById('get').onclick = () => run(() => navigator.credentials.get({ publicKey: get }))
   document.getElementById('create').onclick = () => run(() => navigator.credentials.create({ publicKey: create }))
   document.getElementById('conditional').onclick = () => run(() => navigator.credentials.get({ publicKey: get, mediation: 'conditional' }))
+  document.getElementById('silent').onclick = () => run(() => navigator.credentials.get({ publicKey: get, mediation: 'silent' }))
+  document.getElementById('platform-get').onclick = () => run(() => navigator.credentials.get({ publicKey: { ...get, allowCredentials: [{ type: 'public-key', id: credId, transports: ['internal', 'hybrid'] }] } }))
+  document.getElementById('platform-create').onclick = () => run(() => navigator.credentials.create({ publicKey: { ...create, authenticatorSelection: { authenticatorAttachment: 'platform' } } }))
+  document.getElementById('usb-get').onclick = () => run(() => navigator.credentials.get({ publicKey: { ...get, allowCredentials: [{ type: 'public-key', id: credId, transports: ['usb'] }] } }))
   document.getElementById('abortable').onclick = () => { abort = new AbortController(); run(() => navigator.credentials.get({ publicKey: get, signal: abort.signal })) }
   document.getElementById('abort').onclick = () => abort.abort()
 </script>`)

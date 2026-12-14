@@ -417,7 +417,9 @@ if (/^https?:$/.test(location.protocol)) {
 
 // Electron shows no authenticator window, so a WebAuthn request would wait silently for its timeout. The page world's
 // get/create are wrapped (a Proxy, so name and length stay) to ask the host for a popup (src/passkey.js) whose Cancel
-// aborts the request. Conditional (autofill) and publicKey-less calls go straight through. Keep this last: a throw here ends the file.
+// aborts the request. Skiff only supports USB/cross-platform security keys (no Touch ID, iCloud Keychain, or phone QR),
+// so platform/hybrid/conditional capabilities report false and platform/hybrid-only requests reject immediately instead
+// of popping up a security-key dialog. Conditional/silent and publicKey-less calls go straight through. Keep this last: a throw here ends the file.
 if (/^https?:$/.test(location.protocol)) {
   const cancels = new Map()
   const stop = (id) => { if (cancels.delete(id)) ipcRenderer.send('passkey:end', id) }
@@ -425,15 +427,54 @@ if (/^https?:$/.test(location.protocol)) {
   addEventListener('pagehide', () => { for (const id of cancels.keys()) stop(id) })
   contextBridge.executeInMainWorld({
     func: (begin, end) => {
+      if (typeof PublicKeyCredential === 'function') {
+        const unsupportedCaps = {
+          conditionalCreate: false,
+          conditionalGet: false,
+          hybridTransport: false,
+          passkeyPlatformAuthenticator: false,
+          userVerifyingPlatformAuthenticator: false
+        }
+        if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
+          PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = new Proxy(
+            PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable,
+            { apply: () => Promise.resolve(false) }
+          )
+        }
+        if (typeof PublicKeyCredential.isConditionalMediationAvailable === 'function') {
+          PublicKeyCredential.isConditionalMediationAvailable = new Proxy(
+            PublicKeyCredential.isConditionalMediationAvailable,
+            { apply: () => Promise.resolve(false) }
+          )
+        }
+        if (typeof PublicKeyCredential.getClientCapabilities === 'function') {
+          PublicKeyCredential.getClientCapabilities = new Proxy(
+            PublicKeyCredential.getClientCapabilities,
+            {
+              apply(target, self, args) {
+                return Reflect.apply(target, self, args).then((caps) => ({ ...caps, ...unsupportedCaps }))
+              }
+            }
+          )
+        }
+      }
       if (typeof CredentialsContainer === 'undefined') return
       const message = 'The operation either timed out or was not allowed. See: https://www.w3.org/TR/webauthn-2/#sctn-privacy-considerations-client.'
+      const platformOnlyTransports = new Set(['internal', 'hybrid'])
+      const isUnsupportedBySkiff = (kind, publicKey) => {
+        if (kind === 'create') return publicKey.authenticatorSelection?.authenticatorAttachment === 'platform'
+        const list = publicKey.allowCredentials
+        if (!Array.isArray(list) || list.length === 0) return false
+        return list.every((cred) => Array.isArray(cred?.transports) && cred.transports.length > 0 && cred.transports.every((t) => platformOnlyTransports.has(t)))
+      }
       let seq = 0
       for (const kind of ['get', 'create']) {
         const scan = (options) => {
           try {
             const publicKey = options?.publicKey
             const signal = options?.signal
-            if (!publicKey || options.mediation === 'conditional' || (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) return
+            if (!publicKey || options.mediation === 'conditional' || options.mediation === 'silent' || (signal !== undefined && (!(signal instanceof AbortSignal) || signal.aborted))) return
+            if (isUnsupportedBySkiff(kind, publicKey)) return { unsupported: true }
             const rp = kind === 'get' ? publicKey.rpId : publicKey.rp?.id
             return { rpId: typeof rp === 'string' ? rp : '', signal }
           } catch {}
@@ -442,6 +483,7 @@ if (/^https?:$/.test(location.protocol)) {
           apply(target, self, args) {
             const plan = scan(args[0])
             if (!plan) return Reflect.apply(target, self, args)
+            if (plan.unsupported) return Promise.reject(new DOMException(message, 'NotAllowedError'))
             const id = ++seq
             const abort = new AbortController()
             const merged = Object.create(args[0], { signal: { value: AbortSignal.any(plan.signal ? [abort.signal, plan.signal] : [abort.signal]) } })

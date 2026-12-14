@@ -69,3 +69,39 @@ test('a conditional (autofill) request opens no popup', async ({ skiff }) => {
   await page.waitForTimeout(1500)
   expect(dialogs(skiff)).toHaveLength(0)
 })
+
+test('platform/hybrid/conditional capabilities report false and platform-only requests reject without opening a popup', async ({ skiff }) => {
+  const page = await site(skiff)
+  const caps = await page.evaluate(async () => ({
+    uvpa: await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+    conditional: await PublicKeyCredential.isConditionalMediationAvailable(),
+    client: typeof PublicKeyCredential.getClientCapabilities === 'function' ? await PublicKeyCredential.getClientCapabilities() : null
+  }))
+  expect(caps.uvpa).toBe(false)
+  expect(caps.conditional).toBe(false)
+  if (caps.client) {
+    expect(caps.client.conditionalCreate).toBe(false)
+    expect(caps.client.conditionalGet).toBe(false)
+    expect(caps.client.hybridTransport).toBe(false)
+    expect(caps.client.passkeyPlatformAuthenticator).toBe(false)
+    expect(caps.client.userVerifyingPlatformAuthenticator).toBe(false)
+  }
+
+  await page.click('#platform-get')
+  await expect(page.locator('#result')).toHaveText('NotAllowedError')
+  await expect(page.locator('#dom')).toHaveText('true')
+  await page.waitForTimeout(300)
+  expect(dialogs(skiff)).toHaveLength(0)
+
+  await page.click('#platform-create')
+  await expect(page.locator('#result')).toHaveText('NotAllowedError')
+  await expect(page.locator('#dom')).toHaveText('true')
+  await page.waitForTimeout(300)
+  expect(dialogs(skiff)).toHaveLength(0)
+
+  await page.click('#usb-get')
+  const prompt = await dialog(skiff)
+  await prompt.click('#cancel').catch(() => {})
+  await expect(page.locator('#result')).toHaveText('NotAllowedError')
+  await expect.poll(() => dialogs(skiff).length).toBe(0)
+})

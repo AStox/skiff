@@ -7,6 +7,10 @@ const installs = new Promise((resolve) => chrome.storage.local.get('installs', (
 }))
 
 chrome.webRequest.onBeforeRequest.addListener((details) => {
+  if (details.type === 'main_frame' && details.url.includes('/ext/strict-blocked')) {
+    chrome.tabs.update(details.tabId, { url: chrome.runtime.getURL('options.html?blocked=1') })
+    return { cancel: true }
+  }
   if (details.url.includes('/ext/blocked.js')) return { cancel: true }
   if (details.url.includes('/ext/redirect-me.js')) return { redirectUrl: chrome.runtime.getURL('stub.js') }
   return {}

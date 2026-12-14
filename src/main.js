@@ -656,11 +656,33 @@ function createView(tab) {
     const current = S.findTab(state, id)
     if (current) browserData?.recordVisit(current, { url: wc.getURL(), title: wc.getTitle() })
   })
+  // Track the latest main-frame navigation URL so a stale did-fail-load (for example ERR_BLOCKED_BY_CLIENT
+  // from uBlock Origin returning { cancel: true } alongside chrome.tabs.update to document-blocked.html)
+  // never clobbers the extension's interstitial page with Skiff's generic error page.
+  let lastMainNav = ''
+  let failTimer = null
+  const trackMainNav = (e) => {
+    if (!e.isMainFrame || e.isSameDocument) return
+    lastMainNav = e.url
+    if (failTimer) { clearTimeout(failTimer); failTimer = null }
+  }
+  wc.on('did-start-navigation', trackMainNav)
+  wc.on('did-redirect-navigation', trackMainNav)
+  wc.once('destroyed', () => { if (failTimer) { clearTimeout(failTimer); failTimer = null } })
   wc.on('did-fail-load', (_e, code, description, validatedURL, isMainFrame) => {
     const current = S.findTab(state, id)
     if (!isMainFrame || code === -3 || !current || current.agent || views.get(id) !== view) return
     if (!/^https?:\/\//i.test(validatedURL || '')) return
-    wc.loadURL(errorPageUrl(errorPageFile, { url: validatedURL, code, description })).catch(() => {})
+    if (lastMainNav && lastMainNav !== validatedURL) return
+    const showError = () => {
+      failTimer = null
+      if (wc.isDestroyed() || views.get(id) !== view) return
+      if (lastMainNav && lastMainNav !== validatedURL) return
+      wc.loadURL(errorPageUrl(errorPageFile, { url: validatedURL, code, description })).catch(() => {})
+    }
+    if (failTimer) { clearTimeout(failTimer); failTimer = null }
+    if (code === -20) failTimer = setTimeout(showError, 250)
+    else showError()
   })
   wc.on('will-prevent-unload', (e) => {
     const current = S.findTab(state, id)

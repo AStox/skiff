@@ -30,43 +30,53 @@ function createPasskey({ BrowserWindow, ipcMain, fallbackWindow }) {
     const shown = typeof req.rpId === 'string' && (host === req.rpId || host.endsWith('.' + req.rpId)) ? req.rpId : host
     const owner = BrowserWindow.fromWebContents(wc)
     const parent = [owner, fallbackWindow()].find((w) => w && !w.isDestroyed() && w.isVisible())
-    const dialog = new BrowserWindow({
-      parent: parent || undefined, modal: !!parent, show: false, width: 420, height: 180, useContentSize: true,
-      resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: 'Passkey',
-      webPreferences: { preload: path.join(__dirname, 'passkey-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
-    })
-    dialog.removeMenu()
-    const dwc = dialog.webContents
-    const dialogId = dwc.id
     const key = keyOf(frame)
     const nodeId = frame.frameTreeNodeId
     const where = { host, kind }
     const t = Date.now()
     let finished = false
+    let dialog = null
+    let dialogId = null
+    let showTimer = null
     // 'cancelled' (Cancel, Escape, the window closed) also aborts the page's request; 'done' means it ended or the page left.
     const settle = (outcome) => {
       if (finished) return
       finished = true
+      if (showTimer) { clearTimeout(showTimer); showTimer = null }
       requests.delete(key)
-      dialogs.delete(dialogId)
+      if (dialogId !== null) dialogs.delete(dialogId)
       for (const name of ['destroyed', 'render-process-gone']) wc.removeListener(name, onGone)
       wc.removeListener('did-start-navigation', onNavigate)
-      if (!dialog.isDestroyed()) dialog.destroy()
+      if (dialog && !dialog.isDestroyed()) dialog.destroy()
       if (outcome === 'cancelled') { try { frame.send('passkey:abort', req.id) } catch {} }
-      log.info(`passkey ${outcome}`, { ...where, ms: Date.now() - t })
+      if (dialog) log.info(`passkey ${outcome}`, { ...where, ms: Date.now() - t })
     }
     const onGone = () => settle('done')
     const onNavigate = (e) => { if (!e.isSameDocument && (e.isMainFrame || e.frame?.frameTreeNodeId === nodeId)) settle('done') }
     requests.set(key, { id: req.id, settle })
-    dialogs.set(dialogId, settle)
     for (const name of ['destroyed', 'render-process-gone']) wc.once(name, onGone)
     wc.on('did-start-navigation', onNavigate)
-    dialog.on('closed', () => settle('cancelled'))
-    dialog.once('ready-to-show', () => dialog.show())
-    dwc.on('will-navigate', (e) => e.preventDefault())
-    dwc.setWindowOpenHandler(() => ({ action: 'deny' }))
-    log.info('passkey prompted', where)
-    dialog.loadFile(path.join(__dirname, 'passkey.html'), { query: { kind, host: shown } }).catch((e) => { log.error('passkey dialog failed to load', { ...where, err: e?.message }); settle('cancelled') })
+    // Wait a short beat before opening the modal so requests Chromium rejects immediately never flash a popup.
+    showTimer = setTimeout(() => {
+      showTimer = null
+      if (finished || wc.isDestroyed()) return
+      const liveParent = parent && !parent.isDestroyed() && parent.isVisible() ? parent : undefined
+      dialog = new BrowserWindow({
+        parent: liveParent, modal: !!liveParent, show: false, width: 420, height: 180, useContentSize: true,
+        resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: 'Passkey',
+        webPreferences: { preload: path.join(__dirname, 'passkey-preload.js'), contextIsolation: true, sandbox: true, nodeIntegration: false }
+      })
+      dialog.removeMenu()
+      const dwc = dialog.webContents
+      dialogId = dwc.id
+      dialogs.set(dialogId, settle)
+      dialog.on('closed', () => settle('cancelled'))
+      dialog.once('ready-to-show', () => { if (!finished && !dialog.isDestroyed()) dialog.show() })
+      dwc.on('will-navigate', (e) => e.preventDefault())
+      dwc.setWindowOpenHandler(() => ({ action: 'deny' }))
+      log.info('passkey prompted', where)
+      dialog.loadFile(path.join(__dirname, 'passkey.html'), { query: { kind, host: shown } }).catch((e) => { log.error('passkey dialog failed to load', { ...where, err: e?.message }); settle('cancelled') })
+    }, 120)
   })
 }
 

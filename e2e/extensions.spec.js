@@ -108,6 +108,17 @@ test('an unpacked extension blocks, redirects, injects, reports tabs, shows its 
     await expect((await pageMatching(skiff, /\/options\.html$/)).locator('#options-title')).toBeVisible()
   })
 
+  await test.step('strict-blocking a navigation keeps the extension interstitial instead of Skiff error-page.html', async () => {
+    await skiff.rpc('tabs.create', { url: skiff.origin + '/ext/strict-blocked' })
+    const blocked = `chrome-extension://${id}/options.html?blocked=1`
+    await expect.poll(async () => (await activeTab(skiff))?.url).toBe(blocked)
+    const interstitial = await pageMatching(skiff, /\/options\.html\?blocked=1$/)
+    await expect(interstitial.locator('#options-title')).toBeVisible()
+    // Give any delayed ERR_BLOCKED_BY_CLIENT handler a chance to clobber the page; it must stay on the interstitial.
+    await interstitial.waitForTimeout(400)
+    expect(interstitial.url()).toBe(blocked)
+  })
+
   await test.step('options from the command', async () => {
     await skiff.rpc('tabs.create', { url: skiff.origin + '/second' })
     await expect.poll(async () => (await activeTab(skiff))?.url).toBe(skiff.origin + '/second')
