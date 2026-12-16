@@ -630,7 +630,7 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #downloads-clear { min-height: 26px; padding: 0 8px; font-size: 12px; color: var(--soft); }
 #downloads-clear:hover { color: var(--ink); }
 
-#arc-import { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); user-select: text; }
+#arc-import { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); user-select: text; white-space: normal; }
 #arc-import::backdrop { background: #0000004d; }
 #arc-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 26px); min-width: 0; }
 .import-header { padding: 22px 24px 14px; border-bottom: 1px solid var(--line); }

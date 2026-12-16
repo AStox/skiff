@@ -45,6 +45,8 @@ test('multi-profile tabs import: clear/all/back, review, results, repeat and dia
   await expect(card.locator('#arc-content .import-profile-result')).toHaveCount(2)
   await expect(card.locator('#arc-content')).toContainText('Not selected')
   const after = await skiff.state()
+  expect(after.activeSpaceId).toBe(after.spaces.find((space) => space.name === 'Personal').id)
+  await expect(card.locator('#arc-content')).toContainText('Find the imported tabs in Personal and Work. Arc folders are under Pinned and start closed.')
   expect(after.tabs.length - before.tabs.length).toBe(6)
   expect(after.spaces.length - before.spaces.length).toBe(2)
   const imported = after.tabs.filter((tab) => tab.arcSourceId)

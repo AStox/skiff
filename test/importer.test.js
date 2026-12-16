@@ -134,6 +134,8 @@ test('preview counts same-site favorites per importable profile and excludes sys
   }
   const result = await f.importer.run({ profileIds: ['Default', 'Profile 1', 'Profile 2'], categories: { tabs: true, openTabs: true, passwords: false, logins: false }, keepSpaces: true })
   assert.deepEqual({ spaces: result.spaces, favorites: result.favorites, pinned: result.pinned, tabs: result.tabs }, f.importer.preview().counts)
+  assert.deepEqual(result.spaceIds, [...new Set(f.state.tabs.filter((tab) => tab.arcSourceId).map((tab) => tab.spaceId))])
+  assert.deepEqual((await f.importer.run({ profileIds: ['Default', 'Profile 1', 'Profile 2'], categories: { tabs: true, openTabs: true, passwords: false, logins: false }, keepSpaces: true })).spaceIds, [])
   assert.equal(f.state.tabs.filter((tab) => tab.favorite && tab.url === 'https://personal.example/').length, 2)
   assert.equal(f.state.spaces.some((space) => space.name === 'Arc system'), false)
   assert.equal(f.reads(), 0)

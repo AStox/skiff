@@ -1831,6 +1831,7 @@ function sweep(s, p, now) {
 
 function importSetup(s, setup, now) {
   const added = { spaces: 0, favorites: 0, pinned: 0, tabs: 0 }
+  const touched = new Set()
   const partition = setup.sessionPartition || 'persist:main'
   const profile = ensureProfile(s, partition)
   const imported = (item, kind) => item.sourceId && s.tabs.some((t) => t.arcSourceId === item.sourceId && t.arcSourceKind === kind && t.sessionPartition === partition)
@@ -1845,6 +1846,7 @@ function importSetup(s, setup, now) {
     if (s.tabs.some((t) => t.url === url && (t.sessionPartition || 'persist:main') === partition && same(t))) return false
     s.tabs.push({ id: newId('t'), url, title: item.title, favicon: '', sessionPartition: partition, profileId: profile.id, ...(item.sourceId && { arcSourceId: item.sourceId, arcSourceKind: kind }), favorite: false, lastActiveAt: now, createdAt: now, ...fields })
     added[kind]++
+    touched.add(fields.spaceId)
     return true
   }
   let first
@@ -1899,7 +1901,7 @@ function importSetup(s, setup, now) {
   }
   // ponytail: Arc shares favorites across all spaces of a profile; here they land in the profile's first space
   for (const item of setup.favorites) add('favorites', item, { spaceId: (first || normalSpace(s)).id, favorite: true }, (t) => t.favorite)
-  return added
+  return { ...added, spaceIds: [...touched] }
 }
 
 // Partial objects merge into current; agents [{name, command}] at most 10, names unique ignoring case; agent '' or one of the names; machine '' (this one) or a bb machine id.

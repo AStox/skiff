@@ -543,6 +543,7 @@ function renderImport(focus = true) {
       content.push(h('p', { class: 'import-note' }, 'Next, approve a native confirmation for the selected profiles. macOS may also request Arc’s Keychain key. Sensitive data stays local and sessions stay separate; some sites need a new sign-in.'))
     }
   } else if (phase === 'results') {
+    if (flow.where.length) content.push(h('p', { class: 'import-note' }, `Find the imported tabs in ${new Intl.ListFormat('en').format(flow.where)}.${result.pinned ? ' Arc folders are under Pinned and start closed.' : ''}`))
     content.push(h('h3', {}, 'All selected profiles'), importResultSummary(result, categories))
     const profileWarnings = new Set(result.profiles.flatMap((profile) => profile.warnings.flatMap((warning) => [warning, `${profile.name}: ${warning}`])))
     const sharedWarnings = result.warnings?.filter((warning) => !profileWarnings.has(warning)) || []
@@ -681,6 +682,11 @@ async function advanceImport(event) {
         flow.phase = 'review'
         flow.notice = 'Import cancelled. Nothing was imported.'
       } else {
+        // Imported tabs are asleep and show only in their own space.
+        if (result.spaceIds[0]) call('spaces.activate', { id: result.spaceIds[0] })
+        // This page's own state can still lack the spaces the import just made.
+        const { spaces } = await skiff.call('state.get')
+        flow.where = result.spaceIds.map((id) => spaces.find((s) => s.id === id).name)
         flow.result = result
         flow.phase = 'results'
         flow.notice = 'Import finished. Review the counts and any warnings below.'
