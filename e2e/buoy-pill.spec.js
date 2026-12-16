@@ -771,3 +771,43 @@ test('a click on another space\'s pill switches to it and the card grows out of 
   expect(after[first].main).toBe(true)
   expect([after[second].rect.x, after[second].rect.y]).toEqual([pills[second].rect.x, pills[second].rect.y])
 })
+
+test('an incognito space is on the Buoy only while it is the active space', async ({ skiff }) => {
+  const ordinary = await createTab(skiff, '/ordinary')
+  const home = (await skiff.state()).activeSpaceId
+  const secret = await skiff.rpc('incognito.open')
+  const hidden = await createTab(skiff, '/secret', { spaceId: secret.id })
+  const buoy = await skiff.bar()
+  await closeCard(buoy)
+  await expect(icon(buoy, ordinary)).toHaveCount(1)
+  await expect(icon(buoy, hidden)).toHaveCount(1)
+  expect((await skiff.state()).activeSpaceId).toBe(secret.id)
+
+  await icon(buoy, ordinary).click()
+  await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(home)
+  await expect(icon(buoy, hidden)).toHaveCount(0)
+  await expect(icon(buoy, ordinary)).toHaveCount(1)
+  const kept = await skiff.state()
+  expect(kept.spaces.some((s) => s.id === secret.id && s.incognito)).toBe(true)
+  expect(kept.tabs.some((t) => t.id === hidden)).toBe(true)
+
+  const card = await skiff.card()
+  await expect(card.locator('#list')).toBeVisible()
+  await expect(card.locator(`[data-tab-id="${hidden}"]`)).toHaveCount(0)
+  await closeCard(card)
+
+  const again = await skiff.rpc('incognito.toggle')
+  expect(again.id).toBe(secret.id)
+  await expect.poll(async () => (await skiff.state()).activeSpaceId).toBe(secret.id)
+  await closeCard(buoy)
+  await expect(icon(buoy, hidden)).toHaveCount(1)
+  await skiff.rpc('spaces.activate', { id: home })
+  await expect(icon(buoy, hidden)).toHaveCount(0)
+
+  await skiff.rpc('settings.set', { buoyPerSpace: true })
+  const spaces = (await skiff.state()).spaces
+  const plain = spaces.filter((s) => !s.incognito).length
+  expect(plain).toBeLessThan(spaces.length)
+  await expect(buoy.locator('.buoy-pill')).toHaveCount(plain)
+  await expect(buoy.locator(`.bx[data-key="${secret.id}"]`)).toHaveCount(0)
+})

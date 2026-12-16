@@ -216,7 +216,7 @@ function pinnedHead(count) {
 
 // Every other space's open tabs, flat under its head: its loaded favorites and pinned tabs first, then its ordinary tabs in status order.
 function otherGroups(space) {
-  return state.spaces.filter((s) => s.id !== space.id).map((s) => {
+  return buoySpaces(state).filter((s) => s.id !== space.id).map((s) => {
     const mine = state.tabs.filter((t) => t.spaceId === s.id && !t.userPeek)
     return { space: s, top: [...mine.filter((t) => t.favorite), ...mine.filter((t) => t.pinned && !t.favorite)].filter(isOpen), plain: mine.filter(isPlain) }
   }).filter((g) => g.top.length || g.plain.length)

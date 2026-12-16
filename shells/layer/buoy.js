@@ -86,7 +86,7 @@ function renderPill() {
   syncPlaces()
   const vertical = buoyVertical(state)
   if (vertical !== facing) turn(vertical)
-  renderDock($('buoy-dock'), per ? [space] : state.spaces, `${space.name}|${note}|${update}|${dlKey}|${vertical}`)
+  renderDock($('buoy-dock'), per ? [space] : buoySpaces(state), `${space.name}|${note}|${update}|${dlKey}|${vertical}`)
   renderExtras(vertical)
   for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(!listFolder && list === more.closest('.buoy-pill').dataset.key))
   for (const f of document.querySelectorAll('.buoy-folder')) f.setAttribute('aria-expanded', String(listFolder === f.dataset.folderId && list === f.closest('.buoy-pill').dataset.key))
@@ -149,7 +149,7 @@ function makeExtra(space) {
   return { el, row, main, dock }
 }
 function renderExtras(vertical) {
-  const want = buoyPerSpace(state) ? state.spaces.filter((s) => s.id !== state.activeSpaceId) : []
+  const want = buoyPerSpace(state) ? buoySpaces(state).filter((s) => s.id !== state.activeSpaceId) : []
   for (const [key, x] of extras) {
     if (want.some((s) => s.id === key)) continue
     resizer.unobserve(x.row)
@@ -204,7 +204,7 @@ function renderDock(box, spaces, extra) {
   const row = box.parentElement
   const active = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
   const vertical = buoyVertical(state)
-  const segmented = !buoyPerSpace(state) && state.spaces.length > 1
+  const segmented = !buoyPerSpace(state) && buoySpaces(state).length > 1
   const limit = pillLimit(row.parentElement.dataset.key)
   const items = spaces.flatMap((space) => {
     const mine = visibleTabs(state, space.id)

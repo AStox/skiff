@@ -72,9 +72,9 @@ function render() {
     }
     return true
   }
-  const spaces = state.spaces.map((space) => ({ space, tabs: visibleTabs(state, space.id).filter(listed) })).filter((s) => s.tabs.length)
+  const spaces = buoySpaces(state).map((space) => ({ space, tabs: visibleTabs(state, space.id).filter(listed) })).filter((s) => s.tabs.length)
   // Headings by space where there are two or more, and by desktop within a space where there are two or more desktops.
-  const named = state.spaces.length > 1
+  const named = buoySpaces(state).length > 1
   const desktops = state.desktops?.list.length > 1 ? state.desktops : null
   const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.pinned, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, isShown(state, t), desktops && t.desktopId])]), active, desktops])
   if (key !== drawn) {

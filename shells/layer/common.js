@@ -453,8 +453,10 @@ let buoyLive = {}
 skiff.on('buoy-moved', (places) => { buoyLive = places || {} })
 const buoyVertical = (state) => state?.settings?.buoyOrientation === 'vertical'
 const buoyPerSpace = (state) => Boolean(state?.settings?.buoyPerSpace)
+// An incognito space's tabs are on the Buoy only while it is the active space.
+const buoySpaces = (state) => state.spaces.filter((s) => !s.incognito || s.id === state.activeSpaceId)
 // One pill, keyed 'shared', or with buoyPerSpace one pill per space, keyed by the space's id.
-const buoyKeys = (state) => (buoyPerSpace(state) ? state.spaces.map((s) => s.id) : ['shared'])
+const buoyKeys = (state) => (buoyPerSpace(state) ? buoySpaces(state).map((s) => s.id) : ['shared'])
 const readPlaces = (state) => (buoyPerSpace(state) ? readStore('buoys') || {} : { shared: readStore('buoy') })
 const writePlaces = (state, places) => (buoyPerSpace(state) ? writeStore('buoys', places) : writeStore('buoy', places.shared))
 function buoyPlaces(state) {
