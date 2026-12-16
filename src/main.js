@@ -393,7 +393,8 @@ function floatWindow() {
   const host = new BrowserWindow({
     show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, hiddenInMissionControl: true, acceptFirstMouse: true, roundedCorners: false, backgroundColor: '#00000000',
-    ...(process.platform === 'darwin' ? { type: 'panel' } : {}), webPreferences: shellWebPreferences
+    // A tool window on Windows: Chromium stops drawing a window it finds wholly under an ordinary one, and a float is as large as the desk.
+    ...(process.platform === 'darwin' ? { type: 'panel' } : process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: shellWebPreferences
   })
   host.setAlwaysOnTop(true, process.platform === 'win32' ? 'pop-up-menu' : 'floating')
   if (process.platform === 'win32') {
