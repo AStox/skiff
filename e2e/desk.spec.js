@@ -464,6 +464,11 @@ test('a desk shell gets a transparent window over the work area that shows every
   await expectIgnore(null, true, floatId)
   // Only changes are sent.
   for (const id of [desk.id, floatId]) (await ignoreCalls(skiff, id)).forEach((call, i) => expect(call.ignore).toBe(i % 2 === 0))
+  // With the desk window off screen its float is still there, and still takes clicks on its hit rectangle.
+  await skiff.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).hide(), desk.id)
+  await expectIgnore(overFloat, false, floatId)
+  await expectIgnore(floatMargin, true, floatId)
+  await skiff.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).show(), desk.id)
 
   // Holding Option sends the shell nothing.
   const key = (type, keyCode) => skiff.app.evaluate(({ BrowserWindow }, [type, keyCode]) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().endsWith('/index.html')).webContents.sendInputEvent({ type, keyCode }), [type, keyCode])

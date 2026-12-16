@@ -1710,7 +1710,6 @@ function createWindow(near = state.window, { quiet = false } = {}) {
       if (state.settings.tabLayout !== 'free') soonTimer ??= setTimeout(pushState, 16)
     }
   })
-  win.on('minimize', () => { if (win === w) stopPointer() })
   win.on('restore', () => { if (win === w) { fitOverlays(); watchPointer() } })
   win.on('enter-full-screen', () => { if (win === w) focusFullscreenPage() })
   win.on('leave-full-screen', () => { if (deskMode) refitDesk() })
@@ -1778,7 +1777,7 @@ function stopPointer() {
 function markPointerDirty() {
   pointerDirty = true
   pointerMovedAt = Date.now()
-  if (deskMode && win && !win.isDestroyed() && win.isVisible() && !win.isMinimized()) pollPointer()
+  if (deskMode && win && !win.isDestroyed()) pollPointer()
 }
 
 function watchPointer() {
@@ -1819,10 +1818,11 @@ function pollFullscreen() {
 }
 
 // Empty parts of the desk window pass clicks to the apps below; the cursor position decides, since a transparent pixel cannot.
+// It runs for a minimized desk too: its floats stay on screen and take clicks.
 function pollPointer() {
   clearTimeout(pointerTimer)
   pointerTimer = null
-  if (!win || !deskMode || win.isDestroyed() || !win.isVisible() || win.isMinimized()) {
+  if (!win || !deskMode || win.isDestroyed()) {
     lastPointer = null
     return
   }
