@@ -90,11 +90,11 @@ test('importSetup adds everything once and starts new folders collapsed', () => 
   const active = { ...s.activeTabBySpace }
 
   const counts = S.importSetup(s, parseArc(sidebar()), 1)
-  assert.deepEqual(counts, { spaces: 1, favorites: 2, pinned: 3, tabs: 2, spaceIds: [work.id, s.spaces[2].id] })
+  assert.deepEqual(counts, { spaces: 1, favorites: 2, pinned: 3, tabs: 2, already: 1, spaceIds: [work.id, s.spaces[2].id] })
   assert.deepEqual(s.spaces.map((x) => x.name), ['Home', 'Work', 'Space 2'])
   assert.deepEqual(s.collapsed, { [`${work.id}/Docs / Specs`]: true })
   assert.deepEqual(s.activeTabBySpace, active)
-  assert.deepEqual(S.importSetup(s, parseArc(sidebar()), 2), { spaces: 0, favorites: 0, pinned: 0, tabs: 0, spaceIds: [] })
+  assert.deepEqual(S.importSetup(s, parseArc(sidebar()), 2), { spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 8, spaceIds: [work.id, s.spaces[2].id] })
   assert.equal(s.tabs.length, 8)
 })
 
@@ -206,7 +206,7 @@ test('repeat Arc import reuses moved folder identities and places new descendant
   S.updateFolder(s, { id: docs.id, name: 'Reference', collapsed: false })
   const folders = structuredClone(s.folders)
   const tabs = structuredClone(s.tabs)
-  assert.deepEqual(S.importSetup(s, setup(), 2), { spaces: 0, favorites: 0, pinned: 0, tabs: 0, spaceIds: [] })
+  assert.deepEqual(S.importSetup(s, setup(), 2), { spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 8, spaceIds: [s.spaces.find((x) => x.name === 'Work').id, destination.id, s.spaces.find((x) => x.name === 'Space 2').id] })
   assert.deepEqual(s.folders, folders)
   assert.deepEqual(s.tabs, tabs)
   assert.equal(specs.parentId, docs.id)

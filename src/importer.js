@@ -75,9 +75,9 @@ function createImporter({ home, state, changed, getSession, confirm, vault, favi
       // One consent covers the selection, before any protected database or Keychain access.
       if ((categories.passwords || categories.logins) && !(await confirm(profiles.map((profile) => profile.name), categories))) { log.info('import cancelled', { ms: Date.now() - t }); return { cancelled: true } }
       const sourceSidebar = sidebar(source.root)
-      const result = { spaces: 0, favorites: 0, pinned: 0, tabs: 0, spaceIds: [], passwords: { imported: 0, skipped: 0, failed: 0 }, logins: { imported: 0, skipped: 0, failed: 0 }, warnings: [], profiles: [] }
+      const result = { spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 0, spaceIds: [], passwords: { imported: 0, skipped: 0, failed: 0 }, logins: { imported: 0, skipped: 0, failed: 0 }, warnings: [], profiles: [] }
       for (const profile of profiles) {
-        const imported = { id: profile.id, name: profile.name, spaces: 0, favorites: 0, pinned: 0, tabs: 0, spaceIds: [], passwords: { imported: 0, skipped: 0, failed: 0 }, logins: { imported: 0, skipped: 0, failed: 0 }, warnings: [] }
+        const imported = { id: profile.id, name: profile.name, spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 0, spaceIds: [], passwords: { imported: 0, skipped: 0, failed: 0 }, logins: { imported: 0, skipped: 0, failed: 0 }, warnings: [] }
         try {
           const partition = partitionOf(profile.id)
           const setup = parseArc(sourceSidebar, { profileId: profile.id })
@@ -146,16 +146,16 @@ function createImporter({ home, state, changed, getSession, confirm, vault, favi
           log.error('profile import failed', { profile: profile.id, err: e?.stack })
           imported.warnings.push('This profile could not be imported completely. Any unfinished tab and space additions were not counted; retry this profile.')
         }
-        log.debug('import profile done', { profile: profile.id, spaces: imported.spaces, favorites: imported.favorites, pinned: imported.pinned, tabs: imported.tabs, passwords: imported.passwords, logins: imported.logins, warnings: imported.warnings.length })
+        log.debug('import profile done', { profile: profile.id, spaces: imported.spaces, favorites: imported.favorites, pinned: imported.pinned, tabs: imported.tabs, already: imported.already, passwords: imported.passwords, logins: imported.logins, warnings: imported.warnings.length })
         result.profiles.push(imported)
-        for (const key of ['spaces', 'favorites', 'pinned', 'tabs']) result[key] += imported[key]
-        result.spaceIds.push(...imported.spaceIds)
+        for (const key of ['spaces', 'favorites', 'pinned', 'tabs', 'already']) result[key] += imported[key]
+        for (const id of imported.spaceIds) if (!result.spaceIds.includes(id)) result.spaceIds.push(id)
         for (const category of ['passwords', 'logins']) {
           for (const key of ['imported', 'skipped', 'failed']) result[category][key] += imported[category][key]
         }
         result.warnings.push(...imported.warnings.map((warning) => `${profile.name}: ${warning}`))
       }
-      log.info('import end', { ms: Date.now() - t, profiles: result.profiles.length, spaces: result.spaces, favorites: result.favorites, pinned: result.pinned, tabs: result.tabs, passwords: result.passwords, logins: result.logins, warnings: result.warnings.length })
+      log.info('import end', { ms: Date.now() - t, profiles: result.profiles.length, spaces: result.spaces, favorites: result.favorites, pinned: result.pinned, tabs: result.tabs, already: result.already, passwords: result.passwords, logins: result.logins, warnings: result.warnings.length })
       return result
     } catch (e) {
       log.error('import failed', { ms: Date.now() - t, err: e?.stack })

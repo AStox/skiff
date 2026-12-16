@@ -1835,20 +1835,27 @@ function sweep(s, p, now) {
 }
 
 function importSetup(s, setup, now) {
-  const added = { spaces: 0, favorites: 0, pinned: 0, tabs: 0 }
+  const added = { spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 0 }
   const touched = new Set()
   const partition = setup.sessionPartition || 'persist:main'
   const profile = ensureProfile(s, partition)
-  const imported = (item, kind) => item.sourceId && s.tabs.some((t) => t.arcSourceId === item.sourceId && t.arcSourceKind === kind && t.sessionPartition === partition)
+  const imported = (item, kind) => item.sourceId && s.tabs.find((t) => t.arcSourceId === item.sourceId && t.arcSourceKind === kind && t.sessionPartition === partition)
   const add = (kind, item, fields, same) => {
-    if (imported(item, kind)) return false
     let url
-    try {
-      url = webUrl(item.url)
-    } catch {
+    let old = imported(item, kind)
+    if (!old) {
+      try {
+        url = webUrl(item.url)
+      } catch {
+        return false
+      }
+      old = s.tabs.find((t) => t.url === url && (t.sessionPartition || 'persist:main') === partition && same(t))
+    }
+    if (old) {
+      added.already++
+      touched.add(old.spaceId)
       return false
     }
-    if (s.tabs.some((t) => t.url === url && (t.sessionPartition || 'persist:main') === partition && same(t))) return false
     s.tabs.push({ id: newId('t'), url, title: item.title, favicon: '', sessionPartition: partition, profileId: profile.id, ...(item.sourceId && { arcSourceId: item.sourceId, arcSourceKind: kind }), favorite: false, lastActiveAt: now, createdAt: now, ...fields })
     added[kind]++
     touched.add(fields.spaceId)
@@ -1859,7 +1866,14 @@ function importSetup(s, setup, now) {
     const title = name(from.name)
     let space = s.spaces.find((x) => (x.arcSourceId && x.arcSourceId === from.sourceId || x.name === title) && (x.sessionPartition || 'persist:main') === partition)
     if (!space) {
-      if (from.pinned.length + from.tabs.length > 0 && from.pinned.every((t) => imported(t, 'pinned')) && from.tabs.every((t) => imported(t, 'tabs'))) continue
+      const olds = [...from.pinned.map((t) => imported(t, 'pinned')), ...from.tabs.map((t) => imported(t, 'tabs'))]
+      if (olds.length && olds.every(Boolean)) {
+        for (const old of olds) {
+          added.already++
+          touched.add(old.spaceId)
+        }
+        continue
+      }
       space = createSpace(s, from)
       space.sessionPartition = partition
       space.profileId = profile.id

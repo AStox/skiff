@@ -1735,7 +1735,7 @@ test('buckets: a new tab is in progress, an imported or loaded tab is active, fa
   S.setPinned(s, { id: later.id, pinned: true }, 0)
   assert.deepEqual([fav, later].map((t) => [bucket(s, t), t.status, t.doneAt]), [['favorites', undefined, undefined], ['later', undefined, undefined]])
   const counts = S.importSetup(s, { spaces: [{ name: 'Arc', pinned: [], tabs: [{ title: 'i', url: 'https://imported.example/' }], folders: [] }], favorites: [] }, 0)
-  assert.deepEqual(counts, { spaces: 1, favorites: 0, pinned: 0, tabs: 1, spaceIds: [s.spaces.find((x) => x.name === 'Arc').id] })
+  assert.deepEqual(counts, { spaces: 1, favorites: 0, pinned: 0, tabs: 1, already: 0, spaceIds: [s.spaces.find((x) => x.name === 'Arc').id] })
   assert.equal(S.bucketOf(s.tabs.find((t) => t.url === 'https://imported.example/')), 'active')
   const archived = S.createTab(s, { url: 'closed.example' }, 0)
   S.closeTab(s, { id: archived.id }, 1)
