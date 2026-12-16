@@ -216,7 +216,7 @@ function pick(kind, item) {
     }
     num('order')
   } else if (kind === 'folders') {
-    text('name', 80); ref('spaceId'); ref('parentId'); bool('collapsed'); num('order')
+    text('name', 80); ref('spaceId'); ref('parentId'); bool('collapsed'); bool('favorite'); num('order')
   } else if (kind === 'tabs') {
     const url = portableURL(item.url)
     if (!url) return null

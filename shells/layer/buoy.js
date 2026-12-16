@@ -25,6 +25,7 @@ let state = null
 let places = {}
 let placesMode = null
 let list = null
+let listFolder = null
 let open = false
 // The space the name was last shown for, and whether it shows now.
 let named = null
@@ -87,7 +88,8 @@ function renderPill() {
   if (vertical !== facing) turn(vertical)
   renderDock($('buoy-dock'), per ? [space] : state.spaces, `${space.name}|${note}|${update}|${dlKey}|${vertical}`)
   renderExtras(vertical)
-  for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(list === more.closest('.buoy-pill').dataset.key))
+  for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(!listFolder && list === more.closest('.buoy-pill').dataset.key))
+  for (const f of document.querySelectorAll('.buoy-folder')) f.setAttribute('aria-expanded', String(listFolder === f.dataset.folderId && list === f.closest('.buoy-pill').dataset.key))
   fit()
   checkTip()
 }
@@ -216,7 +218,8 @@ function renderDock(box, spaces, extra) {
     const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
     return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
   })
-  const key = JSON.stringify([items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
+  const key = JSON.stringify([[...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
@@ -243,6 +246,11 @@ function renderDock(box, spaces, extra) {
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
   const more = (n) => h('button', { id: box.id === 'buoy-dock' ? 'buoy-more' : null, class: 'buoy-tab bx-more', type: 'button', title: `${n} more tabs. Show the tab list`, 'aria-label': `${n} more tabs. Show the tab list`, 'aria-haspopup': 'dialog', onclick: () => { if (!press?.moved) buoyAction('tabs', { key: row.parentElement.dataset.key }) } }, `+${n}`)
+  const folderButton = (folder, from) => h('button', {
+    class: 'buoy-tab buoy-fav buoy-folder', type: 'button', 'data-folder-id': folder.id, 'aria-haspopup': 'dialog', 'aria-label': `${folder.name}, folder${segmented ? `, in ${from.name}` : ''}`,
+    onclick: () => { if (!press?.moved) buoyAction('folder', { id: folder.id, key: row.parentElement.dataset.key }) },
+    oncontextmenu: (event) => folderMenu(event, folder)
+  }, icon('folder'), h('span', { class: 'fname' }, folder.name))
   const segment = (space, inner) => {
     const seg = h('span', { class: 'buoy-seg', role: 'group', 'aria-label': space.name, 'data-space-id': space.id }, ...inner)
     seg.style.setProperty('--accent', space.color)
@@ -253,8 +261,9 @@ function renderDock(box, spaces, extra) {
     const parts = []
     for (const space of spaces) {
       const shown = items.filter((it) => it.space === space && !gone.has(it))
-      if (!shown.length) continue
-      const favs = shown.filter((it) => it.group === 0).map((it) => icons.get(it))
+      const mine = folders.get(space)
+      if (!shown.length && !mine.length) continue
+      const favs = [...shown.filter((it) => it.group === 0).map((it) => icons.get(it)), ...mine.map((f) => folderButton(f, space))]
       const tabs = shown.filter((it) => it.group === 1).map((it) => icons.get(it))
       const inner = [...favs, ...(favs.length && tabs.length ? [h('span', { class: 'buoy-sep', 'aria-hidden': 'true' })] : []), ...tabs]
       parts.push(...(segmented ? [segment(space, inner)] : inner))
@@ -881,6 +890,7 @@ addEventListener('blur', () => {
 
 skiff.on('buoy-state', (data) => {
   list = data?.list || null
+  listFolder = data?.folder || null
   renderPill()
 })
 skiff.on('buoy-notice', (data) => { if (data?.text) notice(String(data.text)) })

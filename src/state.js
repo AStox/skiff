@@ -475,6 +475,11 @@ function updateFolder(s, p) {
     if (typeof p.collapsed !== 'boolean') throw bad('collapsed must be true or false')
     next.collapsed = p.collapsed
   }
+  if (p.favorite !== undefined) {
+    if (typeof p.favorite !== 'boolean') throw bad('favorite must be true or false')
+    if (p.favorite) next.favorite = true
+    else delete value.favorite
+  }
   Object.assign(value, next)
   refreshFolderLabels(s)
   return value
@@ -746,7 +751,7 @@ function loadOrganization(s, raw) {
   }
   for (const f of Array.isArray(raw.folders) ? raw.folders : []) {
     if (!isObject(f) || typeof f.id !== 'string' || !f.id || typeof f.name !== 'string' || !f.name || !findSpace(s, f.spaceId) || s.folders.some((x) => x.id === f.id)) continue
-    s.folders.push({ id: f.id, name: f.name, spaceId: f.spaceId, parentId: typeof f.parentId === 'string' ? f.parentId : null, collapsed: f.collapsed === true, ...(Number.isFinite(f.order) && { order: f.order }), ...(f.arcSourceId && { arcSourceId: f.arcSourceId }) })
+    s.folders.push({ id: f.id, name: f.name, spaceId: f.spaceId, parentId: typeof f.parentId === 'string' ? f.parentId : null, collapsed: f.collapsed === true, ...(f.favorite === true && { favorite: true }), ...(Number.isFinite(f.order) && { order: f.order }), ...(f.arcSourceId && { arcSourceId: f.arcSourceId }) })
   }
   for (const f of s.folders) {
     const seen = new Set([f.id])

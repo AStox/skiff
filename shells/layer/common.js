@@ -251,6 +251,18 @@ function spaceSwiper(expose = false) {
 // The base page fills the desk window; every other view learns its size from the state.
 const deskSize = (state) => state?.deskSize || { width: innerWidth, height: innerHeight }
 const isPlain = (t) => !t.favorite && !t.pinned
+
+function folderPath(state, folder) {
+  const parts = [folder.name]
+  for (let parent = state.folders.find((f) => f.id === folder.parentId); parent; parent = state.folders.find((f) => f.id === parent.parentId)) parts.unshift(parent.name)
+  return parts.join(' / ')
+}
+const buoyFolders = (state, spaceId) => (state.folders || []).filter((f) => f.spaceId === spaceId && f.favorite)
+// The folder and its subfolders depth first, each with its pinned tabs.
+function folderGroups(state, folder, depth = 0) {
+  const tabs = state.tabs.filter((t) => t.pinned && !t.favorite && t.folderId === folder.id)
+  return [{ folder, depth, tabs }, ...state.folders.filter((f) => f.parentId === folder.id).flatMap((f) => folderGroups(state, f, depth + 1))]
+}
 // The space's tabs in the core's order: favorites, pinned, then the ordinary tabs in trail order.
 function visibleTabs(state, spaceId) {
   const tabs = state.tabs.filter((t) => t.spaceId === spaceId)

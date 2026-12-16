@@ -10,6 +10,8 @@ let state = null
 let drawn = ''
 // The pill the list opened from.
 let listFrom = 'shared'
+// The folder the list shows instead of the open tabs.
+let listFolder = null
 
 // The base page closes it, since hiding a floating overlay ends this page before it could say so.
 const close = () => {
@@ -18,9 +20,9 @@ const close = () => {
   buoyAction('list-close')
 }
 
-function row(tab, current) {
+function row(tab, current, dim = true) {
   const children = state.tabs.some((t) => t.parentId === tab.id)
-  const item = h('li', { class: `row${current ? ' current' : ''}${isShown(state, tab) ? '' : ' hidden-win'}`, 'data-tab-id': tab.id },
+  const item = h('li', { class: `row${current ? ' current' : ''}${!dim || isShown(state, tab) ? '' : ' hidden-win'}`, 'data-tab-id': tab.id },
     h('button', { class: 'row-main', type: 'button', title: tab.url, 'aria-current': current ? 'true' : null, onclick: () => pick(tab) },
       favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), speaker(tab), agentBadge(tab), agentDot(tab)),
     children && h('button', { id: `trail-toggle-${tab.id}`, class: 'skiff-trail', type: 'button', 'aria-expanded': String(!tab.trailCollapsed), 'aria-label': `${tab.trailCollapsed ? 'Expand' : 'Collapse'} trail for ${tab.title || tab.url}`, onclick: () => skiff.call('tabs.setTrailCollapsed', { id: tab.id, collapsed: !tab.trailCollapsed }).catch((error) => rows.prepend(h('li', { role: 'alert', class: 'empty' }, error.message))) }))
@@ -30,10 +32,35 @@ function row(tab, current) {
   return item
 }
 
+function renderFolder(folder, active) {
+  const groups = folderGroups(state, folder)
+  const total = groups.reduce((n, g) => n + g.tabs.length, 0)
+  const key = JSON.stringify(['folder', folder.id, groups.map(({ folder: f, depth, tabs }) => [f.id, f.name, depth, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState])]), active])
+  card.setAttribute('aria-label', folder.name)
+  rows.setAttribute('aria-label', folder.name)
+  if (key === drawn) return
+  drawn = key
+  const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
+  const items = [
+    h('li', { class: 'folder-head' }, icon('folder'), h('span', { class: 'label' }, folder.name), h('span', { class: 'count' }, String(total))),
+    ...groups.flatMap(({ folder: f, depth, tabs }) => [...(depth ? [h('li', { class: 'desk-head' }, f.name)] : []), ...tabs.map((t) => row(t, t.id === active, false))])
+  ]
+  rows.replaceChildren(...(total ? items : [...items, h('li', { class: 'empty' }, 'No tabs in this folder')]))
+  if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true })
+}
+
 function render() {
   if (!state) return
   paintSpace(state)
   const active = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
+  if (listFolder) {
+    const folder = state.folders?.find((f) => f.id === listFolder)
+    if (!folder) return close()
+    renderFolder(folder, active)
+    return fit()
+  }
+  card.setAttribute('aria-label', 'Active tabs')
+  rows.setAttribute('aria-label', 'Active tabs')
   // List collapse never changes the desk's independent live windows.
   const listed = (tab) => {
     if (tab.userPeek) return false
@@ -109,6 +136,9 @@ skiff.on('tablist-open', (data) => {
   if (!data?.forwarded) return
   overlayOpen = true
   listFrom = data.key || 'shared'
+  const folder = data.folder || null
+  if (folder !== listFolder) card.style.height = ''
+  listFolder = folder
   fitted = ''
   render()
   grow(card)

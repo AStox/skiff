@@ -9,10 +9,11 @@ let state = null
 let exposed = false
 // The tab list floats in its own overlay, 'tabs', above other apps; the count in the Buoy toggles it. Set to the key of the pill it opened from.
 let list = null
+let listFolder = null
 
 const call = (method, params) => skiff.call(method, params).catch(() => {})
 const quietly = (name, data) => call('ui.emit', { name, data, focus: false })
-const tellBuoy = () => quietly('buoy-state', { list })
+const tellBuoy = () => quietly('buoy-state', { list, folder: listFolder })
 const notice = (text) => quietly('buoy-notice', { text })
 // Ends the foreground set, so every window of the space is on the desk again.
 const everyWindow = () => { if (state?.deskOnly) call('ui.setDesk', { only: null }) }
@@ -41,12 +42,13 @@ function showBuoy() {
 }
 
 // Opened as tall as the room beside the Buoy, letting every click through until the list trims itself and takes its own.
-function openList(key = 'shared') {
+function openList(key = 'shared', folder = null) {
   if (!state) return
   list = key
+  listFolder = folder
   tellBuoy()
   call('ui.showOverlay', { name: 'tabs', file: 'tablist.html', bounds: anchor(state, TABLIST_WIDTH, Infinity, key).bounds, hit: [], float: true, focus: false })
-    .then(() => quietly('tablist-open', { forwarded: true, key }))
+    .then(() => quietly('tablist-open', { forwarded: true, key, folder }))
 }
 const closeList = () => (list ? closeOverlay('tabs') : null)
 
@@ -67,6 +69,7 @@ skiff.on('overlay-closed', (data) => {
   if (data?.name === 'expose') return void (exposed = false)
   if (data?.name !== 'tabs' || !list) return
   list = null
+  listFolder = null
   tellBuoy()
 })
 // Exposé covers the whole window and closes itself; while it is open it also takes this event as a close. It shows every window, so a foreground set ends first.
@@ -103,7 +106,8 @@ skiff.on('desk-activated', () => {
   closeList()
 })
 skiff.on('buoy', (data) => {
-  if (data?.action === 'tabs') return list === (data.key || 'shared') ? closeList() : openList(data.key || 'shared')
+  if (data?.action === 'tabs') return list === (data.key || 'shared') && !listFolder ? closeList() : openList(data.key || 'shared')
+  if (data?.action === 'folder') return list && listFolder === data.id ? closeList() : openList(data.key || 'shared', data.id)
   if (data?.action === 'pick') return pickTab(data.id)
   if (data?.action === 'list-close') return closeList()
   // Any other press on the Buoy, or the card opening, is a click outside the tab list.

@@ -3,7 +3,7 @@
 const SWATCHES = ['#4f6bed', '#7c5ce0', '#d6336c', '#c2700e', '#2f9e5b', '#5f6b7a']
 const relative = new Intl.RelativeTimeFormat(undefined, { style: 'narrow' })
 
-const ui = { archive: false, downloads: false, settings: false, page: 'space', expanded: '', renaming: false, filter: 'all', downloadFilter: 'all', downloadItems: [], downloadRequest: 0, downloadSpaceId: '', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
+const ui = { archive: false, downloads: false, settings: false, page: 'space', expanded: '', folder: '', renaming: false, filter: 'all', downloadFilter: 'all', downloadItems: [], downloadRequest: 0, downloadSpaceId: '', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
 const drawn = {}
 const importDialog = $('arc-import')
 let importer = null
@@ -159,8 +159,15 @@ function trail(plain) {
   return [...depths]
 }
 
+// The state's folder behind a folder head: the component's heads carry its id, the stock list only its path.
+const headFolder = (el) => state.folders.find((f) => f.id === el.dataset.folderId) || state.folders.find((f) => f.spaceId === state.activeSpaceId && folderPath(state, f) === el.dataset.folderHead)
+
 function folderRow(space, folder, open, count, toggle = () => call('folders.setCollapsed', { spaceId: space.id, folder, collapsed: open })) {
-  return h('li', { class: 'row', 'data-folder-head': folder },
+  return h('li', {
+    class: 'row', 'data-folder-head': folder, draggable: 'true',
+    ondragstart: (event) => { const f = headFolder(event.currentTarget); if (f) startDrag(event, 'folder', f.id); else event.preventDefault() },
+    oncontextmenu: (event) => { const f = headFolder(event.currentTarget); if (f) folderMenu(event, f) }
+  },
     h('button', { class: 'row-main', title: folder, 'aria-expanded': String(open), onclick: toggle },
       icon('folder'), h('span', { class: 'label' }, folder), !open && h('span', { class: 'when' }, String(count)), h('span', { class: 'chevron' }, icon('chevron-down'))))
 }
@@ -193,7 +200,7 @@ function pinnedRows(space, pinned, row) {
 
 const chipRow = (counts) => [...CHIPS.map(([key, label]) => [key, label]), ['all', 'All']].map(([key, label]) => h('button', {
   class: `chip${key === 'all' ? ' all' : ''}`, type: 'button', 'data-filter': key, 'aria-pressed': String(ui.filter === key),
-  onclick: () => { ui.filter = key; renderPanel() }
+  onclick: () => { ui.filter = key; ui.folder = ''; renderPanel() }
 }, key !== 'all' && statusMark(key), label, h('span', { class: 'n' }, String(counts[key]))))
 
 function groupHead(space, count) {
@@ -239,6 +246,19 @@ async function favoriteMenu(event, tab) {
   if (pick !== 'remove') return
   await call('tabs.setFavorite', { id: tab.id, favorite: false })
   if (!open) call('tabs.close', { id: tab.id })
+}
+
+async function folderMenu(event, folder) {
+  event.preventDefault()
+  const pick = await skiff.call('ui.menu', { items: [{ id: 'buoy', label: folder.favorite ? 'Remove from Buoy' : 'Show on Buoy' }] }).catch(() => null)
+  if (pick === 'buoy') call('folders.update', { id: folder.id, favorite: !folder.favorite })
+}
+
+function folderTile(folder) {
+  const current = ui.folder === folder.id
+  return h('div', { class: `tile folder-tile${current ? ' current' : ''}`, 'data-folder-id': folder.id, oncontextmenu: (event) => folderMenu(event, folder) },
+    h('button', { class: 'tile-main', type: 'button', title: folder.name, 'aria-pressed': String(current), onclick: () => { ui.folder = current ? '' : folder.id; renderPanel() } },
+      icon('folder'), h('span', { class: 'fname' }, folder.name)))
 }
 
 async function tabMenu(event, tab) {
@@ -1324,9 +1344,9 @@ function endDrag() {
   setTimeout(() => { suppressClick = '' })
   document.querySelector('.dragging')?.classList.remove('dragging')
   clearDropMarker()
-  const tabDrag = drag.kind === 'tab'
+  const spaceDrag = drag.kind === 'space'
   drag = null
-  if (tabDrag) unfreeze(true)
+  if (!spaceDrag) unfreeze(true)
 }
 
 function startDrag(event, kind, id) {
@@ -1618,6 +1638,8 @@ function renderPanel() {
   const windows = deskWindows(state).length
   const tabs = state.tabs.filter((t) => !t.favorite && t.spaceId === space.id)
   const favorites = state.tabs.filter((t) => t.favorite && t.spaceId === space.id)
+  const buoyFs = buoyFolders(state, space.id)
+  if (ui.folder && !buoyFs.some((f) => f.id === ui.folder)) ui.folder = ''
 
   renderBackground(space, innerWidth)
   $('back').disabled = !tab?.canGoBack
@@ -1639,10 +1661,10 @@ function renderPanel() {
   $('panel').hidden = !ui.settings
   $('list').hidden = ui.settings
   $('list').setAttribute('aria-label', ui.downloads ? 'Downloads' : ui.archive ? 'Archived tabs' : 'Tabs')
-  if (!holds) $('favorites').hidden = !favorites.length || ui.settings || ui.archive || ui.downloads
-  $('favorites').classList.toggle('spread', favorites.length >= 5)
+  if (!holds) $('favorites').hidden = !(favorites.length || buoyFs.length) || ui.settings || ui.archive || ui.downloads
+  $('favorites').classList.toggle('spread', favorites.length >= 5 && !buoyFs.length)
 
-  if (!holds) section('favorites', [favorites, tab?.id], () => favorites.map((t) => favoriteTile(t, t.id === tab?.id)))
+  if (!holds) section('favorites', [favorites, tab?.id, buoyFs.map((f) => [f.id, f.name]), ui.folder], () => [favorites.map((t) => favoriteTile(t, t.id === tab?.id)), buoyFs.map(folderTile)])
   const plain = state.tabs.filter((t) => !t.favorite && !t.pinned && t.spaceId === space.id).length
   // The title row is for Archive, Downloads, a rename and Incognito's close button; an ordinary space's name is on the Buoy, and the settings chips say where Settings is.
   $('space-head').hidden = ui.settings || !(ui.archive || ui.downloads || ui.renaming || space.incognito)
@@ -1651,7 +1673,7 @@ function renderPanel() {
   $('chips').hidden = ui.archive || (ui.downloads && !ui.downloadItems.length)
   $('chips').setAttribute('aria-label', ui.settings ? 'Settings pages' : ui.downloads ? 'Filter downloads' : 'Filter tabs')
   if (!holds) section('chips', ui.settings ? ['settings', ui.page, space.incognito] : ui.downloads ? ['downloads', ui.downloadFilter, ui.downloadItems.map((d) => [d.state, d.awaitingSave])] : counts, () => (ui.settings ? settingsChips(space.incognito) : ui.downloads ? downloadChips() : chipRow(counts)))
-  if (!ui.settings && !ui.downloads) for (const chip of $('chips').children) chip.setAttribute('aria-pressed', String(chip.dataset.filter === ui.filter))
+  if (!ui.settings && !ui.downloads) for (const chip of $('chips').children) chip.setAttribute('aria-pressed', String(!ui.folder && chip.dataset.filter === ui.filter))
   section('dots', state.spaces.map((s) => [s.id, s.name, s.color, s.incognito]), () => state.spaces.map((s) => spaceDot(s, s.id === space.id)))
   if (drawn.activeSpaceId !== space.id) {
     const from = state.spaces.findIndex((s) => s.id === drawn.activeSpaceId)
@@ -1672,12 +1694,25 @@ function renderPanel() {
   if (!holds) {
     let was
     const others = ui.archive || ui.downloads ? [] : otherGroups(space)
-    const rebuilt = section('list', ui.downloads ? ['downloads', ui.downloadItems, ui.downloadFilter, state.settings.downloadAskWhere] : ui.archive ? [state.archive] : [tabs, others, ui.filter, state.spaces.map((s) => [s.name, s.color]), tab?.id, state.collapsed, state.deskSize], () => {
+    const rebuilt = section('list', ui.downloads ? ['downloads', ui.downloadItems, ui.downloadFilter, state.settings.downloadAskWhere] : ui.archive ? [state.archive] : [tabs, others, ui.filter, state.spaces.map((s) => [s.name, s.color]), tab?.id, state.collapsed, state.deskSize, ui.folder, ui.folder && state.folders], () => {
       was = tops()
       const row = (t, depth) => tabRow(t, t.id === tab?.id, depth)
       const flat = (g) => [g.top.map((t) => otherRow(t)), SECTIONS.filter(([bucket]) => bucket !== 'later').map(([bucket]) => trail(g.plain.filter((t) => t.bucket === bucket)).map(([t, depth]) => otherRow(t, depth)))]
       if (ui.downloads) return downloadRows()
       if (ui.archive) return archiveRows()
+      const shownFolder = ui.folder && state.folders.find((f) => f.id === ui.folder)
+      if (shownFolder) {
+        const groups = folderGroups(state, shownFolder)
+        const total = groups.reduce((n, g) => n + g.tabs.length, 0)
+        const plainRow = (t) => { const r = row(t); r.classList.remove('nested'); return r }
+        return [
+          h('li', { class: 'list-head space folder-view', 'data-static': true }, icon('folder'), h('span', { class: 'label' }, shownFolder.name), h('span', { class: 'count' }, String(total)),
+            h('button', { id: 'folder-all', class: 'text-btn', type: 'button', onclick: () => { ui.folder = ''; renderPanel() } }, 'All tabs')),
+          groups.map(({ folder, depth, tabs: inside }) => [depth ? h('li', { class: 'list-head', 'data-static': true }, h('span', { class: 'label' }, folder.name)) : null, inside.map(plainRow)]),
+          !total && h('li', { class: 'hint', 'data-static': true }, 'No tabs in this folder'),
+          h('li', { class: 'row quiet', 'data-new-tab': true }, h('button', { id: 'new-tab', class: 'row-main', onclick: () => bar.focus() }, icon('plus'), h('span', { class: 'label' }, 'New tab')))
+        ]
+      }
       const all = ui.filter === 'all'
       const statuses = ui.filter === 'later' ? [] : statusRows(tabs.filter((t) => !t.pinned), row, all ? null : ui.filter)
       const pins = all || ui.filter === 'later' ? pinnedRows(space, tabs.filter((t) => t.pinned), row) : []
@@ -1793,7 +1828,7 @@ $('confirm-accept').addEventListener('click', async () => {
 function resetPanel() {
   if (importer || confirmation) return
   if (drag) endDrag()
-  Object.assign(ui, { archive: false, downloads: false, settings: false, renaming: false, filter: 'all', downloadFilter: 'all', imported: '' })
+  Object.assign(ui, { archive: false, downloads: false, settings: false, renaming: false, folder: '', filter: 'all', downloadFilter: 'all', imported: '' })
   $('shell-error').hidden = true
   renderPanel()
 }
@@ -1804,6 +1839,10 @@ document.addEventListener('keydown', (event) => {
   else if (confirmation) {
     event.preventDefault()
     if (!$('confirm-accept').disabled) closeConfirmation()
+  } else if (ui.folder && !importer) {
+    event.preventDefault()
+    ui.folder = ''
+    renderPanel()
   } else if (!importer) closeCard()
 })
 document.addEventListener('dragend', (event) => {
@@ -1812,6 +1851,16 @@ document.addEventListener('dragend', (event) => {
 })
 // Chromium reports a drop target change with dragenter alone, so both events must accept the drop.
 function tabDragOver(event) {
+  if (drag?.kind === 'folder') {
+    clearDropMarker()
+    if (!event.target.closest?.('#favorites')) return
+    $('favorites').classList.add('drop-target')
+    $('drag-caption').textContent = 'Show on Buoy'
+    $('drag-caption').hidden = false
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    return
+  }
   if (drag?.kind !== 'tab') return
   // Drop areas push the sidebar down under a still pointer; wait for real movement before previewing.
   if (drag.shifted === true) drag.shifted = { x: event.clientX, y: event.clientY }
@@ -1827,6 +1876,10 @@ function tabDragOver(event) {
 document.addEventListener('dragenter', tabDragOver)
 document.addEventListener('dragover', tabDragOver)
 document.addEventListener('drop', (event) => {
+  if (drag?.kind === 'folder' && event.target.closest?.('#favorites')) {
+    event.preventDefault()
+    call('folders.update', { id: drag.id, favorite: true })
+  }
   const tab = drag?.kind === 'tab' && drag.target && state.tabs.find((item) => item.id === drag.id)
   if (tab) {
     event.preventDefault()

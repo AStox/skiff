@@ -2433,7 +2433,7 @@ function command(name, description, properties, required, run) {
 const ids = { id: string }, space = { spaceId: string }
 for (const [name, fn, fields, required] of [
   ['folders.create', S.createFolder, { name: string, ...space, parentId: { type: ['string', 'null'] } }, ['name']],
-  ['folders.update', S.updateFolder, { ...ids, name: string, collapsed: boolean }, ['id']],
+  ['folders.update', S.updateFolder, { ...ids, name: string, collapsed: boolean, favorite: boolean }, ['id']],
   ['folders.move', S.moveFolder, { ...ids, ...space, parentId: { type: ['string', 'null'] }, index: { type: 'integer' } }, ['id']],
   ['folders.remove', S.removeFolder, ids, ['id']],
   ['tabs.setTrailCollapsed', S.setTrailCollapsed, { ...ids, collapsed: boolean }, ['collapsed']],

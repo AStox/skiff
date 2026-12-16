@@ -1405,6 +1405,19 @@ test('nested folder moves carry descendants and tabs without changing sessions; 
   assert.deepEqual(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).folders, [empty])
 })
 
+test('a folder can be put on the Buoy and taken off, and the flag survives a save', () => {
+  const s = S.load()
+  const folder = S.createFolder(s, { name: 'Docs' })
+  S.updateFolder(s, { id: folder.id, favorite: true })
+  assert.equal(folder.favorite, true)
+  assert.throws(() => S.updateFolder(s, { id: folder.id, favorite: 'yes' }), { code: 'bad_params' })
+  assert.equal(folder.favorite, true)
+  assert.equal(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).folders[0].favorite, true)
+  S.updateFolder(s, { id: folder.id, favorite: false })
+  assert.equal('favorite' in folder, false)
+  assert.equal('favorite' in S.load(JSON.parse(JSON.stringify(S.persistable(s)))).folders[0], false)
+})
+
 test('folder and trail boundaries reject private crossovers and repair malformed saved cycles', () => {
   const s = S.load({
     spaces: [{ id: 'home', name: 'Home' }],

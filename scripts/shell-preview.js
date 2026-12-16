@@ -82,7 +82,7 @@ const DESK_TABS = [
 // Page rects at 1440 by 900, scaled to the window: three overlapping windows in Work, two in Personal. [x, y, width, height, z]
 const DESK_LAYOUT = { linear: [90, 100, 700, 480, 2], github: [360, 200, 780, 520, 3], electron: [800, 130, 560, 400, 1], nytimes: [60, 60, 640, 760, 2], maps: [720, 60, 680, 520, 1] }
 // The rest of each space: favorites and pinned tabs, and ordinary tabs whose windows are hidden. Notion plays sound.
-const DESK_ROLES = { calendar: { favorite: true }, gmail: { favorite: true }, figma: { pinned: true, folder: 'Design' }, notion: { pinned: true, protections: { audible: true } }, airbnb: { favorite: true }, linear: { status: 'unread' }, hn: { status: 'progress', loading: true }, youtube: { status: 'done', doneAt: ago(60 * 19) }, wikipedia: { status: 'done', doneAt: ago(60 * 3) } }
+const DESK_ROLES = { calendar: { favorite: true }, gmail: { favorite: true }, figma: { pinned: true, folder: 'Design', folderId: 'f-design' }, notion: { pinned: true, protections: { audible: true } }, airbnb: { favorite: true }, linear: { status: 'unread' }, hn: { status: 'progress', loading: true }, youtube: { status: 'done', doneAt: ago(60 * 19) }, wikipedia: { status: 'done', doneAt: ago(60 * 3) } }
 // Tabs whose pages are loaded; the other favorites and pinned tabs have never been opened.
 const LOADED = new Set([...Object.keys(DESK_LAYOUT), 'gmail', 'notion', 'figma'])
 // Agent threads are tabs of skiff://chat/ with the sparkle icon, in the buckets their turns put them in.
@@ -114,6 +114,7 @@ function deskState([W, H]) {
   const gone = (id, url, title, minutes) => ({ id, spaceId: 'work', url, title, favicon: '', sessionPartition: 'persist:main', archivedAt: ago(minutes) })
   return {
     spaces: [{ id: 'work', name: 'Work', color: '#4f6bed' }, { id: 'personal', name: 'Personal', color: '#2f6b4f' }],
+    folders: [{ id: 'f-design', name: 'Design', spaceId: 'work', parentId: null, collapsed: false, favorite: true }],
     activeSpaceId: 'work', tabs: withAgents([...tabs, ...DESK_THREADS]).map((t) => ({ ...t, bucket: S.bucketOf(t) })), activeTabBySpace: { work: 'github', personal: 'nytimes' }, collapsed: {}, agentTabs: [], peek: null,
     archive: [gone('a1', 'https://linear.app/skiff/issue/SKF-80', 'SKF-80 Buoy notices', 300), gone('a2', 'https://github.com/skiff/skiff/pull/38', 'skiff#38 Buoy pill', 2900)],
     settings: { autoArchiveHour: 5, searchUrl: 'https://www.google.com/search?q=%s', shortcuts: {}, ai: { agents: [{ name: 'omp', command: 'omp acp' }, { name: 'Claude', command: 'npx -y @agentclientprotocol/claude-agent-acp' }], agent: 'omp', model: '', effort: '' } },
