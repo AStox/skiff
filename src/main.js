@@ -2021,13 +2021,16 @@ def('tabs.reroute', '{id}', "Close a tab opened from the command bar (its intent
   return call('tabs.close', { id: tab.id }, context)
 })
 function closeTabNow(p) {
+  const spaceId = S.getTab(state, p.id).spaceId
   const result = S.closeTab(state, p, Date.now())
   if (result.archived || result.closed) tabChat.delete(result.archived || result.closed)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
-  changed()
+  // Incognito ends with its last tab, as a private window does.
+  if (result.closed && S.isIncognito(state, spaceId) && !state.tabs.some((t) => t.spaceId === spaceId)) removeSpace({ id: spaceId }).catch(console.error)
+  else changed()
   return result
 }
-def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and pinned tabs are unloaded and kept; incognito tabs are dropped. An archived agent tab restores as a plain tab', closeTabNow)
+def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and pinned tabs are unloaded and kept; incognito tabs are dropped, and the last one closes incognito. An archived agent tab restores as a plain tab', closeTabNow)
 def('tabs.activate', '{id}', 'Show a tab, switching to its space; a tab on another macOS desktop moves to the current one; a finished agent tab counts as seen once shown', mutate(S.activateTab))
 def('tabs.read', '{id?}', "A tab's page as {title, url, selection, text}", (p, context) => {
   const tab = S.getTab(state, p.id)
