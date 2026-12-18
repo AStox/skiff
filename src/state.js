@@ -1191,7 +1191,7 @@ function agentAnswer(s, p, now) {
   const { agent, thread } = tab.agentRequest
   delete tab.agentRequest
   if (p.allow) handToAgent(s, { id: tab.id, agent, ...(thread && { thread }) }, now)
-  return { tab, agent, allowed: p.allow }
+  return { tab, agent, ...(thread && { thread }), allowed: p.allow }
 }
 
 function agentControl(s, p, now, control) {

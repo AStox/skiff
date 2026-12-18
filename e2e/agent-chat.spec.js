@@ -228,6 +228,31 @@ test('picking an element hands the page to the user until they click, and attach
   await expect(frame.locator('.tile-att')).toHaveCount(0)
 })
 
+test('Allow and Deny on a request for a tab each send the agent\'s bb thread one message', async ({ skiff }) => {
+  const bb = fakeBb(skiff)
+  const user = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent-form' })
+  const answer = async (allow) => {
+    const pending = skiff.http('agent.requestTab', { id: user.id, agent: 'Claude', thread: THREAD })
+    await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === user.id).agentRequest).toEqual({ agent: 'Claude', thread: THREAD })
+    await skiff.rpc('agent.answerTab', { id: user.id, allow })
+    expect((await pending).result).toMatchObject({ allowed: allow })
+  }
+  await answer(false)
+  await expect.poll(() => bb.tells().length).toBe(1)
+  expect(bb.tells()[0].input).toMatch(/^The user denied your request to use tab .* \(t\w+\) in Skiff\. Leave that tab alone\.$/)
+  await answer(true)
+  await expect.poll(() => bb.tells().length).toBe(2)
+  expect(bb.tells()[1].input).toMatch(/^The user allowed you to use tab .* \(t\w+\) in Skiff\. It is yours to use now: carry on with your task\.$/)
+  // A request that named no thread has nowhere to send the answer.
+  await skiff.rpc('agent.finish', { tabId: user.id, agent: 'Claude' })
+  const plain = skiff.http('agent.requestTab', { id: user.id, agent: 'omp' })
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === user.id).agentRequest).toEqual({ agent: 'omp' })
+  await skiff.rpc('agent.answerTab', { id: user.id, allow: true })
+  expect((await plain).result).toMatchObject({ allowed: true })
+  await skiff.shell.waitForTimeout(500)
+  expect(bb.tells().length).toBe(2)
+})
+
 test('a tab whose agent named no thread keeps the thick frame and rail, with nothing to open', async ({ skiff }) => {
   const url = skiff.origin + '/agent-form'
   const tab = await skiff.rpc('tabs.create', { url, agent: 'omp' })

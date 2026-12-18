@@ -2698,9 +2698,11 @@ command('agent.requestTab', 'An agent asks to use a tab it did not open: the tab
     }, { once: true })
   })
 })
-command('agent.answerTab', 'The user answers an agent\'s request for a tab: allow hands it over, deny drops the request', { id: string, allow: boolean }, ['id', 'allow'], (p) => {
-  const { agent, allowed } = mutate(S.agentAnswer)(p)
+command('agent.answerTab', 'The user answers an agent\'s request for a tab: allow hands it over, deny drops the request. An agent that named its bb thread (agent.requestTab {thread}) gets a message there with the answer, which starts its next turn', { id: string, allow: boolean }, ['id', 'allow'], (p) => {
+  const { tab, agent, thread, allowed } = mutate(S.agentAnswer)(p)
   answerRequest(p.id)
+  // The agent's call may have stopped waiting long ago, and nothing here can tell.
+  if (thread) conversations.send(thread, { text: allowed ? `The user allowed you to use tab ${tabLabel(tab)} in Skiff. It is yours to use now: carry on with your task.` : `The user denied your request to use tab ${tabLabel(tab)} in Skiff. Leave that tab alone.` }).catch((e) => logger.warn('tab answer message failed', { tab: tab.id, err: e.message }))
   return { agent, allowed }
 })
 command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive it with the browser tools (it starts idle, and the tab is locked for the user until they take it over). Replaces the agent that had it', { id: string, agent: agentProp }, ['id', 'agent'], (p) => {

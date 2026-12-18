@@ -91,7 +91,7 @@ skiff agent.requestTab '{"tabId":"<id>","agent":"<you>"}'   # waits for the user
 # inside bb, add "thread":"$BB_THREAD_ID" here too
 ```
 
-The user sees Allow and Deny on that tab. Wait for the answer; never skip it. If it is `allowed: false`, or the call fails, leave the tab alone.
+The user sees Allow and Deny on that tab. Wait for the answer; never skip it. If it is `allowed: false`, or the call fails, leave the tab alone. If your call stops waiting before they answer (a timeout), do not ask again or poll: when you passed `thread`, Skiff sends your bb thread a message with their Allow or Deny, which starts your next turn, so tell the user the request is waiting and end your turn.
 
 ## Rules
 
