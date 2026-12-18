@@ -13,10 +13,10 @@ const children = (skiff) => skiff.onDesk((win) => win.contentView.children.map((
 }))
 const views = async (skiff) => (await children(skiff)).filter((c) => c.kind === 'page').map(({ name, ...bounds }) => ({ path: name, ...bounds }))
 const byPath = async (skiff) => Object.fromEntries((await views(skiff)).map(({ path, x, y, width, height }) => [path, { x, y, width, height }]))
-// The whole desk, below the frame top.
+// The desk inside its 2px edge, below the frame top.
 const areaOf = async (skiff) => {
   const { deskSize, deskTop } = await skiff.state()
-  return { x: 0, y: deskTop, width: Math.round(deskSize.width), height: Math.round(deskSize.height) - deskTop, top: deskTop }
+  return { x: 2, y: 2 + deskTop, width: Math.round(deskSize.width - 4), height: Math.round(deskSize.height - 4) - deskTop, top: deskTop }
 }
 const frameOf = (skiff, id) => skiff.app.context().pages().find((p) => p.url().endsWith(`/frame.html?tab=${id}`))
 const rectOf = (t) => ({ x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height })
@@ -79,6 +79,12 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   const area = await areaOf(skiff)
   const whole = { x: area.x, y: area.y, width: area.width, height: area.height }
   await expect.poll(() => byPath(skiff)).toEqual({ '/one': whole })
+  // The base page under the pages paints the 2px edge in the active space's colour while a window is shown in Full.
+  const base = skiff.app.context().pages().find((p) => p.url().endsWith('/index.html'))
+  const st = await skiff.state()
+  const [r, g, bl] = st.spaces.find((sp) => sp.id === st.activeSpaceId).color.match(/[0-9a-f]{2}/gi).map((h) => parseInt(h, 16))
+  await expect(base.locator('html.layer.edged')).toHaveCount(1)
+  expect(await base.evaluate(() => getComputedStyle(document.body, '::after').boxShadow)).toContain(`rgb(${r}, ${g}, ${bl})`)
   const tabOf = async (path) => (await skiff.state()).tabs.find((t) => t.url.endsWith(path))
   const rightOf = (a, b) => b.x === a.x + a.width + 1 && b.y === a.y && b.height === a.height
   const below = (a, b) => b.x === a.x && b.width === a.width && b.y === a.y + a.height + area.top + 1
@@ -151,6 +157,8 @@ test('in the full layout a tab opened from a page splits that page, a tab made a
   await skiff.rpc('tabs.close', { id: child.id })
   await expect.poll(async () => (await byPath(skiff))['/one']).toEqual(whole)
   await expect.poll(() => frameOf(skiff, one.id).evaluate(() => document.documentElement.classList.contains('tiled'))).toBe(false)
+  await skiff.rpc('settings.set', { tabLayout: 'free' })
+  await expect(base.locator('html.layer.edged')).toHaveCount(0)
 })
 
 test('in the full layout a page keeps its half as it opens more tabs, they share the other half, and one moved to another space stays where it was', async ({ skiff }) => {

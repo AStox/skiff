@@ -3,7 +3,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const S = require('../src/state')
 
-// A 1000x800 desk with a 30px frame top, so an arranged window fills x 0 to 1000 and y 30 to 800.
+// A 1000x800 desk with a 30px frame top, so an arranged window fills x 2 to 998 and y 32 to 798 (EDGE is 2).
 const desk = (n, size = { width: 1000, height: 800 }) => {
   const s = Object.assign(S.load(), { deskSize: size, deskTop: 30 })
   const tabs = Array.from({ length: n }, (_, i) => S.createTab(s, { url: `https://t${i}.example/` }, 1))
@@ -18,9 +18,9 @@ const meets = (a, b) => a[0] < b[0] + b[2] && b[0] < a[0] + a[2] && a[1] < b[1] 
 const apart = (list) => list.every((a, i) => list.every((b, j) => i === j || !meets(a, b)))
 const order = (s) => S.shownTabs(s).map((t) => t.id)
 
-const FILL = [0, 30, 1000, 770]
+const FILL = [2, 32, 996, 766]
 
-test('unrelated windows each take the whole area, like browser tabs', () => {
+test('unrelated windows each take the whole area inside the 2px edge, like browser tabs', () => {
   const { s, tabs } = desk(3)
   assert.deepEqual(rects(s, tabs), [FILL, FILL, FILL])
   assert.ok(Object.values(S.arrange(s, 'full')).every((r) => !r.tiled))
@@ -29,14 +29,14 @@ test('unrelated windows each take the whole area, like browser tabs', () => {
 test('a child splits its parent: the parent keeps the left half on a wide desk', () => {
   const { s, tabs: [a] } = desk(1)
   const b = open(s, a)
-  assert.deepEqual(rects(s, [a, b]), [[0, 30, 499, 770], [500, 30, 500, 770]])
+  assert.deepEqual(rects(s, [a, b]), [[2, 32, 497, 766], [500, 32, 498, 766]])
   assert.ok(S.arrange(s, 'full')[a.id].tiled && S.arrange(s, 'full')[b.id].tiled)
 })
 
 test('on a tall desk the parent keeps the top half', () => {
   const { s, tabs: [a] } = desk(1, { width: 500, height: 900 })
   const b = open(s, a)
-  assert.deepEqual(rects(s, [a, b]), [[0, 30, 500, 419], [0, 480, 500, 420]])
+  assert.deepEqual(rects(s, [a, b]), [[2, 32, 496, 417], [2, 480, 496, 418]])
 })
 
 test('a child opened from a child splits that child, and the split goes across the longer side again', () => {
@@ -44,22 +44,22 @@ test('a child opened from a child splits that child, and the split goes across t
   const b = open(s, a)
   const c = open(s, b)
   const [ra, rb, rc] = rects(s, [a, b, c])
-  assert.deepEqual(ra, [0, 30, 499, 770])
-  assert.deepEqual(rb, [500, 30, 500, 369])
-  assert.deepEqual(rc, [500, 430, 500, 370])
+  assert.deepEqual(ra, [2, 32, 497, 766])
+  assert.deepEqual(rb, [500, 32, 498, 367])
+  assert.deepEqual(rc, [500, 430, 498, 368])
 })
 
 test('a parent keeps its half however many tabs it opens; they share the other half in tab order, each new one halving the last', () => {
   const { s, tabs: [a] } = desk(1)
-  const half = [0, 30, 499, 770]
+  const half = [2, 32, 497, 766]
   const b = open(s, a)
   const c = open(s, b)
   const d = open(s, a)
-  assert.deepEqual(rects(s, [a, b, c, d]), [half, [500, 30, 249, 369], [750, 30, 250, 369], [500, 430, 500, 370]])
+  assert.deepEqual(rects(s, [a, b, c, d]), [half, [500, 32, 248, 367], [749, 32, 249, 367], [500, 430, 498, 368]])
   const e = open(s, a)
-  assert.deepEqual(rects(s, [a, b, d, e]), [half, [500, 30, 249, 369], [500, 430, 249, 370], [750, 430, 250, 370]])
+  assert.deepEqual(rects(s, [a, b, d, e]), [half, [500, 32, 248, 367], [500, 430, 248, 368], [749, 430, 249, 368]])
   const f = open(s, a)
-  assert.deepEqual(rects(s, [a, e, f]), [half, [750, 430, 250, 169], [750, 630, 250, 170]])
+  assert.deepEqual(rects(s, [a, e, f]), [half, [749, 430, 249, 168], [749, 629, 249, 169]])
   // Past the smallest window the newest shares the last cell, never the parent's.
   const g = open(s, a)
   assert.deepEqual(rects(s, [a, g]), [half, rects(s, [f])[0]])
@@ -77,10 +77,10 @@ test('windows in a split touch with a 1px seam and never overlap', () => {
   assert.equal(rb[0], ra[0] + ra[2] + 1)
   assert.equal(rc[0], rb[0] + rb[2] + 1)
   assert.equal(rd[1] - (rb[1] + rb[3]), 30 + 1)
-  for (const [x, y, w, h] of list) assert.ok(x >= 0 && y >= 30 && x + w <= 1000 && y + h <= 800)
-  assert.equal(rc[0] + rc[2], 1000)
-  assert.equal(rd[1] + rd[3], 800)
-  assert.equal(ra[1] + ra[3], 800)
+  for (const [x, y, w, h] of list) assert.ok(x >= 2 && y >= 32 && x + w <= 998 && y + h <= 798)
+  assert.equal(rc[0] + rc[2], 998)
+  assert.equal(rd[1] + rd[3], 798)
+  assert.equal(ra[1] + ra[3], 798)
 })
 
 test('a split tab moved to another space keeps its place, and so do the tabs opened from it, after a restart too', () => {
@@ -106,7 +106,7 @@ test('a split tab moved to another space keeps its place, and so do the tabs ope
   assert.deepEqual(order(s), [x, a, b, c].map((t) => t.id))
   // Closing the moved tab hands its child to its opener; favoriting a moved tab takes it out of the split.
   S.closeTab(s, { id: b.id }, 6)
-  assert.deepEqual(rects(s, [a, c]), [[0, 30, 499, 770], [500, 30, 500, 770]])
+  assert.deepEqual(rects(s, [a, c]), [[2, 32, 497, 766], [500, 32, 498, 766]])
   S.setFavorite(s, { id: c.id, favorite: true }, 7)
   assert.deepEqual(rects(s, [a]), [FILL])
 })
@@ -126,7 +126,7 @@ test('load drops a desk parent that is missing, incognito, pinned or in a loop',
 test('a cell too small to halve is shared with the child like browser tabs', () => {
   const { s, tabs: [a] } = desk(1, { width: 480, height: 400 })
   const b = open(s, a)
-  assert.deepEqual(rects(s, [a, b]), [[0, 30, 480, 370], [0, 30, 480, 370]])
+  assert.deepEqual(rects(s, [a, b]), [[2, 32, 476, 366], [2, 32, 476, 366]])
   assert.ok(Object.values(S.arrange(s, 'full')).every((r) => !r.tiled))
   const { s: wide, tabs: [root] } = desk(1)
   const links = [root]
@@ -142,7 +142,7 @@ test('hiding or closing a child gives its half back, and a hidden parent makes t
   const c = open(s, a)
   assert.notDeepEqual(rects(s, [a])[0], FILL)
   S.hideDesk(s, { id: c.id })
-  assert.deepEqual(rects(s, [a, b]), [[0, 30, 499, 770], [500, 30, 500, 770]])
+  assert.deepEqual(rects(s, [a, b]), [[2, 32, 497, 766], [500, 32, 498, 766]])
   S.closeTab(s, { id: b.id }, 2)
   assert.deepEqual(rects(s, [a]), [FILL])
   assert.ok(!S.arrange(s, 'full')[a.id].tiled)
@@ -156,7 +156,7 @@ test('closing a parent lifts its children to the grandparent', () => {
   const b = open(s, a)
   const c = open(s, b)
   S.closeTab(s, { id: b.id }, 2)
-  assert.deepEqual(rects(s, [a, c]), [[0, 30, 499, 770], [500, 30, 500, 770]])
+  assert.deepEqual(rects(s, [a, c]), [[2, 32, 497, 766], [500, 32, 498, 766]])
 })
 
 test('raising a window in Full raises its whole split group, keeping the group order with it on top', () => {
@@ -204,7 +204,7 @@ test('free returns each shown window own rect and leaves hidden windows out', ()
   assert.deepEqual(r[tabs[0].id], { x: tabs[0].desk.x, y: tabs[0].desk.y, width: tabs[0].desk.width, height: tabs[0].desk.height })
   const full = S.arrange(s, 'full')
   assert.deepEqual(Object.keys(full).sort(), [tabs[0].id, tabs[2].id].sort())
-  assert.equal(full[tabs[0].id].width, 1000)
+  assert.equal(full[tabs[0].id].width, 996)
 })
 
 test('every ordinary space on the desk is arranged together, and arranging never writes tab.desk', () => {
@@ -272,7 +272,7 @@ const trail = () => {
 }
 const box = (r) => [r.x, r.y, r.width, r.height]
 const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
-const area = { x: 0, y: 0, width: 1440, height: 900 }
+const area = { x: 2, y: 2, width: 1436, height: 896 }
 
 test('nest: a window and the ones opened from it share its place, each inside its own rim, and nothing overlaps', () => {
   const { s, inbox, page, link, deep, other, at } = trail()
@@ -366,12 +366,12 @@ test('hideEars is a validated setting that defaults to on', () => {
   for (const gone of [0, 'no', null]) assert.throws(() => S.setSettings(s, { hideEars: gone }), { code: 'bad_params' })
 })
 
-test('with no room kept above pages, Full fills the desk on every side', () => {
+test('with no room kept above pages, Full fills the desk inside its 2px edge on every side', () => {
   const { s, tabs } = desk(2)
   s.deskTop = 0
-  assert.deepEqual(rects(s, tabs), [[0, 0, 1000, 800], [0, 0, 1000, 800]])
+  assert.deepEqual(rects(s, tabs), [[2, 2, 996, 796], [2, 2, 996, 796]])
   const b = open(s, tabs[0])
-  assert.deepEqual(rects(s, [tabs[0], b]), [[0, 0, 499, 800], [500, 0, 500, 800]])
+  assert.deepEqual(rects(s, [tabs[0], b]), [[2, 2, 497, 796], [500, 2, 498, 796]])
 })
 
 test('in Full a placed or tiled window keeps its own rect, and free finds it where it was', () => {
@@ -391,8 +391,8 @@ test('in Full a placed or tiled window keeps its own rect, and free finds it whe
 })
 
 test('cullPlaced detaches occluded pages in Full/Nest/Dolls and keeps ears only when hideEars is off', () => {
-  const fullArea = { x: 0, y: 0, width: 1000, height: 800 }
-  const fullFrame = { x: -12, y: -12, width: 1024, height: 824 }
+  const fullArea = { x: 2, y: 2, width: 996, height: 796 }
+  const fullFrame = { x: -10, y: -10, width: 1020, height: 820 }
   const stacked = ['a', 'b', 'c'].map((id) => ({ tab: { id }, bounds: fullArea, opaque: fullArea, frame: fullFrame, group: id }))
 
   const hiddenEars = S.cullPlaced(stacked, { hideEars: true, fullArea, fullFrameArea: fullFrame })
@@ -402,8 +402,8 @@ test('cullPlaced detaches occluded pages in Full/Nest/Dolls and keeps ears only 
     ['c', false, false]
   ])
 
-  const earArea = { x: 0, y: 30, width: 1000, height: 770 }
-  const earFrame = { x: -12, y: 0, width: 1024, height: 812 }
+  const earArea = { x: 2, y: 32, width: 996, height: 766 }
+  const earFrame = { x: -10, y: 2, width: 1020, height: 808 }
   const withEars = ['a', 'b', 'c'].map((id) => ({ tab: { id }, bounds: earArea, opaque: earArea, frame: earFrame, group: id }))
   const shownEars = S.cullPlaced(withEars, { hideEars: false, fullArea: earArea, fullFrameArea: earFrame })
   assert.deepEqual(shownEars.map((p) => [p.tab.id, p.hidePage, p.hideFrame]), [
@@ -414,10 +414,10 @@ test('cullPlaced detaches occluded pages in Full/Nest/Dolls and keeps ears only 
 })
 
 test('cullPlaced keeps open Nest/Dolls group members visible while hiding covered members and background groups', () => {
-  const fullArea = { x: 0, y: 0, width: 1000, height: 800 }
-  const fullFrame = { x: -12, y: -12, width: 1024, height: 824 }
-  const left = { x: 0, y: 0, width: 499, height: 800 }
-  const right = { x: 500, y: 0, width: 500, height: 800 }
+  const fullArea = { x: 2, y: 2, width: 996, height: 796 }
+  const fullFrame = { x: -10, y: -10, width: 1020, height: 820 }
+  const left = { x: 2, y: 2, width: 497, height: 796 }
+  const right = { x: 500, y: 2, width: 498, height: 796 }
   const nest = [
     { tab: { id: 'other' }, bounds: fullArea, opaque: fullArea, frame: fullFrame, group: 'other' },
     { tab: { id: 'overflow' }, bounds: right, opaque: right, frame: fullFrame, group: 'root', covered: true, rim: false },

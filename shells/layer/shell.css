@@ -94,6 +94,10 @@ input { caret-color: var(--accent); }
 /* Every view of the desk is transparent: only what each one draws shows, the rest is the desktop. */
 html.layer, html.layer body, html.frame, html.frame body, html.buoy, html.buoy body, html.tablist body { background: transparent; }
 
+/* The 2px strip round an arranged desk: a spread shadow in the space colour also fills the crescents left by the pages' rounded corners; the window clips the rest. */
+html.layer.edged body::after { content: ''; position: fixed; inset: 2px; border-radius: 10px; box-shadow: 0 0 0 12px var(--accent); pointer-events: none; }
+html.layer.edged.eared body::after { border-radius: 0; }
+
 /* The base page under every window: snapping guides and the zone a window will fill. */
 #desk { position: fixed; inset: 0; pointer-events: none; }
 .guide { position: absolute; z-index: 2; border-radius: 1px; background: var(--accent); box-shadow: 0 0 0 1px color-mix(in srgb, #fff 55%, transparent), 0 0 10px color-mix(in srgb, var(--accent) 60%, transparent); }

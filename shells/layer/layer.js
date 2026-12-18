@@ -117,12 +117,20 @@ skiff.on('buoy', (data) => {
     skiff.call('tabs.activate', { id: data.id }).then(() => skiff.call('ui.raise')).catch(() => {})
   }
 })
-skiff.on('state', (next) => { state = next })
+// The strip round an arranged desk wears the active space's colour (shell.css); it is not drawn on an empty desk or in Free, and its corners are square where ears stand.
+function markEdge() {
+  paintSpace(state)
+  const root = document.documentElement
+  root.classList.toggle('edged', state.settings.tabLayout !== 'free' && deskWindows(state).length > 0)
+  root.classList.toggle('eared', state.deskTop > 0)
+}
+skiff.on('state', (next) => { state = next; markEdge() })
 // A reload hides every overlay without telling it, and the page keeps the keyboard.
 call('ui.setDesk', { hit: [], capture: false, preview: null, only: null })
 closeOverlay().then(() => call('ui.focusPage'))
 skiff.call('state.get').then((first) => {
   state = first
+  markEdge()
   showBuoy()
   // Loaded now, while nothing shows in it, so the first exposé does not wait for its page.
   if (!exposed) showExpose(false).then(() => { if (!exposed) call('ui.hideOverlay', { name: 'expose' }) }, () => {})
