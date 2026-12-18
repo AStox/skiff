@@ -622,12 +622,16 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     const totalBytes = knownTotal ? activeRows.reduce((sum, r) => sum + (r.totalBytes || 0), 0) : 0
     const awaitingSave = activeRows.filter((r) => r.awaitingSave).length
     const paused = activeRows.filter((r) => r.state === 'paused').length
+    const now = Date.now()
+    const recentCutoff = now - 60000
     const completedAt = data.downloads.reduce((max, r) => (r.state === 'completed' && r.updatedAt > max ? r.updatedAt : max), 0)
+    const failedAt = data.downloads.reduce((max, r) => (r.state === 'interrupted' && r.updatedAt > max ? r.updatedAt : max), 0)
+    const recentCompleted = data.downloads.filter((r) => r.state === 'completed' && r.updatedAt > recentCutoff).map((r) => r.updatedAt)
     const normalCount = data.downloads.filter((r) => !r.private).length
     return {
       historyCount: data.history.length, downloadCount: normalCount,
       activeDownloads: activeRows.map((r) => r.tabId).filter(Boolean),
-      downloads: { active: activeRows.length, awaitingSave, paused, receivedBytes, totalBytes, total: normalCount, privateCount: data.downloads.length - normalCount, completedAt },
+      downloads: { active: activeRows.length, awaitingSave, paused, receivedBytes, totalBytes, total: normalCount, privateCount: data.downloads.length - normalCount, completedAt, failedAt, recentCompleted },
       pendingPermissions: [...pending.values()].map(({ finish, ...row }) => clone(row))
     }
   }

@@ -44,10 +44,9 @@ let hiding = null
 let noticeText = ''
 let noticeTimer
 let press = null
-let downloadsSeenAt = 0
 let downloadsFadeTimer
 const DL_RING_C = 2 * Math.PI * 9
-const DL_RECENT_MS = 30000
+const DL_RECENT_MS = 60000
 // Whether the pill was last laid out as a column; null before the first state.
 let facing = null
 // The extension panel: the card turned into an extension's popup, with a header to drag it by. The popup's own view, in this window but made by the main process, lies over #ext-body.
@@ -94,42 +93,59 @@ function renderPill() {
   checkTip()
 }
 
-// Quiet download indicator on the resting Buoy: shows only while downloading or right after a download finishes.
+// Download indicator on the resting Buoy: shows for active downloads and recent ones from the last minute.
 function renderBuoyDownloads() {
   const btn = $('buoy-downloads')
   if (!btn) return ''
   const dl = state?.browserData?.downloads
+  const now = Date.now()
   const active = dl?.active || 0
-  const age = dl?.completedAt ? Date.now() - dl.completedAt : Infinity
-  const recentDone = Boolean(!active && dl?.completedAt && dl.completedAt > downloadsSeenAt && age < DL_RECENT_MS)
+  const recentTimes = Array.isArray(dl?.recentCompleted)
+    ? dl.recentCompleted.filter((t) => now - t < DL_RECENT_MS)
+    : (dl?.completedAt && now - dl.completedAt < DL_RECENT_MS ? [dl.completedAt] : [])
+  const completedAt = recentTimes.length ? Math.max(...recentTimes) : (dl?.completedAt || 0)
+  const completedAge = completedAt ? now - completedAt : Infinity
+  const failedAt = dl?.failedAt || 0
+  const failedAge = failedAt ? now - failedAt : Infinity
+  const recentDone = !active && completedAge < DL_RECENT_MS && completedAt >= failedAt
+  const recentFailed = !active && failedAge < DL_RECENT_MS && failedAt > completedAt
+  const recentCount = recentTimes.length
   clearTimeout(downloadsFadeTimer)
-  if (recentDone) {
-    downloadsFadeTimer = setTimeout(() => { renderPill() }, Math.max(50, DL_RECENT_MS - age + 20))
+  if (!active && (recentDone || recentFailed)) {
+    const nextExpiry = recentFailed
+      ? DL_RECENT_MS - failedAge
+      : Math.min(...recentTimes.map((t) => DL_RECENT_MS - (now - t)))
+    downloadsFadeTimer = setTimeout(() => { renderPill() }, Math.max(50, nextExpiry + 20))
   }
-  const show = active > 0 || recentDone
+  const show = active > 0 || recentDone || recentFailed
   btn.hidden = !show
   if (!show) return ''
   const paused = active > 0 && dl.paused === active
   const indeterminate = active > 0 && (!dl.totalBytes || dl.awaitingSave === active)
-  const ratio = active > 0 && dl.totalBytes > 0 ? Math.min(1, dl.receivedBytes / dl.totalBytes) : recentDone ? 1 : 0
+  const ratio = active > 0 && dl.totalBytes > 0 ? Math.min(1, dl.receivedBytes / dl.totalBytes) : (recentDone || recentFailed) ? 1 : 0
   btn.classList.toggle('active', active > 0)
   btn.classList.toggle('paused', paused)
   btn.classList.toggle('indeterminate', indeterminate && !paused)
   btn.classList.toggle('done', recentDone)
+  btn.classList.toggle('failed', recentFailed)
   btn.style.setProperty('--dl-offset', String((1 - ratio) * DL_RING_C))
+  const badgeCount = active > 0 ? active : recentDone ? recentCount : 0
   const count = $('buoy-downloads-count')
-  count.hidden = active <= 1
-  count.textContent = active > 1 ? String(active) : ''
+  count.hidden = badgeCount <= 1
+  count.textContent = badgeCount > 1 ? String(badgeCount) : ''
   const label = active > 0
     ? (dl.awaitingSave > 0 && dl.awaitingSave === active
       ? `Choose where to save ${active === 1 ? 'download' : `${active} downloads`}`
       : paused ? `Downloads paused (${active})`
         : dl.totalBytes > 0 ? `Downloading ${active === 1 ? '1 file' : `${active} files`} · ${Math.round(ratio * 100)}%`
           : `Downloading ${active === 1 ? '1 file' : `${active} files`}`)
-    : 'Download complete · Open Downloads'
-  btn.title = label
+    : recentFailed
+      ? 'Download failed · Open Downloads'
+      : recentCount > 1 ? `${recentCount} downloads complete · Open Downloads` : 'Download complete · Open Downloads'
+  btn.title = state.settings.hideEars ? '' : label
   btn.setAttribute('aria-label', label)
-  return `${active}|${recentDone ? 1 : 0}`
+  if (tip.classList.contains('on') && btn.matches(':hover')) showTip(btn)
+  return `${active}|${recentDone ? recentCount : 0}|${recentFailed ? 1 : 0}`
 }
 
 // With a pill per space, the active space's pill is #buoy (the card grows out of it); these are the others.
@@ -519,7 +535,7 @@ const tip = $('buoy-tip')
 let tipTimer
 
 const tipIdle = () => !state?.settings.hideEars || open || closing || pill.classList.contains('morphing') || press?.moved || sizing
-const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id]')
+const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id], #buoy-downloads')
 
 function hideTip() {
   clearTimeout(tipTimer)
@@ -553,7 +569,7 @@ function checkTip() {
   if (!tip.classList.contains('on')) return
   if (tipIdle()) return hideTip()
   clearTimeout(tipTimer)
-  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover')) hideTip() }, 200)
+  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover, #buoy-downloads:hover')) hideTip() }, 200)
 }
 
 document.addEventListener('pointerover', (e) => {
@@ -571,7 +587,6 @@ addGrips(pill)
 $('buoy-main').addEventListener('click', () => { if (!press?.moved) openCard('new') })
 $('buoy-downloads').addEventListener('click', () => {
   if (press?.moved) return
-  downloadsSeenAt = Date.now()
   if (open) {
     clearBar()
     grab()

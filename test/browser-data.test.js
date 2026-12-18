@@ -644,12 +644,21 @@ test('pause, resume, remove, openFolder and snapshot summary manage downloads en
   snap = f.manager.snapshot().downloads
   assert.equal(snap.active, 0)
   assert.ok(snap.completedAt > 0)
+  assert.equal(snap.recentCompleted.length, 1)
+  assert.equal(snap.failedAt, 0)
+
+  const broken = new FakeDownload('https://files.test/broken.zip', 'broken.zip', 500)
+  session.emit('will-download', {}, broken, null)
+  broken.emit('done', {}, 'interrupted')
+  snap = f.manager.snapshot().downloads
+  assert.ok(snap.failedAt > 0)
 
   const folder = await f.call('downloads.openFolder')
   assert.equal(folder.path, f.dir)
   assert.deepEqual(opened, [f.dir])
 
   assert.deepEqual(await f.call('downloads.remove', { id: row.id }), { deleted: 1 })
-  assert.equal((await f.call('downloads.list')).entries.length, 0)
+  assert.equal(f.manager.snapshot().downloads.recentCompleted.length, 0)
+  assert.equal((await f.call('downloads.list')).entries.length, 1)
   assert.equal(fs.existsSync(item.getSavePath()), true)
 })

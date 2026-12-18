@@ -244,23 +244,34 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 :is(#buoy-row, .bx-row) .update-pill { flex: none; height: 22px; margin: 0 4px 0 3px; padding: 0 9px; border-radius: 999px; background: var(--accent); color: #fff; font-weight: 600; }
 :is(#buoy-row, .bx-row) .update-pill[hidden] { display: none; }
 :is(#buoy-row, .bx-row) .update-pill:hover { background: color-mix(in srgb, var(--accent) 85%, #000); }
-/* Resting Buoy download indicator: compact progress ring + arrow, shown only while downloading or briefly on completion. */
-#buoy-row .buoy-downloads { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0 2px; border-radius: 50%; color: var(--buoy-ink); }
+/* Resting Buoy download indicator: progress ring + arrow, shown for active downloads and recent ones from the last minute. */
+#buoy-row .buoy-downloads { position: relative; flex: none; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; margin: 0 2px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 12%, var(--buoy-bg)); color: var(--buoy-ink); }
 #buoy-row .buoy-downloads[hidden] { display: none; }
-#buoy-row .buoy-downloads:hover { background: color-mix(in srgb, var(--buoy-ink) 8%, transparent); }
+#buoy-row .buoy-downloads:hover { background: color-mix(in srgb, var(--buoy-ink) 12%, var(--buoy-bg)); }
 #buoy-row .buoy-downloads .dl-ring { position: absolute; inset: 1px; width: 22px; height: 22px; transform: rotate(-90deg); }
 #buoy-row .buoy-downloads .dl-track, #buoy-row .buoy-downloads .dl-fill { fill: none; stroke-width: 2; }
 #buoy-row .buoy-downloads .dl-track { stroke: color-mix(in srgb, var(--buoy-ink) 16%, transparent); }
 #buoy-row .buoy-downloads .dl-fill { stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 56.55; stroke-dashoffset: var(--dl-offset, 56.55); transition: stroke-dashoffset 140ms ease-out; }
+#buoy-row .buoy-downloads.done { background: color-mix(in srgb, #2f9e5b 14%, var(--buoy-bg)); color: #2f9e5b; }
 #buoy-row .buoy-downloads.done .dl-fill { stroke: #2f9e5b; stroke-dashoffset: 0; }
-#buoy-row .buoy-downloads.done { color: #2f9e5b; }
+#buoy-row .buoy-downloads.failed { background: color-mix(in srgb, #e5484d 14%, var(--buoy-bg)); color: #e5484d; }
+#buoy-row .buoy-downloads.failed .dl-fill { stroke: #e5484d; stroke-dashoffset: 0; }
+#buoy-row .buoy-downloads.paused { background: color-mix(in srgb, var(--buoy-ink) 8%, var(--buoy-bg)); }
 #buoy-row .buoy-downloads.paused .dl-fill { stroke: var(--buoy-soft); }
 #buoy-row .buoy-downloads.indeterminate .dl-fill { stroke-dasharray: 20 37; stroke-dashoffset: 0; }
 @media (prefers-reduced-motion: no-preference) {
   #buoy-row .buoy-downloads.indeterminate .dl-ring { animation: mark-spin 1.1s linear infinite; }
 }
+@media (prefers-color-scheme: dark) {
+  #buoy-row .buoy-downloads.done { background: color-mix(in srgb, #3cb96d 20%, var(--buoy-bg)); color: #3cb96d; }
+  #buoy-row .buoy-downloads.done .dl-fill { stroke: #3cb96d; }
+  #buoy-row .buoy-downloads.failed { background: color-mix(in srgb, #f25f64 20%, var(--buoy-bg)); color: #f25f64; }
+  #buoy-row .buoy-downloads.failed .dl-fill { stroke: #f25f64; }
+}
 #buoy-row .buoy-downloads .dl-icon { width: 12px; height: 12px; stroke-width: 2.3; }
 #buoy-downloads-count { position: absolute; right: -2px; top: -2px; display: inline-flex; align-items: center; justify-content: center; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: #fff; font: 600 9px/1 var(--data); font-variant-numeric: tabular-nums; box-shadow: 0 0 0 1.5px var(--buoy-bg); }
+#buoy-downloads-count[hidden] { display: none; }
+#buoy-row .buoy-downloads.done #buoy-downloads-count { background: #2f9e5b; }
 :is(#buoy-dock, .bx-dock) { display: flex; align-items: center; gap: 2px; padding: 0 3px 0 0; }
 :is(#buoy-dock, .bx-dock)[hidden] { display: none; }
 :is(#buoy-row, .bx-row) .buoy-tab { position: relative; display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 20px; height: 22px; border-radius: 6px; }
@@ -620,6 +631,7 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #archive-count:empty { display: none; }
 #downloads-toggle { position: relative; min-width: 26px; min-height: 26px; }
 #downloads-toggle .dl-badge { position: absolute; right: 1px; top: 1px; display: inline-flex; align-items: center; justify-content: center; min-width: 13px; height: 13px; padding: 0 3px; border-radius: 999px; background: var(--accent); color: #fff; font: 600 9px/1 var(--data); font-variant-numeric: tabular-nums; }
+#downloads-toggle .dl-badge[hidden] { display: none; }
 #settings-toggle { min-width: 26px; min-height: 26px; }
 
 /* Download manager rows inside the Buoy card. */

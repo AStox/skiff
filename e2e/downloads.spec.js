@@ -28,9 +28,11 @@ test('multiple simultaneous downloads complete cleanly and appear in the Layer d
   expect(fs.readFileSync(path.join(dir, 'chequing.csv'), 'utf8')).toContain('2026-12-10,99')
   expect(fs.readFileSync(path.join(dir, 'skiff-fixture.txt'), 'utf8')).toContain('real isolated fixture')
 
-  // Resting Buoy shows the download indicator and opens the Download Manager inside the card.
+  // Resting Buoy shows the download indicator with the recent count and opens the Download Manager inside the card.
   const buoy = await skiff.bar()
   await expect(buoy.locator('#buoy-downloads')).toBeVisible()
+  await expect(buoy.locator('#buoy-downloads')).toHaveClass(/done/)
+  await expect(buoy.locator('#buoy-downloads-count')).toHaveText('3')
   await buoy.locator('#buoy-downloads').click()
   await expect(buoy.locator('#buoy')).toHaveClass(/open/)
   await expect(buoy.locator('#space-head h1')).toHaveText('Downloads')
@@ -56,6 +58,7 @@ test('multiple simultaneous downloads complete cleanly and appear in the Layer d
   await buoy.locator('#downloads-clear').click()
   await expect(buoy.locator('#list')).toContainText('No downloads yet')
   expect(fs.existsSync(path.join(dir, 'credit-card.csv'))).toBe(true)
+  await expect(buoy.locator('#buoy-downloads')).toBeHidden()
 })
 
 test('Downloads opens from the command bar and Settings Browsing exposes Ask where to save downloads', async ({ skiff }) => {
