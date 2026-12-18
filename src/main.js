@@ -1162,11 +1162,12 @@ function parkAgents() {
   }
 }
 
-// A page that was never in a visible window gets no frames (no requestAnimationFrame, nothing to capture); an unpainted visit starts them.
+// A page that was never in a visible window gets no frames (no requestAnimationFrame, nothing to capture); an unpainted visit at another size starts them.
+// The size changes by 1px only: at 1x1 percentage-wide iframes shrink to nothing, and a hidden cross-site one is not repainted at the restored size before a capture (blank iframes).
 function wake(view) {
   if (!win?.isVisible() || !agentWin?.contentView.children.includes(view)) return
   agentWin.contentView.removeChildView(view)
-  view.setBounds({ x: 0, y: 0, width: 1, height: 1 })
+  view.setBounds({ ...PARKED, width: PARKED.width - 1 })
   win.contentView.addChildView(view, 0)
   win.contentView.removeChildView(view)
   viewRadius.delete(view)

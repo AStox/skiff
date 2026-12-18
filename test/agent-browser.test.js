@@ -1,8 +1,9 @@
 'use strict'
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const { outline, compare, newRefs } = require('../src/agent-browser')
+const { outline: outlineFrames, compare, newRefs, frameLine } = require('../src/agent-browser')
 
+const outline = (nodes, refs) => outlineFrames([{ nodes }], refs)
 const root = (id) => ({ nodeId: `root${id}`, role: { value: 'RootWebArea' }, backendDOMNodeId: id })
 const node = (id, role, name, more = {}) => ({ nodeId: `n${id}`, backendDOMNodeId: id, role: { value: role }, name: { value: name }, ...more })
 const refsOf = (lines) => lines.filter((line) => /^e\d+ /.test(line)).map((line) => line.split(' ')[0])
@@ -19,7 +20,7 @@ test('a node keeps its ref across outlines, a new node takes the next number, an
   assert.deepEqual(third.lines, ['e1 button "Save"', 'e2 button "Cancel"', 'e4 link "Help"'])
   assert.equal(third.count, 3)
   // Every ref ever given still names its node, in or out of the latest outline.
-  assert.deepEqual([...refs.nodes], [['e1', 10], ['e2', 11], ['e3', 12], ['e4', 13]])
+  assert.deepEqual([...refs.nodes], [['e1', { session: '', id: 10 }], ['e2', { session: '', id: 11 }], ['e3', { session: '', id: 12 }], ['e4', { session: '', id: 13 }]])
 })
 
 test('a new document starts again from e1; the same document with a new outline does not', () => {
@@ -27,7 +28,7 @@ test('a new document starts again from e1; the same document with a new outline 
   outline([root(1), node(10, 'button', 'Save'), node(11, 'button', 'Cancel')], refs)
   const next = outline([root(2), node(20, 'button', 'Cancel'), node(21, 'button', 'Save')], refs)
   assert.deepEqual(next.lines, ['e1 button "Cancel"', 'e2 button "Save"'])
-  assert.deepEqual([...refs.nodes], [['e1', 20], ['e2', 21]])
+  assert.deepEqual([...refs.nodes], [['e1', { session: '', id: 20 }], ['e2', { session: '', id: 21 }]])
   assert.equal(refs.nodes.get('e3'), undefined)
 })
 
@@ -124,4 +125,42 @@ test('the whole outline comes back when there is none to compare with or the dif
   assert.deepEqual(compare(['e2 button "Old name that is long"'], ['e1 button "B"'], full), { text: full })
   // As long as the outline is not longer than it: the difference wins.
   assert.deepEqual(compare(['e1 button "A"'], ['e1 button "B"'], 'e1 button "AAAAAAAA"'), { changed: '~ e1 button "B"' })
+})
+
+test('the lines of a frame come after a line naming it, refs in different sessions never mix, and a frame with nothing to list has no line', () => {
+  const refs = newRefs()
+  const top = [root(1), node(10, 'button', 'Pay')]
+  // Node 10 of the child session is another node than node 10 of the top one.
+  const card = [root(1), node(10, 'textbox', 'Card number', { value: { value: '4242' } }), node(11, 'button', 'Submit')]
+  const empty = [root(1), { nodeId: 'p', backendDOMNodeId: 12, role: { value: 'paragraph' }, name: { value: 'Nothing here' } }]
+  const frames = [{ nodes: top }, { nodes: card, session: 'S1', header: 'frame "Card" https://pay.example' }, { nodes: empty, session: 'S2', header: 'frame "Empty" https://x.example' }]
+  const first = outlineFrames(frames, refs)
+  assert.deepEqual(first.lines, ['e1 button "Pay"', 'frame "Card" https://pay.example', 'e2 textbox "Card number" value="4242"', 'e3 button "Submit"'])
+  assert.equal(first.count, 3)
+  assert.deepEqual([...refs.nodes], [['e1', { session: '', id: 10 }], ['e2', { session: 'S1', id: 10 }], ['e3', { session: 'S1', id: 11 }]])
+  // The same nodes again keep their refs; the frame's elements moving to a new session (the frame navigated to another process) get new ones.
+  assert.deepEqual(outlineFrames(frames, refs).lines, first.lines)
+  const moved = outlineFrames([{ nodes: top }, { nodes: card, session: 'S3', header: 'frame "Card" https://pay.example' }], refs)
+  assert.deepEqual(moved.lines, ['e1 button "Pay"', 'frame "Card" https://pay.example', 'e4 textbox "Card number" value="4242"', 'e5 button "Submit"'])
+  assert.deepEqual(compare(first.lines, moved.lines, 'the whole outline, longer than its difference '.repeat(4)).changed.split('\n'), ['- e2 textbox "Card number" value="4242"', '- e3 button "Submit"', '+ e4 textbox "Card number" value="4242"', '+ e5 button "Submit"'])
+})
+
+test('the limits bound the elements and the frame lines of all frames together', () => {
+  const many = (from, n) => Array.from({ length: n }, (_, i) => node(from + i, 'button', `b${from + i}`))
+  const frames = [{ nodes: [root(1), ...many(10, 200)] }, { nodes: [root(1), ...many(10, 200)], session: 'S1', header: 'frame "Second" https://b.example' }]
+  const result = outlineFrames(frames, newRefs())
+  assert.equal(result.count, 300)
+  assert.equal(result.truncated, 100)
+  assert.equal(result.lines.filter((line) => line.startsWith('frame ')).length, 1)
+  const wide = [{ nodes: [root(1), node(10, 'button', 'x'.repeat(90))] }, ...Array.from({ length: 6 }, (_, i) => ({ nodes: [root(1), ...Array.from({ length: 40 }, (_, j) => node(10 + j, 'button', 'y'.repeat(95)))], session: `S${i}`, header: `frame "F${i}" https://f${i}.example` }))]
+  const text = outlineFrames(wide, newRefs())
+  assert.ok(text.lines.join('\n').length <= 24000)
+  assert.ok(text.truncated > 0)
+})
+
+test('a frame is named by its document title, else its name, and the origin it comes from', () => {
+  const nodes = (title) => [{ role: { value: 'RootWebArea' }, name: { value: title } }]
+  assert.equal(frameLine({ name: 'card', url: 'https://pay.example/frame/1?x=1' }, nodes('Secure card')), 'frame "Secure card" https://pay.example')
+  assert.equal(frameLine({ name: 'card', url: 'https://pay.example:8443/a' }, nodes('')), 'frame "card" https://pay.example:8443')
+  assert.equal(frameLine({ name: '', url: 'about:blank' }, nodes('')), 'frame about:blank')
 })

@@ -5,6 +5,7 @@ const os = require('node:os')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { test, expect } = require('./fixtures')
+const { withStandaloneSkiff } = require('./standalone')
 
 const FORM = '/agent-form'
 const href = (skiff, route) => skiff.origin + route
@@ -847,5 +848,177 @@ test('upload is a step of tabs.steps, and a bad path stops the chain', async ({ 
     expect(stopped.failed).toMatchObject({ step: 1, do: 'upload', code: 'bad_params' })
     expect(stopped.failed.message).toContain(missing)
     expect(stopped.notRun).toEqual(['snapshot'])
+  })
+})
+
+// A page of frames: a same-origin one, a cross-site one (its own process) and, inside that, another site's (see e2e/agent-frames.html).
+const FRAMES = '/agent-frames'
+const FAR = '/agent-frames?far'
+const framesTab = async (skiff, route = FRAMES) => {
+  const tab = await skiff.rpc('tabs.create', { url: href(skiff, route), agent: 'bb' })
+  await expect.poll(async () => (await agent(skiff, 'tabs.snapshot', tab.id)).text).toContain('Leaf go')
+  return tab
+}
+const inFrame = (skiff, route, name, code) => skiff.app.evaluate(({ webContents }, [url, name, code]) => {
+  const wc = webContents.getAllWebContents().find((w) => w.getURL() === url)
+  return wc.mainFrame.framesInSubtree.find((f) => f.name === name).executeJavaScript(code)
+}, [href(skiff, route), name, code])
+const FIELD = 'document.getElementById("name").value'
+const CLICKS = 'JSON.stringify(window.log)'
+const told = (answer) => answer.changed ?? answer.text
+
+test('the outline lists the fields of every frame, same-origin, cross-site and nested, each after a line naming it', async ({ skiff }) => {
+  const tab = await framesTab(skiff)
+  // The cross-site frame is really another process, and so is the one inside it (a site of its own beside its parent's).
+  const processes = await skiff.app.evaluate(({ webContents }, url) => {
+    const frames = webContents.getAllWebContents().find((w) => w.getURL() === url).mainFrame.framesInSubtree
+    return Object.fromEntries(frames.map((f) => [f.name || 'top', f.processId]))
+  }, href(skiff, FRAMES))
+  expect(processes.same).toBe(processes.top)
+  expect(processes.cross).not.toBe(processes.top)
+  expect(processes.leaf).not.toBe(processes.cross)
+
+  const origin = (host) => `http://${host}:${new URL(skiff.origin).port}`
+  const snapshot = await agent(skiff, 'tabs.snapshot', tab.id)
+  // The tree puts a button before the field beside it.
+  expect(snapshot.text).toBe([
+    'heading h1 "Checkout"',
+    'e1 button "Top go"',
+    `frame "Same document" ${origin('127.0.0.1')}`,
+    'e2 button "Same go"',
+    'e3 textbox "Same name"',
+    `frame "Cross document" ${origin('listed.test')}`,
+    'e4 button "Cross go"',
+    'e5 button "Cross file" value="No file chosen"',
+    'e6 button "Cross attach"',
+    'e7 button "Choose File" value="No file chosen"',
+    'e8 textbox "Cross name"',
+    'e9 button "Pane go"',
+    `frame "Leaf document" ${origin('127.0.0.1')}`,
+    'e10 button "Leaf go"',
+    'e11 textbox "Leaf name"'
+  ].join('\n'))
+  expect(snapshot.refs).toBe(11)
+})
+
+test('typing by ref into a field of any frame puts the text there, shows as its value in the next outline, and clear replaces it', async ({ skiff }) => {
+  const tab = await framesTab(skiff)
+  for (const [frame, label, first, second] of [['same', 'Same name', 'hello same', 'again'], ['cross', 'Cross name', 'hello cross', 'once more'], ['leaf', 'Leaf name', 'hello leaf', 'last']]) {
+    const ref = await refOf(skiff, tab.id, new RegExp(`textbox "${label}"`))
+    const typed = await agent(skiff, 'tabs.type', tab.id, { ref, text: first })
+    expect(told(typed)).toContain(`${ref} textbox "${label}" value="${first}"`)
+    expect(await inFrame(skiff, FRAMES, frame, FIELD)).toBe(first)
+    const replaced = await agent(skiff, 'tabs.type', tab.id, { ref, text: second, clear: true })
+    expect(told(replaced)).toContain(`${ref} textbox "${label}" value="${second}"`)
+    expect(await inFrame(skiff, FRAMES, frame, FIELD)).toBe(second)
+  }
+  // The fields are independent, and the snapshot shows all three values.
+  expect((await agent(skiff, 'tabs.snapshot', tab.id)).text).toMatch(/value="again"[^]*value="once more"[^]*value="last"/)
+})
+
+for (const [where, route] of [['on the first screen', FRAMES], ['far below it', FAR]]) {
+  test(`clicking a button by ref in any frame fires its handler, with the frames ${where}`, async ({ skiff }) => {
+    const tab = await framesTab(skiff, route)
+    for (const [frame, label] of [['same', 'Same go'], ['cross', 'Cross go'], ['leaf', 'Leaf go']]) {
+      const ref = await refOf(skiff, tab.id, new RegExp(`button "${label}"`))
+      await agent(skiff, 'tabs.click', tab.id, { ref })
+      expect(await inFrame(skiff, route, frame, CLICKS), `${frame} frame`).toBe('["go"]')
+    }
+    // A click lands once, and the top page's own button still works beside them.
+    await agent(skiff, 'tabs.click', tab.id, { ref: await refOf(skiff, tab.id, /button "Top go"/) })
+    expect(await inPage(skiff, route, CLICKS)).toBe('["top"]')
+    for (const frame of ['same', 'cross', 'leaf']) expect(await inFrame(skiff, route, frame, CLICKS)).toBe('["go"]')
+  })
+}
+
+test('a ref of a frame that navigated is stale, in the same process and in another, and a new snapshot has working refs', async ({ skiff }) => {
+  const tab = await framesTab(skiff)
+  const old = await refOf(skiff, tab.id, /textbox "Cross name"/)
+  const gone = (ref) => expect(agent(skiff, 'tabs.type', tab.id, { ref, text: 'x' })).rejects.toThrow(new RegExp(`Ref ${ref} is gone`))
+  const navigate = (to) => inPage(skiff, FRAMES, `document.getElementById("cross").src = ${JSON.stringify(to)}`)
+  // The frame's own field is the last "Same name" of the outline, after the same-origin frame's.
+  const fields = async (count) => {
+    let refs = []
+    await expect.poll(async () => {
+      refs = (await agent(skiff, 'tabs.snapshot', tab.id)).text.split('\n').filter((line) => line.includes('textbox "Same name"')).map((line) => line.split(' ')[0])
+      return refs.length
+    }).toBe(count)
+    return refs.at(-1)
+  }
+  const port = new URL(skiff.origin).port
+
+  // Another document of the same site: the same process answers for it, with new nodes.
+  await navigate(`http://listed.test:${port}/agent-frame-same`)
+  const sameSite = await fields(2)
+  await gone(old)
+  await agent(skiff, 'tabs.type', tab.id, { ref: sameSite, text: 'new document' })
+  expect(await inFrame(skiff, FRAMES, 'cross', FIELD)).toBe('new document')
+
+  // A document of another site: the frame moves to another process, and its old session is gone.
+  await navigate(`http://127.0.0.1:${port}/agent-frame-same`)
+  const moved = await fields(2)
+  expect(moved).not.toBe(sameSite)
+  await gone(sameSite)
+  await agent(skiff, 'tabs.type', tab.id, { ref: moved, text: 'third document' })
+  expect(await inFrame(skiff, FRAMES, 'cross', FIELD)).toBe('third document')
+})
+
+test('files go into a file input of a cross-site frame, directly or through the control that opens its chooser, and a scroll by ref scrolls the frame under it', async ({ skiff }) => {
+  const tab = await framesTab(skiff)
+  const files = (code) => inFrame(skiff, FRAMES, 'cross', `Array.from(document.getElementById(${JSON.stringify(code)}).files, (f) => f.name).join()`)
+  await withFiles({ 'one.txt': '1', 'two.txt': '2' }, async ([one, two]) => {
+    const input = await agent(skiff, 'tabs.upload', tab.id, { ref: await refOf(skiff, tab.id, /button "Cross file"/), files: [one] })
+    expect(input.uploaded).toEqual(['one.txt'])
+    expect(await files('file')).toBe('one.txt')
+    // The file lands in the frame's hidden input, through the chooser the button opens in the frame's own process.
+    const chosen = await agent(skiff, 'tabs.upload', tab.id, { ref: await refOf(skiff, tab.id, /button "Cross attach"/), files: [two] })
+    expect(chosen.uploaded).toEqual(['two.txt'])
+    expect(await files('hidden')).toBe('two.txt')
+  })
+
+  const pane = (code) => inFrame(skiff, FRAMES, 'cross', `document.getElementById('pane').${code}`)
+  expect(await pane('scrollTop')).toBe(0)
+  await agent(skiff, 'tabs.scroll', tab.id, { ref: await refOf(skiff, tab.id, /button "Pane go"/), dy: 60 })
+  // The frame's own scroll position follows the wheel a frame later when the page is hidden.
+  await expect.poll(() => pane('scrollTop')).toBeGreaterThan(0)
+})
+
+test('snapshots and clicks while a frame keeps moving to another process do not fail, hang or lose the page', async ({ skiff }) => {
+  const route = '/agent-frames?churn'
+  const tab = await skiff.rpc('tabs.create', { url: href(skiff, route), agent: 'bb' })
+  for (let i = 0; i < 25; i++) {
+    const { text } = await agent(skiff, 'tabs.snapshot', tab.id)
+    expect(text).toContain('e1 button "Top go"')
+  }
+  await agent(skiff, 'tabs.click', tab.id, { ref: 'e1' })
+  expect(await inPage(skiff, route, CLICKS)).toBe('["top"]')
+})
+
+const near = (colour, want) => colour.every((v, i) => Math.abs(v - want[i]) < 24)
+// The JPEG's colour at points of the picture.
+const coloursAt = (skiff, data, points) => skiff.app.evaluate(({ nativeImage }, [data, points]) => {
+  const image = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
+  const { width } = image.getSize()
+  const bitmap = image.toBitmap()
+  return points.map(([x, y]) => { const i = (y * width + x) * 4; return [bitmap[i + 2], bitmap[i + 1], bitmap[i]] })
+}, [data, points])
+
+// A second Skiff with no debugger of Playwright's attached: that keeps a hidden page rendering and hid this bug.
+test('a screenshot of an agent tab that is not on screen shows the frames in it, cross-site ones too, every time', async ({ skiff }) => {
+  await withStandaloneSkiff(skiff, async (rpc) => {
+    const tab = await rpc('tabs.create', { url: skiff.origin + FRAMES, agent: 'bb' })
+    await expect.poll(async () => (await rpc('tabs.snapshot', { tabId: tab.id, agent: 'bb' })).text).toContain('Leaf go')
+    // The frames are half the page wide each, the cross-site one from x 640 to 1280 and y 120 to 420, magenta but for its fields and the frame in it.
+    const MAGENTA = [0xe9, 0x1e, 0x8c]
+    const seen = []
+    const shoot = async () => {
+      const shot = await rpc('tabs.screenshot', { tabId: tab.id, agent: 'bb' })
+      seen.push(...await coloursAt(skiff, shot.data, [[1200, 400], [660, 410]]))
+      return seen.slice(-2)
+    }
+    await expect.poll(async () => (await shoot()).every((c) => near(c, MAGENTA))).toBe(true)
+    seen.length = 0
+    for (let i = 0; i < 12; i++) await shoot()
+    expect(seen.filter((c) => !near(c, MAGENTA)), 'pictures where the cross-site frame is not drawn').toEqual([])
   })
 })

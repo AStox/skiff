@@ -11,6 +11,9 @@ const MAX_TEXT = 24000
 const SHOT_WIDTH = 1280
 const SHOT_QUALITY = 60
 const CALL_MS = 15000
+// A frame that does not answer within this is skipped, not waited for.
+const FRAME_MS = 4000
+const AUTO_ATTACH = { autoAttach: true, waitForDebuggerOnStart: false, flatten: true }
 const WAIT_MS = 10000
 const WAIT_MAX_MS = 60000
 const MAX_FILES = 20
@@ -79,12 +82,21 @@ const quadCenter = (quad) => {
 const clip = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text)
 const quote = (text, n = 100) => JSON.stringify(clip(String(text).replace(/\s+/g, ' ').trim(), n))
 
+const originOf = (url) => { try { const { origin } = new URL(url); return origin === 'null' ? clip(url, 60) : origin } catch { return clip(url, 60) } }
+// The line before a frame's elements: its document's title (or the frame's name) and where it comes from.
+function frameLine(frame, nodes) {
+  const title = nodes.find((node) => node.role?.value === 'RootWebArea')?.name?.value || frame.name
+  return `frame${title ? ` ${quote(title, 60)}` : ''} ${originOf(frame.url)}`
+}
+
 const LIVE = new Set(['status', 'alert', 'alertdialog', 'log'])
 const LIVE_TEXT = 200
 
 // Refs outlive snapshots: a node keeps the ref it first got for as long as its document is in the tab, and a number is never reused.
 // A document whose root node is new (a real navigation, not an in-page one) starts again from e1.
+// A node is named by its DevTools session ('' for the tab's own, one per out-of-process frame) and its backend id, which is unique only within a session.
 const newRefs = () => ({ doc: undefined, nodes: new Map(), byNode: new Map(), next: 1 })
+const nodeKey = (session, id) => `${session}|${id}`
 
 // What a status, alert or log says: the static text under it.
 function said(node, byId) {
@@ -101,60 +113,70 @@ function said(node, byId) {
   return parts.join(' ') || node.name?.value || ''
 }
 
-// Interactive nodes of a CDP accessibility tree as lines "e12 button "Run" [disabled]", with page headings and what the page says back
-// (status, alert, alertdialog, log) as lines without a ref. `refs` (newRefs()) is updated in place and keeps the numbers across calls.
+// Interactive nodes of the CDP accessibility trees of a tab's frames, the top frame first, as lines "e12 button "Run" [disabled]", with page headings and what the page says back
+// (status, alert, alertdialog, log) as lines without a ref. A frame is {nodes, session?, header?}; its lines come after its `header` (a line without a ref), which is left out when it has none.
+// `refs` (newRefs()) is updated in place and keeps the numbers across calls; the limits bound all frames together.
 // Returns {lines, count: lines with a ref, truncated, cut: refs of known elements met in the tree but left out by the limits}.
-function outline(nodes, refs = newRefs()) {
-  const doc = nodes.find((node) => node.role?.value === 'RootWebArea')?.backendDOMNodeId
+function outline(frames, refs = newRefs()) {
+  const doc = frames[0]?.nodes.find((node) => node.role?.value === 'RootWebArea')?.backendDOMNodeId
   if (doc !== refs.doc) Object.assign(refs, newRefs(), { doc })
-  let byId
   const lines = []
   let size = 0
   let truncated = 0
   let count = 0
   const cut = new Set()
-  for (const node of nodes) {
-    if (node.ignored) continue
-    const role = node.role?.value
-    const heading = role === 'heading'
-    const live = LIVE.has(role)
-    if (!INTERACTIVE.has(role) && !heading && !live) continue
-    const props = new Map((node.properties || []).map((p) => [p.name, p.value?.value]))
-    const name = live ? said(node, byId ??= new Map(nodes.map((n) => [n.nodeId, n]))) : node.name?.value
-    if ((heading || live) && !name) continue
-    let line
-    let ref
-    if (heading) line = `heading${props.get('level') ? ` h${props.get('level')}` : ''} ${quote(name)}`
-    else if (live) line = `${role} ${quote(name, LIVE_TEXT)}`
-    else {
-      if (node.backendDOMNodeId === undefined) continue
-      const flags = SHOWN_PROPS.filter((p) => props.get(p) === true || (p === 'checked' && props.get(p) === 'mixed') || (p === 'invalid' && props.get(p) && props.get(p) !== 'false')).map((p) => (props.get(p) === 'mixed' ? 'mixed' : p))
-      const value = node.value?.value
-      const href = props.get('url')
-      line = `ref ${role}${name ? ` ${quote(name)}` : ''}${value !== undefined && value !== '' ? ` value=${quote(value)}` : ''}${href ? ` href=${clip(String(href), 120)}` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''}`
-      if (count >= MAX_REFS || size > MAX_TEXT) {
+  for (const { nodes, session = '', header } of frames) {
+    let byId
+    let headed = !header
+    for (const node of nodes) {
+      if (node.ignored) continue
+      const role = node.role?.value
+      const heading = role === 'heading'
+      const live = LIVE.has(role)
+      if (!INTERACTIVE.has(role) && !heading && !live) continue
+      const props = new Map((node.properties || []).map((p) => [p.name, p.value?.value]))
+      const name = live ? said(node, byId ??= new Map(nodes.map((n) => [n.nodeId, n]))) : node.name?.value
+      if ((heading || live) && !name) continue
+      const key = nodeKey(session, node.backendDOMNodeId)
+      let line
+      let ref
+      if (heading) line = `heading${props.get('level') ? ` h${props.get('level')}` : ''} ${quote(name)}`
+      else if (live) line = `${role} ${quote(name, LIVE_TEXT)}`
+      else {
+        if (node.backendDOMNodeId === undefined) continue
+        const flags = SHOWN_PROPS.filter((p) => props.get(p) === true || (p === 'checked' && props.get(p) === 'mixed') || (p === 'invalid' && props.get(p) && props.get(p) !== 'false')).map((p) => (props.get(p) === 'mixed' ? 'mixed' : p))
+        const value = node.value?.value
+        const href = props.get('url')
+        line = `ref ${role}${name ? ` ${quote(name)}` : ''}${value !== undefined && value !== '' ? ` value=${quote(value)}` : ''}${href ? ` href=${clip(String(href), 120)}` : ''}${flags.length ? ` [${flags.join(', ')}]` : ''}`
+        if (count >= MAX_REFS || size > MAX_TEXT) {
+          truncated++
+          if (refs.byNode.has(key)) cut.add(refs.byNode.get(key))
+          continue
+        }
+        ref = refs.byNode.get(key) ?? `e${refs.next}`
+        line = line.replace('ref', ref)
+      }
+      if (size + (headed ? 0 : header.length + 1) + line.length > MAX_TEXT) {
         truncated++
-        if (refs.byNode.has(node.backendDOMNodeId)) cut.add(refs.byNode.get(node.backendDOMNodeId))
+        if (ref !== undefined && refs.byNode.has(key)) cut.add(ref)
         continue
       }
-      ref = refs.byNode.get(node.backendDOMNodeId) ?? `e${refs.next}`
-      line = line.replace('ref', ref)
-    }
-    if (size + line.length > MAX_TEXT) {
-      truncated++
-      if (ref !== undefined && refs.byNode.has(node.backendDOMNodeId)) cut.add(ref)
-      continue
-    }
-    if (ref !== undefined) {
-      count++
-      if (!refs.byNode.has(node.backendDOMNodeId)) {
-        refs.byNode.set(node.backendDOMNodeId, ref)
-        refs.nodes.set(ref, node.backendDOMNodeId)
-        refs.next++
+      if (!headed) {
+        size += header.length + 1
+        lines.push(header)
+        headed = true
       }
+      if (ref !== undefined) {
+        count++
+        if (!refs.byNode.has(key)) {
+          refs.byNode.set(key, ref)
+          refs.nodes.set(ref, { session, id: node.backendDOMNodeId })
+          refs.next++
+        }
+      }
+      size += line.length + 1
+      lines.push(line)
     }
-    size += line.length + 1
-    lines.push(line)
   }
   return { lines, count, truncated, cut }
 }
@@ -277,18 +299,37 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     } catch (e) {
       throw S.err('devtools_attached', 'Another debugger, probably DevTools, is attached to this tab. Ask the user to close DevTools on it, then try again.')
     }
-    c = { wc, page: pageOf(id, wc) }
+    // frames: DevTools session id -> {parent session, owner (the id of the frame in the parent holding it), targetId (the frame's own id), ready} of each out-of-process frame, at any depth.
+    c = { wc, page: pageOf(id, wc), frames: new Map() }
     channels.set(id, c)
-    wc.debugger.on('detach', () => { if (channels.get(id) === c) channels.delete(id) })
+    c.onMessage = (_e, method, params, session = '') => {
+      if (method === 'Target.attachedToTarget' && params.targetInfo.type === 'iframe') c.frames.set(params.sessionId, { parent: session, owner: params.targetInfo.parentFrameId, targetId: params.targetInfo.targetId, ready: prepare(c, params.sessionId) })
+      else if (method === 'Target.detachedFromTarget') c.frames.delete(params.sessionId)
+    }
+    wc.debugger.on('message', c.onMessage)
+    wc.debugger.on('detach', () => { wc.debugger.off('message', c.onMessage); if (channels.get(id) === c) channels.delete(id) })
     try {
-      // The page believes it has focus even when it is a background tab, so editors and :focus styles behave.
-      await send(c, 'Emulation.setFocusEmulationEnabled', { enabled: true })
-      await send(c, 'Accessibility.enable')
+      await prepare(c, '')
     } catch (e) {
       release(id)
       throw e
     }
     return c
+  }
+
+  // The page believes it has focus even when it is a background tab, so editors and :focus styles behave. Frames in other processes are separate DevTools targets, attached as they appear.
+  async function prepare(c, session) {
+    try {
+      await Promise.all([
+        send(c, 'Emulation.setFocusEmulationEnabled', { enabled: true }, session),
+        send(c, 'Accessibility.enable', undefined, session),
+        send(c, 'Target.setAutoAttach', AUTO_ATTACH, session)
+      ])
+      return true
+    } catch (e) {
+      if (!session) throw e
+      return false
+    }
   }
 
   // What an agent has been told about a tab's page outlives its DevTools channel (agent.finish detaches it) and ends with the page's document:
@@ -303,10 +344,11 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     return page
   }
 
-  function send(c, method, params) {
+  // `session` is a DevTools session id: '' is the tab's own, another one an out-of-process frame.
+  function send(c, method, params, session = '', ms = CALL_MS) {
     let timer
-    const timeout = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(S.err('timeout', `${method} timed out`)), CALL_MS) })
-    return Promise.race([c.wc.debugger.sendCommand(method, params), timeout]).finally(() => clearTimeout(timer))
+    const timeout = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(S.err('timeout', `${method} timed out`)), ms) })
+    return Promise.race([c.wc.debugger.sendCommand(method, params, session || undefined), timeout]).finally(() => clearTimeout(timer))
   }
 
   function release(id) {
@@ -339,21 +381,36 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     return true
   }
 
+  // The {session, id} of a ref's element; a frame that has gone away takes its refs with it.
   function node(c, ref) {
-    const backendNodeId = c.page.refs.nodes.get(ref)
-    if (backendNodeId === undefined) throw bad(`Unknown ref ${ref}: take a new browser_snapshot and use a ref from it`)
-    return backendNodeId
+    const found = c.page.refs.nodes.get(ref)
+    if (!found) throw bad(`Unknown ref ${ref}: take a new browser_snapshot and use a ref from it`)
+    if (found.session && !c.frames.has(found.session)) throw staleRef(ref)
+    return found
   }
 
   const staleRef = (ref) => bad(`Ref ${ref} is gone from the page: take a new browser_snapshot`)
 
+  // Where a frame's viewport starts in the tab's: its owner element's box, in the session of the frame holding it, and so up to the top.
+  async function offsetOf(c, session) {
+    const at = { x: 0, y: 0 }
+    for (let frame = c.frames.get(session); frame; frame = c.frames.get(frame.parent)) {
+      const { backendNodeId } = await send(c, 'DOM.getFrameOwner', { frameId: frame.targetId }, frame.parent)
+      const { quads } = await send(c, 'DOM.getContentQuads', { backendNodeId }, frame.parent)
+      at.x += quads[0][0]
+      at.y += quads[0][1]
+    }
+    return at
+  }
+
   // Scrolls the element into view and returns where its centre is in the viewport.
   async function locate(c, ref) {
-    const backendNodeId = node(c, ref)
+    const { session, id: backendNodeId } = node(c, ref)
     try {
-      await send(c, 'DOM.scrollIntoViewIfNeeded', { backendNodeId })
-      const { quads } = await send(c, 'DOM.getContentQuads', { backendNodeId })
-      const best = (quads || []).map(quadCenter).filter((q) => q.area > 0).sort((a, b) => b.area - a.area)[0]
+      await send(c, 'DOM.scrollIntoViewIfNeeded', { backendNodeId }, session)
+      const { quads } = await send(c, 'DOM.getContentQuads', { backendNodeId }, session)
+      const at = await offsetOf(c, session)
+      const best = (quads || []).map((quad) => quadCenter(quad.map((v, i) => v + (i % 2 ? at.y : at.x)))).filter((q) => q.area > 0).sort((a, b) => b.area - a.area)[0]
       if (!best) throw bad(`Ref ${ref} has no visible box`)
       return best
     } catch (e) {
@@ -362,10 +419,26 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     }
   }
 
+  // The accessibility tree of every frame, the top one first, each followed by the frames it holds: those of its process by frame id, those of other processes through their own sessions.
+  // A frame that goes away or does not answer while it is read is left out, with the frames in it.
+  async function readFrames(c) {
+    const enter = async (session, held) => ((await held.ready) ? read(session, (await send(c, 'Page.getFrameTree', undefined, session, FRAME_MS)).frameTree, true) : [])
+    const read = async (session, tree, main) => {
+      const { frame } = tree
+      const { nodes } = await send(c, 'Accessibility.getFullAXTree', main ? undefined : { frameId: frame.id }, session, session ? FRAME_MS : CALL_MS)
+      const inside = (tree.childFrames || []).map((child) => read(session, child, false))
+      for (const [other, held] of c.frames) {
+        if (held.parent === session && held.owner === frame.id) inside.push(enter(other, held))
+      }
+      const nested = (await Promise.all(inside.map((frames) => frames.catch(() => [])))).flat()
+      return [{ session, nodes, header: main && !session ? undefined : frameLine(frame, nodes) }, ...nested]
+    }
+    return read('', (await send(c, 'Page.getFrameTree')).frameTree, true)
+  }
+
   async function outlined(id) {
     const c = await channel(id)
-    const { nodes } = await send(c, 'Accessibility.getFullAXTree')
-    const { lines, count, truncated, cut } = outline(nodes, c.page.refs)
+    const { lines, count, truncated, cut } = outline(await readFrames(c), c.page.refs)
     return { c, lines, cut, doc: c.page.refs.doc, refs: count, text: render(lines, truncated) }
   }
 
@@ -419,7 +492,8 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
       const point = await locate(c, ref)
       await draw.glide(id, point)
       draw.highlight(id, { x: point.left, y: point.top, width: point.width, height: point.height })
-      try { await send(c, 'DOM.focus', { backendNodeId: node(c, ref) }) } catch { throw staleRef(ref) }
+      const { session, id: backendNodeId } = node(c, ref)
+      try { await send(c, 'DOM.focus', { backendNodeId }, session) } catch { throw staleRef(ref) }
     }
     if (clear) {
       await chord(id, c, parseKey('CmdOrCtrl+a'))
@@ -444,12 +518,12 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
   async function upload(id, { ref, files, look }) {
     checkFiles(files)
     const c = await channel(id)
-    const backendNodeId = node(c, ref)
+    const { session, id: backendNodeId } = node(c, ref)
     let described
-    try { described = (await send(c, 'DOM.describeNode', { backendNodeId })).node } catch { throw staleRef(ref) }
+    try { described = (await send(c, 'DOM.describeNode', { backendNodeId }, session)).node } catch { throw staleRef(ref) }
     const attrs = described.attributes || []
     const attr = (name) => { const i = attrs.findIndex((a, n) => n % 2 === 0 && a === name); return i < 0 ? undefined : attrs[i + 1] }
-    const setFiles = (target) => send(c, 'DOM.setFileInputFiles', { files, backendNodeId: target })
+    const setFiles = (target) => send(c, 'DOM.setFileInputFiles', { files, backendNodeId: target }, session)
     const single = bad('That file input takes one file; it has no multiple attribute')
     if (described.nodeName === 'INPUT' && attr('type')?.toLowerCase() === 'file') {
       if (files.length > 1 && attr('multiple') === undefined) throw single
@@ -463,12 +537,12 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
       const wc = c.wc
       let listener, timer
       const opened = new Promise((resolve) => {
-        listener = (_e, method, params) => { if (method === 'Page.fileChooserOpened') resolve(params) }
+        listener = (_e, method, params, from = '') => { if (method === 'Page.fileChooserOpened' && from === session) resolve(params) }
         wc.debugger.on('message', listener)
       })
       try {
-        await send(c, 'Page.enable')
-        await send(c, 'Page.setInterceptFileChooserDialog', { enabled: true })
+        await send(c, 'Page.enable', undefined, session)
+        await send(c, 'Page.setInterceptFileChooserDialog', { enabled: true }, session)
         await click(id, { ref, look: false })
         const late = new Promise((_resolve, reject) => { timer = setTimeout(() => reject(bad(`Clicking ${ref} opened no file chooser within ${CHOOSER_MS / 1000} s: use the ref of a file input, or of the control that opens one`)), CHOOSER_MS) })
         const chooser = await Promise.race([opened, late])
@@ -477,7 +551,7 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
       } finally {
         clearTimeout(timer)
         wc.debugger.off('message', listener)
-        if (!wc.isDestroyed() && wc.debugger.isAttached()) await send(c, 'Page.setInterceptFileChooserDialog', { enabled: false }).catch(() => {})
+        if (!wc.isDestroyed() && wc.debugger.isAttached()) await send(c, 'Page.setInterceptFileChooserDialog', { enabled: false }, session).catch(() => {})
       }
     }
     return answer(id, { uploaded: files.map((f) => path.basename(f)) }, look)
@@ -536,4 +610,4 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
   return { snapshot, click, type, upload, press, scroll, screenshot, wait, settle, landing, release, sent }
 }
 
-module.exports = { createAgentBrowser, parseKey, outline, compare, newRefs }
+module.exports = { createAgentBrowser, parseKey, outline, compare, newRefs, frameLine }

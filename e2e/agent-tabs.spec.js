@@ -1,11 +1,6 @@
 'use strict'
-const fs = require('node:fs')
-const os = require('node:os')
-const path = require('node:path')
-const http = require('node:http')
-const { spawn } = require('node:child_process')
 const { test, expect } = require('./fixtures')
-const { writeArc } = require('./arc-fixture')
+const { withStandaloneSkiff } = require('./standalone')
 
 // Where a page's view lives: the desk window (the one showing the shell) or the hidden agent window, and how that window stands.
 const where = (skiff, path) => skiff.app.evaluate(({ BrowserWindow }, url) => {
@@ -232,35 +227,7 @@ test('an agent tab shares its space\'s session and never opens in the incognito 
 
 // Playwright's debugger connection keeps a hidden page rendering by itself, so this runs a second Skiff with nothing attached and checks it over the command API only.
 test('without a debugger attached, a hidden agent page keeps its timers and animation frames running and can be captured', async ({ skiff }) => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-visual-'))
-  const home = path.join(root, 'home')
-  const data = path.join(root, 'data')
-  for (const dir of [home, data, path.join(home, 'app-data')]) fs.mkdirSync(dir, { recursive: true })
-  fs.writeFileSync(path.join(root, '.skiff-visual-fixture'), 'owned by this test')
-  writeArc(home, skiff.origin)
-  const port = new URL(skiff.origin).port
-  const env = { ...process.env, HOME: home, USERPROFILE: home, SKIFF_DATA: data, SKIFF_VISUAL_ROOT: root, SKIFF_VISUAL_PORT: port, SKIFF_VISUAL_CONSENT: '0', SKIFF_VISUAL_THEME: 'light', SKIFF_VISUAL_EXTENSIONS: '0', SKIFF_BUILTIN_EXTENSIONS: '[]', XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache') }
-  delete env.ELECTRON_RUN_AS_NODE
-  const child = spawn(require('electron'), [path.join(__dirname, 'electron-entry.js'), '--force-device-scale-factor=1'], { env, detached: true, stdio: 'ignore' })
-  const exited = new Promise((resolve) => child.once('exit', resolve))
-  try {
-    const file = path.join(data, 'api.json')
-    await expect.poll(() => fs.existsSync(file) && fs.statSync(file).size > 0, { timeout: 20_000 }).toBe(true)
-    const api = JSON.parse(fs.readFileSync(file, 'utf8'))
-    const rpc = (method, params) => new Promise((resolve, reject) => {
-      const req = http.request({ host: '127.0.0.1', port: api.port, path: '/rpc', method: 'POST', headers: { Authorization: `Bearer ${api.token}` } }, (res) => {
-        const chunks = []
-        res.on('data', (chunk) => chunks.push(chunk))
-        res.on('end', () => {
-          const out = JSON.parse(Buffer.concat(chunks))
-          if (out.ok) resolve(out.result)
-          else reject(Object.assign(new Error(out.error.message), out.error))
-        })
-      })
-      req.on('error', reject)
-      req.end(JSON.stringify({ method, params }))
-    })
-    await expect.poll(() => rpc('state.get').then((s) => s.spaces.length).catch(() => 0)).toBeGreaterThan(0)
+  await withStandaloneSkiff(skiff, async (rpc) => {
     const tab = await rpc('tabs.create', { url: skiff.origin + '/agent/live', agent: 'omp' })
     const sample = async () => {
       const match = /ticks (\d+) frames (\d+)/.exec((await rpc('tabs.read', { id: tab.id })).text)
@@ -288,11 +255,5 @@ test('without a debugger attached, a hidden agent page keeps its timers and anim
     const state = await rpc('state.get')
     expect(state.tabs.map((t) => t.id).sort()).toEqual([tab.id, user.id].sort())
     expect(state.tabs.find((t) => t.id === tab.id)).toMatchObject({ agent: 'omp' })
-  } finally {
-    try { process.kill(-child.pid, 'SIGTERM') } catch {}
-    const timer = setTimeout(() => { try { process.kill(-child.pid, 'SIGKILL') } catch {} }, 5000)
-    await exited
-    clearTimeout(timer)
-    fs.rmSync(root, { recursive: true, force: true })
-  }
+  })
 })

@@ -54,6 +54,7 @@ Opening a tab and navigating (with `agent`) wait for the page to load and answer
 - `changed` lists what differs from the last outline you were given, one line each: `+ <line>` came, `- <line>` went, `~ <line>` is a ref whose line changed (shown as it is now). `Nothing on the page changed.` means just that.
 - `text` is the whole outline. You get it when there is no earlier outline of this page, when the action led to a new page, or when the difference would be longer than the outline.
 - Lines without a ref, like `status "Saved"` or `alert "Card declined"`, are what the page says back: read them to see whether an action worked.
+- The outline covers every iframe too, cross-site ones included (a card form's fields, a login widget). The elements of a frame come after a line `frame "<title or name>" <origin>`, and their refs work like any other.
 - Pass `"look": false` on an action when you do not need the answer (for example a click you will follow with another click); it returns at once with only the short result.
 
 A ref stays valid for as long as its element is on the page, also after later actions and when the element has scrolled out of the outline. There is no need to take another snapshot, or to read the page again after an action, unless the answer leaves you unsure. A ref whose element is gone fails as stale; refs of a page you left (a new page in the tab) start again from `e1`. After typing into an autocomplete or search-as-you-type field, look at the answer: the suggestions appear in it, with refs.

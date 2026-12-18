@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Same document</title>
+<style>body{margin:0;padding:16px;font:16px system-ui;background:#fff}input{display:block;width:240px;padding:6px;margin:8px 0}</style>
+</head>
+<body>
+<label>Same name<input id="name" aria-label="Same name"></label>
+<button id="go" type="button">Same go</button>
+<script>
+window.log = []
+document.getElementById('go').addEventListener('click', () => window.log.push('go'))
+</script>
+</body>
+</html>

@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent frames</title>
+<style>body{margin:0;padding:20px;font:16px system-ui;background:#fff;color:#111}iframe{position:absolute;top:var(--top);border:0;width:max(50%,2px);height:300px}#same{left:0}#cross{left:50%}</style>
+</head>
+<body>
+<h1>Checkout</h1>
+<button id="top" type="button">Top go</button>
+<iframe id="same" title="Same frame" name="same" src="/agent-frame-same"></iframe>
+<iframe id="cross" title="Cross frame" name="cross"></iframe>
+<script>
+window.log = []
+document.getElementById('top').addEventListener('click', () => window.log.push('top'))
+// ?far pushes both frames well below the first screen.
+document.documentElement.style.setProperty('--top', location.search.includes('far') ? '2520px' : '120px')
+document.body.style.height = location.search.includes('far') ? '3000px' : 'auto'
+document.getElementById('cross').src = `http://listed.test:${location.port}/agent-frame-cross${location.search}`
+// ?churn moves the cross-site frame between two sites all the time, so its process comes and goes under whoever reads the page, for about three seconds.
+if (location.search.includes('churn')) {
+  let n = 0
+  const churn = setInterval(() => {
+    if (n > 100) return clearInterval(churn)
+    document.getElementById('cross').src = `http://${n++ % 2 ? '127.0.0.1' : 'listed.test'}:${location.port}/agent-frame-leaf`
+  }, 30)
+}
+</script>
+</body>
+</html>

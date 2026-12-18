@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cross document</title>
+<style>html,body{background:#e91e8c}body{margin:0;padding:16px;font:16px system-ui}input{display:block;width:240px;padding:6px;margin:8px 0}iframe{display:block;border:0;width:300px;height:120px;margin-top:12px}#pane{position:absolute;left:340px;top:16px;width:200px;height:80px;overflow:auto;background:#fff}#pane div{height:300px}#file{position:absolute;left:340px;top:110px}#attach{position:absolute;left:340px;top:140px}</style>
+</head>
+<body>
+<label>Cross name<input id="name" aria-label="Cross name"></label>
+<button id="go" type="button">Cross go</button>
+<div id="pane"><button id="deep" type="button">Pane go</button><div></div></div>
+<input id="file" type="file" aria-label="Cross file">
+<button id="attach" type="button">Cross attach</button>
+<input id="hidden" type="file" hidden>
+<iframe id="leaf" title="Leaf frame" name="leaf"></iframe>
+<script>
+window.log = []
+if (location.search.includes('busy')) setInterval(() => { const t = Date.now(); while (Date.now() - t < 120); }, 130)
+document.getElementById('go').addEventListener('click', () => window.log.push('go'))
+document.getElementById('attach').addEventListener('click', () => document.getElementById('hidden').click())
+// A third site again (the page that embeds this document), so the leaf is its own process, nested inside another one.
+document.getElementById('leaf').src = `http://127.0.0.1:${location.port}/agent-frame-leaf`
+</script>
+</body>
+</html>

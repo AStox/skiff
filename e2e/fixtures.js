@@ -58,7 +58,7 @@ const test = base.extend({
         return
       }
       const route = request.url.split('?')[0]
-      if (['/pointer-fixture', '/drag-region-fixture', '/scroll-fixture', '/agent-form', '/agent-upload', '/tone-fixture', '/fullscreen-fixture'].includes(route)) {
+      if (['/pointer-fixture', '/drag-region-fixture', '/scroll-fixture', '/agent-form', '/agent-frames', '/agent-frame-same', '/agent-frame-cross', '/agent-frame-leaf', '/agent-upload', '/tone-fixture', '/fullscreen-fixture'].includes(route)) {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         return response.end(fs.readFileSync(path.join(__dirname, route.slice(1) + '.html')))
       }
