@@ -156,16 +156,21 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   await expect(frame.locator('.chat-card')).toHaveCount(0)
   expect(bb.calls().at(-1).args).toEqual(['thread', 'interactions', 'approve', 'int_1', THREAD, '--json'])
 
-  // Take over from the header: the agent is paused and the conversation folds, giving the page its room.
+  // Take over from the header: the agent is paused and the conversation folds, giving the page its room. Nothing is sent to bb: the agent learns from user_has_control.
+  const told = bb.tells().length
   await frame.locator('#convo-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('user')
   await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
   await expect(frame.locator('#rail-take')).toHaveText('Give back')
-  // Giving back from the rail opens it again.
+  await skiff.shell.waitForTimeout(500)
+  expect(bb.tells().length).toBe(told)
+  // Giving back from the rail opens it again, and wakes the agent with one message.
   await frame.locator('#rail-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('agent')
   await expect.poll(() => pageBounds(skiff, url)).toEqual(open)
-  // Opened by hand while the user has the tab, giving back with a note sends the note first.
+  await expect.poll(() => bb.tells().length).toBe(told + 1)
+  expect(bb.tells().at(-1).input).toMatch(/^The user took over tab .* \(t\w+\) in Skiff and has now given it back to you\. The page may have changed while they had it: look at it again, then carry on with your task\.$/)
+  // Opened by hand while the user has the tab, giving back with a note sends the note and the give back line as one message.
   await frame.locator('#convo-take').click()
   await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
   await frame.locator('#rail-open').click()
@@ -173,7 +178,11 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   await frame.locator('#composer-text').fill('Added both, carry on')
   await frame.locator('#convo-take').click()
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).agentControl).toBe('agent')
-  expect(bb.tells().at(-1).input).toBe('Added both, carry on')
+  await expect.poll(() => bb.tells().length).toBe(told + 2)
+  await skiff.shell.waitForTimeout(500)
+  expect(bb.tells().length).toBe(told + 2)
+  expect(bb.tells().at(-1).input).toMatch(/^Added both, carry on\n\nThe user took over tab .* in Skiff and has now given it back to you\. /)
+  await expect(frame.locator('#composer-text')).toHaveValue('')
   await expect(frame.locator('#convo')).toBeVisible()
 
   // Folded again, the page gets its room back.

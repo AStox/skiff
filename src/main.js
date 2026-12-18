@@ -458,7 +458,7 @@ function createFrame(id) {
   return view
 }
 
-// The control layer: a transparent view over a page an agent is driving. While the agent works it draws the agent's cursor and swallows the user's mouse over the page (keys are dropped in the page's before-input-event); when the user has the tab, or an agent asks for it, it is only a strip across the top.
+// The control layer: a transparent view over a page an agent holds. Until the user takes the tab over (and while the agent is not done) it veils the page, draws the agent's cursor and swallows the user's mouse (keys are dropped in the page's before-input-event); when the user has the tab, or an agent asks for it, it is only a strip across the top.
 const STRIP = 44
 const picking = new Map()
 function controlMode(tab) {
@@ -469,7 +469,7 @@ function controlMode(tab) {
   if (!tab.agent) return null
   // In a desk window the frame's rail says who has the tab and offers Take over and Give back, so the page needs no strip of its own.
   if (tab.agentControl === 'user') return frameSpec ? null : 'user'
-  return tab.agentState === 'working' ? 'lock' : null
+  return tab.agentState === 'done' ? null : 'lock'
 }
 
 function createControl(id) {
@@ -481,6 +481,14 @@ function createControl(id) {
   // It asks for the state itself once loaded.
   seen.set(view, pushed)
   return view
+}
+
+// The user pressed a key on a locked page: the layer offers Take over, and takes the keyboard so Tab reaches it and the user's shortcuts (which the page's guard also drops) work again.
+function blocked(id) {
+  const view = controls.get(id)
+  if (!view || view.webContents.isDestroyed()) return
+  sendEvent(view.webContents, 'agent-blocked', null)
+  view.webContents.focus()
 }
 
 function destroyControl(id) {
@@ -641,7 +649,10 @@ function createView(tab) {
   wc.on('before-input-event', (event, input) => {
     const agent = agentBrowser.sent(id, input)
     if (agent !== ignoringMenu) wc.setIgnoreMenuShortcuts(ignoringMenu = agent)
-    if (!agent && controlMode(S.findTab(state, id)) === 'lock') event.preventDefault()
+    if (!agent && controlMode(S.findTab(state, id)) === 'lock') {
+      event.preventDefault()
+      if (input.type === 'keyDown' || input.type === 'rawKeyDown') blocked(id)
+    }
   })
   wc.on('did-start-loading', () => update({}, { loading: true }))
   wc.on('enter-html-full-screen', () => setHtmlFullscreen(id))
@@ -2526,10 +2537,15 @@ function finishTab(p) {
 
 // What the user did to a tab, said to its agent: a Skiff chat gets it as a message (now, or as its next turn if one is running); another agent gets it on its next call on the tab.
 const tabNotes = new Map()
-function tellAgent(tab, text) {
+// wake: a message for the agent's bb thread (tab.agentThread), which starts its next turn; a Skiff chat gets text instead.
+function tellAgent(tab, text, wake) {
   const chat = tabChat.get(tab.id)
   pushAi('agent-note', { tabId: tab.id, agent: tab.agent, text })
-  if (!chat) return void tabNotes.set(tab.id, text)
+  if (!chat) {
+    tabNotes.set(tab.id, text)
+    if (wake && tab.agentThread) conversations.send(tab.agentThread, { text: wake }).catch((e) => logger.warn('give back message failed', { tab: tab.id, err: e.message }))
+    return
+  }
   const notes = chatNotes.get(chat) || new Map()
   notes.set(tab.id, text)
   chatNotes.set(chat, notes)
@@ -2551,6 +2567,7 @@ function sendNotes(chat) {
   }
 }
 const tabLabel = (tab) => `${tab.title || tab.url} (${tab.id})`
+const giveBackText = (tab) => `The user took over tab ${tabLabel(tab)} in Skiff and has now given it back to you. The page may have changed while they had it: look at it again, then carry on with your task.`
 
 function finishDriven(chatId, agent) {
   const ids = driven.get(chatId)
@@ -2685,21 +2702,21 @@ command('agent.answerTab', 'The user answers an agent\'s request for a tab: allo
   answerRequest(p.id)
   return { agent, allowed }
 })
-command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive it with the browser tools (it starts idle). Replaces the agent that had it', { id: string, agent: agentProp }, ['id', 'agent'], (p) => {
+command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive it with the browser tools (it starts idle, and the tab is locked for the user until they take it over). Replaces the agent that had it', { id: string, agent: agentProp }, ['id', 'agent'], (p) => {
   const tab = mutate(S.handToAgent)(p)
   answerRequest(tab.id)
   return { tabId: tab.id, agent: tab.agent }
 })
-command('agent.takeOver', 'The user takes control of a tab an agent is using: the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat', ids, ['id'], (p) => {
+command('agent.takeOver', 'The user takes control of a tab an agent holds (locked for the user until then): the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat; an agent in a bb thread learns from that error', ids, ['id'], (p) => {
   const tab = mutate(S.takeOver)(p)
   driving.get(tab.id)?.abort(S.err('user_has_control', 'The user has taken over this tab. Stop using it and wait until they give it back.'))
   agentBrowser.release(tab.id)
   tellAgent(tab, `The user took over tab ${tabLabel(tab)}. Stop using it until they give it back.`)
   return { tabId: tab.id, control: 'user' }
 })
-command('agent.giveBack', 'The user gives a tab back to its agent: a Skiff chat agent is told in the chat, another one in the notice of its next call on the tab', ids, ['id'], (p) => {
+command('agent.giveBack', 'The user gives a tab back to its agent, which can use it again and finds the page as it is: a Skiff chat agent is told in the chat, an agent in a bb thread (tabs.create {thread}) gets a message that starts its next turn, and the next call on the tab carries the notice', ids, ['id'], (p) => {
   const tab = mutate(S.giveBack)(p)
-  tellAgent(tab, `The user gave tab ${tabLabel(tab)} back to you. You can continue.`)
+  tellAgent(tab, `The user gave tab ${tabLabel(tab)} back to you. You can continue.`, giveBackText(tab))
   return { tabId: tab.id, control: 'agent' }
 })
 // The conversation beside an agent tab whose agent runs in bb (tab.agentThread), read and answered through the bb CLI; what is sent shows in bb too.
@@ -2783,16 +2800,31 @@ command('conversation.get', "The conversation of the bb thread an agent tab name
   }
   return conversations.watch(tab.agentThread, tab.id, p.open === true)
 })
-command('conversation.send', "Send a message to the agent of an agent tab's conversation, through bb thread tell, so it shows in bb as well. Optional: attachments (ids from conversation.attach), model, reasoningLevel, serviceTier, permissionMode, plan (the provider's plan action), mode (steer, the default, sends into a running turn; queue waits for it to end; auto) and sendAt (an ISO time, or a delay like 10m)", { id: string, text: string, attachments: strings, model: string, reasoningLevel: string, serviceTier: string, permissionMode: string, plan: boolean, mode: { enum: ['steer', 'queue', 'auto'] }, sendAt: string }, ['id'], async (p) => {
+command('conversation.send', "Send a message to the agent of an agent tab's conversation, through bb thread tell, so it shows in bb as well. Optional: attachments (ids from conversation.attach), model, reasoningLevel, serviceTier, permissionMode, plan (the provider's plan action), mode (steer, the default, sends into a running turn; queue waits for it to end; auto) and sendAt (an ISO time, or a delay like 10m). giveBack: true gives the tab back to the agent too (the user holds it) and adds the give back line to the message, so the agent gets one message, not two", { id: string, text: string, attachments: strings, model: string, reasoningLevel: string, serviceTier: string, permissionMode: string, plan: boolean, mode: { enum: ['steer', 'queue', 'auto'] }, sendAt: string, giveBack: boolean }, ['id'], async (p) => {
   const tab = conversationTab(p.id)
   const picked = (p.attachments || []).map((a) => {
     if (!attachments.has(a)) throw S.err('not_found', `No attachment ${a}`)
     return attachments.get(a)
   })
   if (!p.text?.trim() && !picked.length) throw S.err('bad_params', 'Write a message or attach something')
-  const result = await conversations.send(tab.agentThread, { ...p, files: picked.filter((a) => a.kind === 'file').map((a) => a.file), images: picked.filter((a) => a.kind === 'image').map((a) => a.file) })
-  for (const a of p.attachments || []) attachments.delete(a)
-  return result
+  // The tab changes hands before the message goes, so the agent's first call finds it; a failed send takes it back.
+  if (p.giveBack) {
+    if (tab.agentControl !== 'user') throw S.err('bad_params', 'The user does not have this tab')
+    mutate(S.giveBack)({ id: tab.id })
+    tellAgent(tab, `The user gave tab ${tabLabel(tab)} back to you. You can continue.`)
+  }
+  const text = p.giveBack ? [p.text?.trim(), giveBackText(tab)].filter(Boolean).join('\n\n') : p.text
+  try {
+    const result = await conversations.send(tab.agentThread, { ...p, text, files: picked.filter((a) => a.kind === 'file').map((a) => a.file), images: picked.filter((a) => a.kind === 'image').map((a) => a.file) })
+    for (const a of p.attachments || []) attachments.delete(a)
+    return result
+  } catch (e) {
+    if (p.giveBack) {
+      mutate(S.takeOver)({ id: tab.id })
+      tabNotes.delete(tab.id)
+    }
+    throw e
+  }
 })
 command('conversation.attach', "Prepare an attachment for conversation.send and return {attachments: [{id, name, kind (image or file), type, size, thumb?}]}: kind screenshot (the tab's page as it is on screen), page (its title, address, selection and text), element (the user clicks an element of the page: its HTML and text, and a picture of it; [] if they press Escape or conversation.cancelPick), or file (name, type and data, base64, at most 25 MB)", { id: string, kind: { enum: ['screenshot', 'page', 'element', 'file'] }, name: string, type: string, data: string }, ['id', 'kind'], async (p) => {
   const tab = conversationTab(p.id)

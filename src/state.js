@@ -71,7 +71,7 @@ const OFFSET = 28
 const HOSTS = 200
 const AI = { agents: [], agent: '', model: '', effort: '', machine: '' }
 const CHAT = /^skiff:\/\/chat\/c[0-9a-f]{12}$/
-// Who may drive a tab, and where that stands. Only the agent's name is saved; the rest is runtime, and a restored tab is idle.
+// Who may drive a tab, and where that stands. Only the agent's name and the user's take over are saved; the rest is runtime, and a restored tab is idle.
 // A bb thread id, as an agent running in bb names its conversation (BB_THREAD_ID).
 const THREAD = /^thr_[A-Za-z0-9_-]{1,64}$/
 const threadOf = (value) => {
@@ -286,9 +286,10 @@ function load(raw = {}) {
   for (const tab of s.tabs) {
     if (tab.order !== undefined && !Number.isFinite(tab.order)) delete tab.order
     if (!Number.isSafeInteger(tab.desktopId)) delete tab.desktopId
+    const control = tab.agentControl === 'user' ? 'user' : 'agent'
     for (const key of AGENT_RUNTIME) delete tab[key]
     const agent = typeof tab.agent === 'string' ? tab.agent.trim().slice(0, 40) : ''
-    if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: 'agent', agentAt: 0 })
+    if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: control, agentAt: 0 })
     else { delete tab.agent; delete tab.agentHanded }
     if (!tab.agent || !THREAD.test(tab.agentThread)) delete tab.agentThread
     // The conversation is open unless folded (agentPanel false).
@@ -917,11 +918,11 @@ function persistable(s) {
   const gone = new Set(s.spaces.filter((x) => x.incognito).map((x) => x.id))
   const keep = (map) => Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key.split('/')[0])))
   const { deskSize, deskTop, deskFramed, deskAvoid, desktops, userPeek, activeTabByDesktop, ordinaryActiveTabId, ...rest } = s
-  // A tab is saved without its open-intent; an agent tab with its agent's name only (who is working and who has control is runtime state).
+  // A tab is saved without its open-intent; an agent tab with its agent's name, and the user's hold on it if they took it over (a restart must not hand it back), only.
   const stored = (t) => {
     if (t.agent === undefined && !t.intent) return t
     const { intent, ...saved } = t
-    return Object.fromEntries(Object.entries(saved).filter(([key]) => !AGENT_RUNTIME.includes(key)))
+    return Object.fromEntries(Object.entries(saved).filter(([key]) => !AGENT_RUNTIME.includes(key) || (key === 'agentControl' && t.agentControl === 'user')))
   }
   const savedTabs = storedTabs(s)
   const savedActive = savedTabs.some((t) => t.id === s.activeTabId) ? s.activeTabId : (savedTabs.some((t) => t.id === s.ordinaryActiveTabId) ? s.ordinaryActiveTabId : null)

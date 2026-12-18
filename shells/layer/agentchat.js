@@ -175,10 +175,10 @@
     )
   }
 
-  // Giving the tab back with something typed sends it as the note.
-  async function giveBack() {
-    if (text.value.trim() || atts.length) await send()
-    call('agent.giveBack', { id: tabId })
+  // Giving the tab back with something typed sends it as the note, in the one message that also says the tab was given back.
+  function giveBack() {
+    if (text.value.trim() || atts.length) send({ giveBack: true })
+    else call('agent.giveBack', { id: tabId })
   }
 
   const here = (item) => item.kind === 'tool' && (item.tabs?.includes(tabId) || (typeof item.detail === 'string' && item.detail.includes(tabId)))
@@ -634,7 +634,7 @@
     const body = text.value
     if (sending || (!body.trim() && !atts.length) || !t) return
     const c = choice()
-    const params = { id: tabId, text: body, attachments: atts.map((a) => a.id), mode: opts.mode || 'auto', ...(opts.sendAt && { sendAt: opts.sendAt }) }
+    const params = { id: tabId, text: body, attachments: atts.map((a) => a.id), mode: opts.mode || 'auto', ...(opts.sendAt && { sendAt: opts.sendAt }), ...(opts.giveBack && { giveBack: true }) }
     for (const key of ['model', 'reasoningLevel', 'serviceTier', 'permissionMode']) if (c[key] !== undefined) params[key] = c[key]
     if (c.plan) params.plan = true
     sending = true

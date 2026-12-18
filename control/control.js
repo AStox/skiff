@@ -5,6 +5,8 @@ const $ = (name) => document.getElementById(name)
 let state = null
 let placed = false
 let fadeTimer = null
+let hideTimer = null
+let bumped = 0
 
 const button = (text, onclick, quiet) => {
   const el = document.createElement('button')
@@ -27,6 +29,7 @@ function render() {
   document.body.dataset.mode = mode
   $('label').textContent = who
   $('text').dataset.who = who
+  $('pill-text').textContent = `${who} has this tab`
   if (mode === 'request') {
     $('text').textContent = `${who} wants to use this tab`
     $('actions').replaceChildren(button('Deny', () => call('agent.answerTab', { id, allow: false }), true), button('Allow', () => call('agent.answerTab', { id, allow: true })))
@@ -37,6 +40,26 @@ function render() {
     $('text').textContent = `${who} is using this tab`
     $('actions').replaceChildren(button('Take over', () => call('agent.takeOver', { id })))
   }
+}
+
+// The user pressed or typed on the locked page: offer Take over for a few seconds after the last attempt.
+function blocked() {
+  if (document.body.dataset.mode !== 'lock') return
+  const pill = $('pill')
+  const now = Date.now()
+  if (pill.classList.contains('show') && now - bumped > 250) {
+    pill.classList.remove('bump')
+    pill.getBoundingClientRect()
+    pill.classList.add('bump')
+  }
+  bumped = now
+  pill.classList.add('show')
+  clearTimeout(hideTimer)
+  hideTimer = setTimeout(function away() {
+    // It stays while the pointer or the keyboard is on it.
+    if (pill.matches(':hover, :focus-within')) hideTimer = setTimeout(away, 1000)
+    else pill.classList.remove('show', 'bump')
+  }, 4000)
 }
 
 // The cursor glides over ms; the first appearance starts a little way off so it is seen arriving.
@@ -71,6 +94,9 @@ function highlight(rect) {
   fadeTimer = setTimeout(() => el.classList.remove('on'), 5000)
 }
 
+$('pill-take').addEventListener('click', () => call('agent.takeOver', { id }))
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#pill, #bar')) blocked() })
+skiff.on('agent-blocked', blocked)
 skiff.on('state', (s) => { state = s; render() })
 skiff.on('agent-cursor', moveCursor)
 skiff.on('agent-ripple', ripple)

@@ -246,6 +246,42 @@ test('while an agent works its page is locked: a person\'s clicks and keys are s
   await agent(skiff, 'tabs.press', tab.id, { key: 'Tab' })
 })
 
+test('a tab an agent holds stays locked while it is idle: a click and a key are swallowed, the pill offers Take over, and it takes the tab', async ({ skiff }) => {
+  const tab = await skiff.rpc('tabs.create', { url: href(skiff, FORM) })
+  await expect.poll(() => inPage(skiff, FORM, 'document.readyState').catch(() => '')).toBe('complete')
+  await skiff.rpc('tabs.handToAgent', { id: tab.id, agent: 'bb' })
+  expect((await skiff.state()).tabs.find((t) => t.id === tab.id)).toMatchObject({ agentState: 'idle', agentControl: 'agent' })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const layer = await control(skiff, tab.id)
+  await expect(layer.locator('body')).toHaveAttribute('data-mode', 'lock')
+  await expect(layer.locator('#veil')).toHaveCSS('background-color', 'rgba(128, 128, 128, 0.16)')
+  await expect(layer.locator('body')).toHaveCSS('cursor', 'not-allowed')
+  const pill = layer.locator('#pill')
+  await expect(pill).not.toHaveClass(/show/)
+
+  // A real click lands on the layer, not the page, and the pill appears.
+  await nativeClick(skiff, FORM, '#run')
+  await expect(pill).toHaveClass(/show/)
+  await expect(layer.locator('#pill-text')).toHaveText('bb has this tab')
+  expect((await log(skiff, FORM)).clicks.filter((c) => c.target === 'run')).toEqual([])
+  // It fades about four seconds after the last attempt, and a key the page drops brings it back.
+  await expect(pill).not.toHaveClass(/show/, { timeout: 8000 })
+  await humanKeys(skiff, FORM, 'zz')
+  await expect(pill).toHaveClass(/show/)
+  expect((await log(skiff, FORM)).keys).not.toContain('z')
+  // The layer now has the keyboard: the user's shortcuts work again, and Tab reaches the pill's button.
+  await expect.poll(() => skiff.app.evaluate(({ webContents }) => webContents.getAllWebContents().some((w) => w.isFocused() && w.getURL().includes('/control/control.html')))).toBe(true)
+  await layer.keyboard.press('Tab')
+  await expect(layer.locator('#pill-take')).toBeFocused()
+
+  // Its button takes the tab over: the agent is refused and the user's click lands.
+  await layer.locator('#pill-take').click()
+  await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.id === tab.id).agentControl)).toBe('user')
+  expect(await refused(agent(skiff, 'tabs.snapshot', tab.id))).toBe('user_has_control')
+  await nativeClick(skiff, FORM, '#run')
+  await expect.poll(async () => (await log(skiff, FORM)).clicks.filter((c) => c.target === 'run').length).toBe(1)
+})
+
 test('an agent tab shows working, then done with an unseen mark that viewing clears, and works again on its next call', async ({ skiff }) => {
   await skiff.rpc('settings.set', { agentAutoArchive: false })
   const tab = await formTab(skiff)

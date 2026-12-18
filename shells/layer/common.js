@@ -104,7 +104,7 @@ function favicon(tab, fallback = h('span', { class: 'favicon letter', 'aria-hidd
 
 const tabCount = (n) => `${n} ${n === 1 ? 'tab' : 'tabs'}`
 
-// A tab carries agent marks (name, dot, working ring) only while its control banner shows: an agent asks for it, the user took it over, or the agent works in it. Mirrors controlMode in src/main.js.
+// A tab carries agent marks (name, dot, working ring) while its control layer shows: an agent asks for it, the user took it over, or an agent holds it and is not done. Mirrors controlMode in src/main.js.
 // The mark is the agent's name and a dot, pulsing while it works, steady while it waits or asks.
 const AGENT_STATES = { working: 'working', idle: 'waiting', done: 'done', asking: 'asking for this tab' }
 // An agent tab's frame is thicker and its page smaller: an edge all round, and on one side (settings.agentSide, left by default) the rail, or the conversation when it is open. src/state.js agentInsets has the same numbers.
@@ -118,7 +118,7 @@ function agentInsets(tab, width, side) {
   const panel = tab.agentThread && tab.agentPanel !== false ? agentPanelWidth(width) : AGENT_RAIL
   return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
-const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState === 'working')))
+const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState !== 'done')))
 const agentNameOf = (tab) => (agentMarked(tab) ? tab.agentRequest?.agent || tab.agent : '')
 function agentDot(tab) {
   const name = agentNameOf(tab)

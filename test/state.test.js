@@ -1136,7 +1136,6 @@ test('an agent tab is saved with its agent name only and comes back idle, still 
   agent.agentUnseen = true
   agent.agentSummary = 'x'
   agent.agentRequest = { agent: 'bb' }
-  S.takeOver(s, { id: agent.id }, 3)
   const saved = JSON.parse(JSON.stringify(S.persistable(s)))
   const stored = saved.tabs.find((t) => t.id === agent.id)
   assert.deepEqual(Object.keys(stored).filter((k) => k.startsWith('agent')), ['agent'])
@@ -1146,6 +1145,21 @@ test('an agent tab is saved with its agent name only and comes back idle, still 
   // A saved agent mark on something an agent cannot drive is dropped.
   const odd = S.load({ ...saved, tabs: [{ ...stored, agent: '  ' }, { ...stored, id: 'tchat', url: 'skiff://chat/c0123456789ab', chat: { agent: 'x', sessionId: null } }] })
   assert.deepEqual(odd.tabs.map((t) => t.agent), [undefined, undefined])
+})
+
+test('a take over survives a restart, and is saved only while the user holds the tab', () => {
+  const s = S.load()
+  const tab = S.createTab(s, { url: 'agent.example', agent: 'omp' }, 2)
+  S.takeOver(s, { id: tab.id }, 3)
+  const saved = JSON.parse(JSON.stringify(S.persistable(s)))
+  assert.deepEqual(Object.keys(saved.tabs[0]).filter((k) => k.startsWith('agent')), ['agent', 'agentControl'])
+  const back = S.load(saved)
+  assert.deepEqual([back.tabs[0].agentControl, back.tabs[0].agentState], ['user', 'idle'])
+  assert.throws(() => S.agentCall(back, { agent: 'omp', tabId: tab.id }, 5), { code: 'user_has_control' })
+  S.giveBack(back, { id: tab.id }, 6)
+  assert.deepEqual(Object.keys(S.persistable(back).tabs[0]).filter((k) => k.startsWith('agent')), ['agent'])
+  // Anything but 'user' in a saved file is the agent's.
+  assert.equal(S.load({ ...saved, tabs: [{ ...saved.tabs[0], agentControl: 'x' }] }).tabs[0].agentControl, 'agent')
 })
 
 test('agent tabs open in a normal space; the incognito space is refused', () => {

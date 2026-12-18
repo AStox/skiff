@@ -88,7 +88,7 @@ test('a right click on a plain tab opens Copy Link and Close; Close archives it 
   await expect(icon(buoy, id)).toHaveCount(0)
 })
 
-test('an agent tab\'s icon is marked only while its banner shows: working, taken over or asked for; idle and done look ordinary', async ({ skiff }) => {
+test('an agent tab\'s icon is marked while its layer shows: working (pulsing), idle or taken over (steady), or asked for; done looks ordinary', async ({ skiff }) => {
   await skiff.rpc('settings.set', { agentAutoArchive: false })
   const id = await createTab(skiff, '/one?agent', { agent: 'omp' })
   const buoy = await skiff.bar()
@@ -101,8 +101,9 @@ test('an agent tab\'s icon is marked only while its banner shows: working, taken
   await expect(dot).toHaveCSS('background-color', 'rgb(122, 90, 248)')
 
   await skiff.rpc('agent.giveBack', { id })
-  await expect(dot).toHaveCount(0)
-  await expect(tab).toHaveAttribute('aria-label', title)
+  await expect(dot).toHaveAttribute('data-state', 'idle')
+  await expect(tab).toHaveAttribute('aria-label', `${title}, omp idle`)
+  await expect(dot).toHaveCSS('animation-name', 'none')
 
   await skiff.rpc('agent.takeOver', { id })
   await expect(dot).toHaveAttribute('data-state', 'idle')
@@ -120,6 +121,21 @@ test('an agent tab\'s icon is marked only while its banner shows: working, taken
   await expect(tab.locator('.buoy-unread')).toHaveCount(1)
   await skiff.rpc('tabs.activate', { id })
   await expect(tab.locator('.buoy-unread')).toHaveCount(0)
+})
+
+test('a tab an agent holds stays marked in the pill while it is idle, with no working ring, and loses the mark when the agent finishes', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { agentAutoArchive: false })
+  const id = await createTab(skiff, '/one?held')
+  await skiff.rpc('tabs.handToAgent', { id, agent: 'omp' })
+  const buoy = await skiff.bar()
+  const tab = icon(buoy, id)
+  await expect(tab).toHaveAttribute('data-agent-state', 'idle')
+  await expect(tab).toHaveClass(/agent-tab/)
+  await expect(tab).not.toHaveClass(/agent-working/)
+  await expect(tab).toHaveAttribute('aria-label', 'Fixture reading, omp idle')
+  await skiff.rpc('agent.finish', { tabId: id, agent: 'omp' })
+  await expect(tab).not.toHaveClass(/agent-tab/)
+  await expect(tab).toHaveAttribute('aria-label', 'Fixture reading')
 })
 
 test('a working dot pulses, steady under reduced motion, and a tab an agent asks for shows a red dot with the words', async ({ skiff }) => {

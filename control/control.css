@@ -1,6 +1,8 @@
 :root { --agent: #7a5af8; }
 html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; color-scheme: light dark; font: 13px/1.2 -apple-system, BlinkMacSystemFont, system-ui, sans-serif; user-select: none; -webkit-user-select: none; }
-body[data-mode="lock"] { cursor: default; }
+body[data-mode="lock"] { cursor: not-allowed; }
+#veil { position: fixed; inset: 0; display: none; background: rgba(128, 128, 128, .16); pointer-events: none; }
+body[data-mode="lock"] #veil { display: block; }
 #rim { position: fixed; inset: 0; border: 3px solid var(--agent); border-radius: inherit; pointer-events: none; display: none; }
 body[data-mode="lock"] #rim { display: block; }
 #bar { position: fixed; top: 0; left: 0; right: 0; height: 36px; box-sizing: border-box; display: none; align-items: center; gap: 10px; padding: 0 12px; background: var(--agent); color: #fff; }
@@ -23,6 +25,15 @@ body[data-mode="lock"] #dot { animation: pulse 1.6s infinite; }
 #field.on { display: block; }
 body:not([data-mode="lock"]) #cursor, body:not([data-mode="lock"]) #ripple, body:not([data-mode="lock"]) #field { display: none; }
 body.framed[data-mode="lock"] #bar, body.framed[data-mode="lock"] #rim { display: none; }
+#pill { position: fixed; left: 50%; bottom: 20px; display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 14px; border-radius: 999px; background: var(--agent); color: #fff; font-weight: 600; box-shadow: 0 6px 20px rgba(0, 0, 0, .28); cursor: default; opacity: 0; visibility: hidden; transform: translateX(-50%) translateY(6px); transition: opacity .18s ease-out, transform .18s ease-out, visibility 0s .18s; }
+#pill.show { opacity: 1; visibility: visible; transform: translateX(-50%); transition: opacity .18s ease-out, transform .18s ease-out; }
+#pill.bump { animation: bump .22s ease-out; }
+#pill-dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; flex: none; }
+#pill-text { white-space: nowrap; }
+#pill-take { appearance: none; border: 0; border-radius: 999px; padding: 5px 14px; font: inherit; font-weight: 700; font-size: 12px; background: #fff; color: var(--agent); cursor: pointer; }
+#pill-take:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+body:not([data-mode="lock"]) #pill { display: none; }
+@keyframes bump { 40% { transform: translateX(-50%) scale(1.05); } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 255, 255, .3); } }
 @keyframes ripple { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { body[data-mode="lock"] #dot, #ripple.go { animation: none; } #cursor { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { body[data-mode="lock"] #dot, #ripple.go { animation: none; } #cursor { transition: none !important; } #pill, #pill.show { transition: none; } #pill.bump { animation: none; } }
