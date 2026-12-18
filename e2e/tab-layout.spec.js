@@ -13,10 +13,10 @@ const children = (skiff) => skiff.onDesk((win) => win.contentView.children.map((
 }))
 const views = async (skiff) => (await children(skiff)).filter((c) => c.kind === 'page').map(({ name, ...bounds }) => ({ path: name, ...bounds }))
 const byPath = async (skiff) => Object.fromEntries((await views(skiff)).map(({ path, x, y, width, height }) => [path, { x, y, width, height }]))
-// The desk area inside its 8px margin, below the frame top.
+// The whole desk, below the frame top.
 const areaOf = async (skiff) => {
   const { deskSize, deskTop } = await skiff.state()
-  return { x: 8, y: 8 + deskTop, width: Math.round(deskSize.width - 16), height: Math.round(deskSize.height - 16) - deskTop, top: deskTop }
+  return { x: 0, y: deskTop, width: Math.round(deskSize.width), height: Math.round(deskSize.height) - deskTop, top: deskTop }
 }
 const frameOf = (skiff, id) => skiff.app.context().pages().find((p) => p.url().endsWith(`/frame.html?tab=${id}`))
 const rectOf = (t) => ({ x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height })

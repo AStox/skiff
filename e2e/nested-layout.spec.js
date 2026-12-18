@@ -23,7 +23,7 @@ const frameAt = async (skiff, id) => {
 const order = async (skiff) => (await children(skiff)).filter((c) => c.kind !== 'other').map((c) => `${c.kind}:${c.name}`)
 const areaOf = async (skiff) => {
   const { deskSize } = await skiff.state()
-  return { x: 8, y: 8, width: Math.round(deskSize.width - 16), height: Math.round(deskSize.height - 16) }
+  return { x: 0, y: 0, width: Math.round(deskSize.width), height: Math.round(deskSize.height) }
 }
 const tabOf = async (skiff, path) => (await skiff.state()).tabs.find((t) => new URL(t.url).pathname === path)
 const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height

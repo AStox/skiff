@@ -1403,8 +1403,8 @@ function tileDesk(s, p) {
 const SEAM = 1
 
 // Rect of every shown window of the active space by tab id, as the desk draws it in this layout mode; free is each window's own rect.
-// Full, Nest and Dolls: a window with no shown parent and no window opened from it takes the whole desk area inside its margin, like a browser tab. Nest and Dolls are nestedLayout below.
-// Full: a window with no shown parent takes the whole desk area inside its margin. Its first child halves its cell along the longer side and the parent keeps the first half for good;
+// Full, Nest and Dolls: a window with no shown parent and no window opened from it takes the whole desk, edge to edge, like a browser tab. Nest and Dolls are nestedLayout below.
+// Full: a window with no shown parent takes the whole desk. Its first child halves its cell along the longer side and the parent keeps the first half for good;
 // each later child halves the cell of the child before it, so the windows opened from one page share the other half.
 // A window's frame inset is taken from the top of its cell. `tiled` marks a window that shares the area, so its frame goes under every page.
 function arrange(s, mode) {
@@ -1413,7 +1413,7 @@ function arrange(s, mode) {
   const rects = Object.fromEntries(tabs.map((t) => [t.id, { x: t.desk.x, y: t.desk.y, width: t.desk.width, height: t.desk.height }]))
   if (!['full', 'nest', 'dolls'].includes(mode) || !s.deskSize || !tabs.length) return rects
   const { width: W, height: H, top: T } = deskOf(s)
-  const area = { x: MARGIN, y: MARGIN, w: Math.round(W - 2 * MARGIN), h: Math.round(H - 2 * MARGIN) }
+  const area = { x: 0, y: 0, w: Math.round(W), h: Math.round(H) }
   if (mode !== 'full') return nestedLayout(s, mode, tabs, rects, area, T)
   const fits = (c) => c.w >= 240 && c.h - T >= 160
   const halve = (cell) => {
@@ -1608,11 +1608,11 @@ function nestedLayout(s, mode, tabs, rects, area, T) {
   return rects
 }
 
-// The desk page rectangle inside the outer margin and below the ear strip for full/nest/dolls layouts.
+// The desk page rectangle below the ear strip for full/nest/dolls layouts: the whole desk, with no outer margin.
 function arrangedArea(s) {
   if (!s.deskSize) return null
   const { width: W, height: H, top: T } = deskOf(s)
-  return { x: MARGIN, y: MARGIN + T, width: Math.round(W - 2 * MARGIN), height: Math.round(H - 2 * MARGIN) - T }
+  return { x: 0, y: T, width: Math.round(W), height: Math.round(H) - T }
 }
 
 const rectCovers = (a, b) => Boolean(a && b && a.x <= b.x && a.y <= b.y && a.x + a.width >= b.x + b.width && a.y + a.height >= b.y + b.height)

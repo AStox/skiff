@@ -51,7 +51,7 @@ const hold = async (skiff, frame, from) => {
   }
 }
 
-test('with the ear hidden a frame draws no ear, and in Full a page fills its cell to the desk margin like the other sides', async ({ skiff }) => {
+test('with the ear hidden a frame draws no ear, and in Full a page fills its cell to the desk edge on every side', async ({ skiff }) => {
   const one = await createTab(skiff, '/one')
   await skiff.page('/one')
   const frame = await frameOf(skiff, one)
@@ -67,16 +67,16 @@ test('with the ear hidden a frame draws no ear, and in Full a page fills its cel
   expect(await frame.evaluate(() => JSON.parse(sentHit).length)).toBe(await frame.locator('.rz').count())
 
   await skiff.rpc('settings.set', { tabLayout: 'full' })
-  const whole = { x: 8, y: 8, width: Math.round(st.deskSize.width - 16), height: Math.round(st.deskSize.height - 16) }
+  const whole = { x: 0, y: 0, width: Math.round(st.deskSize.width), height: Math.round(st.deskSize.height) }
   await expect.poll(() => viewOf(skiff, 'page', '/one')).toEqual(whole)
   // The frame reaches 12px past the page on every side, the top included.
   expect(await viewOf(skiff, 'frame', one)).toEqual({ x: whole.x - 12, y: whole.y - 12, width: whole.width + 24, height: whole.height + 24 })
 
-  // A link opened from the page splits its cell, and both pages start at the margin.
+  // A link opened from the page splits its cell, and both pages start at the desk edge.
   await (await skiff.page('/one')).locator('a[target=_blank]').click()
-  await expect.poll(async () => (await viewOf(skiff, 'page', '/next/one'))?.y).toBe(8)
+  await expect.poll(async () => (await viewOf(skiff, 'page', '/next/one'))?.y).toBe(0)
   const left = await viewOf(skiff, 'page', '/one')
-  expect(left).toMatchObject({ x: 8, y: 8, height: whole.height })
+  expect(left).toMatchObject({ x: 0, y: 0, height: whole.height })
   expect(left.width).toBeLessThan(whole.width)
 })
 
@@ -85,7 +85,7 @@ test('the setting turns from the card, and turning it off brings the ear and its
   await skiff.page('/one')
   const frame = await frameOf(skiff, one)
   await skiff.rpc('settings.set', { tabLayout: 'full' })
-  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 8, y: 8 })
+  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 0, y: 0 })
 
   const card = await skiff.card()
   await card.locator('#settings-toggle').click()
@@ -96,13 +96,13 @@ test('the setting turns from the card, and turning it off brings the ear and its
   await expect(frame.locator('html.hide-ears')).toHaveCount(0)
   await expect(frame.locator('#ear')).toBeVisible()
   expect((await skiff.state()).deskTop).toBe(30)
-  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 8, y: 38 })
-  expect((await viewOf(skiff, 'frame', one)).y).toBe(8)
+  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 0, y: 30 })
+  expect((await viewOf(skiff, 'frame', one)).y).toBe(0)
   expect(await frame.evaluate(() => IN.top)).toBe(30)
 
   await skiff.rpc('settings.set', { hideEars: true })
   await expect(frame.locator('#ear')).toBeHidden()
-  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 8, y: 8 })
+  await expect.poll(() => viewOf(skiff, 'page', '/one')).toMatchObject({ x: 0, y: 0 })
   expect(await frame.evaluate(() => IN.top)).toBe(12)
 })
 
