@@ -323,7 +323,7 @@ test('transport configuration rejects insecure remote HTTP and URL credentials w
 test('command registration exposes complete lifecycle with schemas and never marks pairing keys as agent tools', (t) => {
   const f = fixture(t), a = f.make('a'), definitions = new Map()
   const dispose = a.sync.register({ register(owner, definition) { assert.equal(owner, 'stock.sync'); definitions.set(definition.name, definition); return () => definitions.delete(definition.name) } })
-  assert.deepEqual([...definitions.keys()].sort(), ['sync.account.login', 'sync.account.logout', 'sync.account.register', 'sync.configure', 'sync.disable', 'sync.key.create', 'sync.key.export', 'sync.key.import', 'sync.now', 'sync.status', 'sync.unlock'])
+  assert.deepEqual([...definitions.keys()].sort(), ['sync.configure', 'sync.disable', 'sync.key.create', 'sync.key.export', 'sync.key.import', 'sync.now', 'sync.status', 'sync.unlock'])
   for (const definition of definitions.values()) { assert.equal(definition.tool, false); assert.equal(definition.inputSchema.additionalProperties, false) }
   definitions.get('sync.key.create').run()
   assert.equal(definitions.get('sync.key.export').run().key.length, 43)

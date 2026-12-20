@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer, powerMonitor } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -32,7 +32,6 @@ const { createPageFeatures } = require('./page-features')
 const { createAccess } = require('./access')
 const { createTranscripts } = require('./transcripts')
 const { createSync } = require('./sync')
-const { createSyncServer } = require('./sync-server')
 const D = require('./desktops')
 const WF = require('./win-fullscreen')
 const { createHttpAuth } = require('./http-auth')
@@ -75,7 +74,7 @@ const registry = createRegistry({ changed: () => {
   commandNotice = true
   queueMicrotask(() => { commandNotice = false; if (state) pushAi('commands-changed', null) })
 } })
-let components, browserData, pageFeatures, access, transcripts, sync, syncServer
+let components, browserData, pageFeatures, access, transcripts, sync
 let applyingSync = false
 const toolSections = ['settings', 'history', 'downloads', 'profiles', 'folders', 'sites', 'sync', 'components', 'grants', 'transcripts', 'page', 'commands']
 let splitBounds = null
@@ -2197,12 +2196,10 @@ const settingsActions = {
   sync: {
     status: () => {
       const client = sync?.snapshot()
-      const srv = syncServer?.status()
-      if (srv?.running && client?.enabled) return { text: client.connected ? 'Hosting & synced' : 'Hosting · Reconnecting', available: true }
-      if (srv?.running) return { text: `Hosting on port ${srv.actualPort}`, available: true }
       if (!client?.enabled) return { text: 'Off', available: true }
-      if (client.transport === 'server') return { text: client.connected ? `Connected (${client.username || 'signed in'})` : client.error || 'Reconnecting...', available: true }
-      return { text: client.locked ? 'Locked' : 'Enabled', available: true }
+      if (client.locked) return { text: 'Locked', available: true }
+      if (client.transport === 'p2p') return { text: client.peers ? `Connected to ${client.peers} ${client.peers === 1 ? 'device' : 'devices'}` : 'Looking for your other devices', available: true }
+      return { text: 'Enabled', available: true }
     },
     run: () => rpc('ui.openTools', { section: 'sync' })
   }
@@ -3391,13 +3388,9 @@ async function start() {
   ipcMain.on('skiff:permission-state', (e, name) => { e.returnValue = browserData.permissionState(e.sender.session, e.senderFrame?.url, name) })
   pageFeatures = createPageFeatures({ state: () => state, views, runtime, changed: changedSoon, emit: pushAi, createView, destroyView, getWindow: (tab) => tab?.agent ? agentWin : win, isShown: (view) => shown.includes(view), call, registry })
   pageFeatures.register(registry)
-  sync = createSync({ dir: path.join(dataDir, 'sync'), state: () => state, changed: syncChanged, safeStorage, emit: pushAi })
+  sync = createSync({ dir: path.join(dataDir, 'sync'), state: () => state, changed: syncChanged, safeStorage, emit: pushAi, ...(process.env.SKIFF_SYNC_BOOTSTRAP && { bootstrap: JSON.parse(process.env.SKIFF_SYNC_BOOTSTRAP) }) })
   sync.register(registry)
   await sync.start()
-  syncServer = createSyncServer({ dir: path.join(dataDir, 'sync-server'), emit: pushAi })
-  syncServer.register(registry)
-  await syncServer.start()
-  powerMonitor.on('resume', () => sync?.reconnect?.())
   components = createComponents({ dir: path.join(dataDir, 'components'), bundledRoot: path.join(__dirname, '..'), legacyShellDir: legacyShell, registry, call, state: () => state, changed, onReplace: replaceSurfaces, onSettingsChanged: (entry) => {
     for (const wc of [...shellContents(), ...chatContents()]) if (trustedFiles.get(wc)?.owner === entry.owner) sendEvent(wc, 'settings.changed', entry)
     notifyHostSettings(entry)
@@ -3517,7 +3510,6 @@ const quitFlow = createQuit({
       () => pageFeatures?.stop(),
       () => access?.stop(),
       () => sync?.stop(),
-      () => syncServer?.stop(),
       () => components?.stop(),
       async () => {
         const previewsStopped = await Promise.allSettled([...previews.keys()].map(closePreview))

@@ -4,6 +4,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const S = require('../src/state')
 const { createSync } = require('../src/sync')
+const createTestnet = require('hyperdht/testnet')
 
 async function openSync(skiff) {
   await (await skiff.card()).getByRole('button', { name: 'Tools', exact: true }).click()
@@ -12,7 +13,7 @@ async function openSync(skiff) {
   const panel = skiff.app.context().pages().find(matches)
   await panel.getByRole('button', { name: 'Sync', exact: true }).click()
   await expect(panel.locator('#content h2').first()).toHaveText('Sync')
-  await expect(panel.getByRole('button', { name: 'Sync now', exact: true })).toBeVisible()
+  await expect(panel.locator('#content')).toContainText('Sync is')
   return panel
 }
 
@@ -147,4 +148,47 @@ test('Sync UI pairs a real folder peer, opens incoming native content, and prese
     peer?.stop()
     await skiff.app.context().unroute(url)
   }
+})
+
+test.describe('sync between devices', () => {
+  let testnet
+  test.beforeAll(async () => {
+    testnet = await createTestnet(3)
+    process.env.SKIFF_SYNC_BOOTSTRAP = JSON.stringify(testnet.bootstrap)
+  })
+  test.afterAll(async () => {
+    delete process.env.SKIFF_SYNC_BOOTSTRAP
+    await testnet.destroy()
+  })
+
+  test('two Skiffs pair through the pairing code and a tab opened in one shows in the other', async ({ skiff, otherSkiff }) => {
+    test.setTimeout(120000)
+    const first = await openSync(skiff)
+    await expect(first.locator('#content')).toContainText('Sync is off')
+    await first.getByRole('button', { name: 'Start syncing on this device', exact: true }).click()
+    await expect(first.locator('#sync-status-line')).toContainText('Looking for your other devices')
+    const shown = first.getByLabel('Pairing code', { exact: true })
+    await expect(shown).toBeVisible()
+    // The code stays in Node memory: it is never asserted on, attached or traced.
+    const code = await shown.inputValue()
+    expect(/^[\w-]{43}$/.test(code)).toBe(true)
+
+    const second = await openSync(otherSkiff)
+    await second.getByLabel('Pairing code', { exact: true }).fill(code)
+    await second.getByRole('button', { name: 'Join', exact: true }).click()
+    await expect(second.locator('#sync-status-line')).toContainText('Sync is on')
+    await expect(second.locator('#error')).toBeEmpty()
+    expect(await second.locator('input[data-secret]').evaluateAll((inputs) => inputs.every((input) => input.value === ''))).toBe(true)
+    await expect(first.locator('#sync-status-line')).toContainText('Connected to 1 device')
+    await expect(second.locator('#sync-status-line')).toContainText('Connected to 1 device')
+
+    await skiff.rpc('tabs.create', { url: 'https://sync.skiff.test/from-first' })
+    await expect.poll(async () => (await otherSkiff.state()).tabs.some((tab) => tab.url === 'https://sync.skiff.test/from-first')).toBe(true)
+    await otherSkiff.rpc('tabs.create', { url: 'https://sync.skiff.test/from-second' })
+    await expect.poll(async () => (await skiff.state()).tabs.some((tab) => tab.url === 'https://sync.skiff.test/from-second')).toBe(true)
+
+    await first.getByRole('button', { name: 'Turn off sync', exact: true }).click()
+    await expect(first.locator('#content')).toContainText('Sync is off')
+    await expect(second.locator('#sync-status-line')).toContainText('Looking for your other devices')
+  })
 })

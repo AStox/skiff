@@ -44,7 +44,7 @@ A small browser host owns sessions, native page views and persistence. Stock and
 - Searchable settings and commands, find in page, reversible reader mode, split view, user link peek, history, downloads, per-profile site permissions and persisted zoom, profile management and external-link routing.
 - Opt-in memory saver protects active or unsafe pages. Waking a discarded page reloads it; arbitrary JavaScript and scroll state are not preserved. Crashed pages can be reloaded.
 - Components have discoverable source, owned copies, check/preview/apply/revert, global or per-space role bindings, manifest-declared scalar settings with owner and value provenance, versioned storage and safe-mode recovery that loads the bundled Layer and ignores user components. Local backends are trusted Node programs, not an OS sandbox. Webpage preloads expose no privileged API.
-- Manual end-to-end encrypted sync uses a user-provided WebDAV endpoint or shared folder. Pairing and unlock are explicit. Cookies, passwords, private state, transcripts and component source do not sync.
+- Opt-in end-to-end encrypted sync runs directly between a person's own devices that share a pairing code. There is no account, host, server or login data; the only outside party is the public network that helps devices find each other, and it never sees the data or the code. Shared-folder and WebDAV sync stay available as manual options. Pairing and unlock are explicit. Cookies, passwords, private state, transcripts and component source do not sync.
 - Initial isolated Linux native smoke covered find, reader, split, peek and history with page and cookie continuity. Wider native review and macOS acceptance are not claimed complete.
 - "Skiff" is a working name.
 
