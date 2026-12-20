@@ -31,6 +31,7 @@
   "dependencies": {
     "@mozilla/readability": "^0.6.0",
     "electron-updater": "^6.8.11",
+    "hyperswarm": "^4.17.2",
     "koffi": "^2.16.4"
   },
   "build": {
@@ -51,11 +52,16 @@
       "!dist",
       "!PRODUCT.md",
       "!README.md",
-      "!node_modules/koffi/build/koffi/{freebsd,linux,musl,openbsd}_*/**"
+      "!node_modules/koffi/build/koffi/{freebsd,linux,musl,openbsd}_*/**",
+      "!node_modules/**/*.bare",
+      "!node_modules/{sodium-native,udx-native}/prebuilds/{android,ios,linux}-*/**",
+      "!node_modules/{sodium-native,udx-native}/prebuilds/win32-arm64/**"
     ],
     "asarUnpack": [
       "node_modules/koffi/build/koffi/darwin_*/**",
       "node_modules/koffi/build/koffi/win32_*/**",
+      "node_modules/{sodium-native,udx-native}/prebuilds/darwin-*/**",
+      "node_modules/{sodium-native,udx-native}/prebuilds/win32-x64/**",
       "src/client-hints/**"
     ],
     "win": {
@@ -99,7 +105,8 @@
       "extendInfo": {
         "NSCameraUsageDescription": "Web pages you visit can ask to use your camera.",
         "NSMicrophoneUsageDescription": "Web pages you visit can ask to use your microphone.",
-        "NSLocationUsageDescription": "Web pages you visit can ask for your location."
+        "NSLocationUsageDescription": "Web pages you visit can ask for your location.",
+        "NSLocalNetworkUsageDescription": "Skiff finds your other devices on this network to sync your tabs and spaces."
       }
     },
     "protocols": [

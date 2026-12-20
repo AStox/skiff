@@ -32,7 +32,7 @@ const why = (e) => e?.code === 'sync_error' ? { err: e.message } : { err: e?.nam
 const plain = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const clone = (v) => JSON.parse(JSON.stringify(v))
 const keyId = (key) => crypto.createHash('sha256').update(key).digest('hex')
-const emptyJournal = () => ({ version: VERSION, counter: 0, serverSeq: 0, records: {}, baseline: {}, partitions: {}, pushed: {}, conflicts: [] })
+const emptyJournal = () => ({ version: VERSION, counter: 0, records: {}, baseline: {}, partitions: {}, conflicts: [] })
 const recordKey = (kind, id) => `${kind}/${id}`
 
 function stable(value) {
@@ -101,85 +101,6 @@ function unseal(envelope, key, purpose, device) {
     decipher.setAuthTag(tag)
     return JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8'))
   } catch { throw fail('Sync authentication failed; pairing key or encrypted data is invalid') }
-}
-
-const recordKeyHash = (key, rKey) => crypto.createHmac('sha256', key).update(rKey).digest('hex')
-
-function sealRecord(rKey, record, key, device) {
-  const kHash = recordKeyHash(key, rKey)
-  const header = {
-    version: VERSION,
-    algorithm: 'AES-256-GCM',
-    purpose: 'record',
-    device,
-    keyId: keyId(key),
-    keyHash: kHash,
-    clock: record.clock,
-    deleted: record.deleted
-  }
-  const nonce = crypto.randomBytes(12)
-  const cipher = crypto.createCipheriv('aes-256-gcm', key, nonce)
-  cipher.setAAD(Buffer.from(JSON.stringify(header)))
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify({ key: rKey, value: record.value }), 'utf8'), cipher.final()])
-  return { ...header, nonce: nonce.toString('base64'), ciphertext: ciphertext.toString('base64'), tag: cipher.getAuthTag().toString('base64') }
-}
-
-function unsealRecord(op, key) {
-  try {
-    const envelope = op?.envelope
-    if (
-      !plain(envelope) ||
-      envelope.version !== VERSION ||
-      envelope.algorithm !== 'AES-256-GCM' ||
-      envelope.purpose !== 'record' ||
-      envelope.keyId !== keyId(key) ||
-      !DEVICE.test(envelope.device) ||
-      !Number.isSafeInteger(envelope.clock) ||
-      envelope.clock < 1 ||
-      typeof envelope.deleted !== 'boolean' ||
-      envelope.keyHash !== op.keyHash ||
-      envelope.device !== op.device ||
-      envelope.clock !== op.clock ||
-      envelope.deleted !== op.deleted
-    ) throw Error()
-    const header = {
-      version: envelope.version,
-      algorithm: envelope.algorithm,
-      purpose: envelope.purpose,
-      device: envelope.device,
-      keyId: envelope.keyId,
-      keyHash: envelope.keyHash,
-      clock: envelope.clock,
-      deleted: envelope.deleted
-    }
-    const nonce = Buffer.from(envelope.nonce, 'base64')
-    const tag = Buffer.from(envelope.tag, 'base64')
-    if (nonce.length !== 12 || tag.length !== 16 || typeof envelope.ciphertext !== 'string' || envelope.ciphertext.length > MAX_BYTES) throw Error()
-    const decipher = crypto.createDecipheriv('aes-256-gcm', key, nonce)
-    decipher.setAAD(Buffer.from(JSON.stringify(header)))
-    decipher.setAuthTag(tag)
-    const decrypted = JSON.parse(Buffer.concat([decipher.update(Buffer.from(envelope.ciphertext, 'base64')), decipher.final()]).toString('utf8'))
-    if (!plain(decrypted) || typeof decrypted.key !== 'string') throw Error()
-    if (recordKeyHash(key, decrypted.key) !== op.keyHash) throw Error()
-    return validateRecords({ version: VERSION, records: { [decrypted.key]: { clock: op.clock, device: op.device, deleted: op.deleted, value: decrypted.value } } })
-  } catch (e) {
-    if (e?.code === 'sync_error' && e.message !== 'Sync authentication failed; pairing key or encrypted data is invalid') throw e
-    throw fail('Sync authentication failed; pairing key or encrypted data is invalid')
-  }
-}
-
-function deriveKeys(password, salt) {
-  if (typeof password !== 'string' || password.length < 8 || password.length > 1000) {
-    throw fail('Password must be 8 to 1000 characters')
-  }
-  const dk = crypto.scryptSync(password, Buffer.from(salt, 'base64url'), 64, { N: 16384, r: 8, p: 1 })
-  try {
-    const authKey = crypto.createHash('sha256').update(dk.subarray(0, 32)).digest('base64url')
-    const encKey = Buffer.from(dk.subarray(32, 64))
-    return { authKey, encKey }
-  } finally {
-    dk.fill(0)
-  }
 }
 
 function portableURL(value) {
@@ -487,30 +408,6 @@ function endpointURL(endpoint) {
   return new URL('skiff-sync-v1.json', url)
 }
 
-function isPrivateOrTailscaleHost(hostname) {
-  const h = hostname.toLowerCase()
-  if (['localhost', '127.0.0.1', '[::1]', '::1'].includes(h)) return true
-  if (h.endsWith('.local') || h.endsWith('.ts.net')) return true
-  if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(h)) return true
-  if (/^100\.(\d+)\.\d+\.\d+$/.test(h)) {
-    const second = Number(h.split('.')[1])
-    return second >= 64 && second <= 127
-  }
-  return false
-}
-
-function serverURL(endpoint) {
-  let url
-  try { url = new URL(String(endpoint || '').trim()) } catch { throw fail('A valid sync host URL is required') }
-  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && isPrivateOrTailscaleHost(url.hostname))) {
-    throw fail('Remote sync host requires HTTPS (HTTP is allowed on localhost, LAN or Tailscale)')
-  }
-  if (url.username || url.password || url.search || url.hash) {
-    throw fail('Do not include credentials or query strings in the sync host URL')
-  }
-  return url.href.replace(/\/+$/, '')
-}
-
 function request(url, method, headers, body, signal) {
   return new Promise((resolve, reject) => {
     const req = (url.protocol === 'https:' ? https : http).request(url, { method, headers, signal }, (res) => {
@@ -527,31 +424,50 @@ function request(url, method, headers, body, signal) {
   })
 }
 
-async function apiJson(base, pathname, method, headers = {}, payload, signal) {
-  const url = new URL(pathname, `${base}/`)
-  const body = payload === undefined ? undefined : JSON.stringify(payload)
-  const reqHeaders = {
-    ...headers,
-    ...(body !== undefined && { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(body) })
+const CHUNK_BYTES = 4 * 1024 * 1024
+const CHUNK_RECORDS = 5000
+const hkdf = (key, info) => Buffer.from(crypto.hkdfSync('sha256', key, Buffer.alloc(0), info, 32))
+const version = (record) => `${record.clock}/${record.device}`
+
+// Rebuilds whole messages from a byte stream: a 4-byte length, then that many bytes.
+function frames(onFrame) {
+  let chunks = [], have = 0, length = -1
+  return (chunk) => {
+    chunks.push(chunk); have += chunk.length
+    while (have >= (length < 0 ? 4 : 4 + length)) {
+      const buf = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks)
+      if (length < 0) {
+        length = buf.readUInt32BE(0)
+        if (!length || length > MAX_BYTES) throw fail('Invalid sync frame')
+        chunks = [buf]
+        continue
+      }
+      const rest = buf.subarray(4 + length)
+      const frame = buf.subarray(4, 4 + length)
+      chunks = rest.length ? [rest] : []; have = rest.length; length = -1
+      onFrame(frame)
+    }
   }
-  const res = await request(url, method, reqHeaders, body, signal)
-  let parsed = null
-  try { parsed = res.body ? JSON.parse(res.body) : {} } catch {}
-  if (res.status < 200 || res.status >= 300) {
-    throw fail(parsed?.error || `Sync server request failed (${res.status})`, { status: res.status })
-  }
-  if (parsed === null) throw fail('Sync server returned invalid JSON')
-  return parsed
 }
 
-function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => {}, debounceMs = 300, reconnectMs = 1000 }) {
+function send(conn, message) {
+  const body = Buffer.from(JSON.stringify(message))
+  if (body.length > MAX_BYTES) throw fail('Sync message exceeds the size limit')
+  const head = Buffer.alloc(4)
+  head.writeUInt32BE(body.length)
+  conn.write(Buffer.concat([head, body]))
+}
+
+const authProof = (authKey, conn, publicKey) => crypto.createHmac('sha256', authKey).update('skiff-p2p-auth-v1').update(conn.handshakeHash).update(publicKey).digest()
+
+function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => {}, debounceMs = 300, bootstrap, authMs = 10000 }) {
   const root = path.join(dir, 'sync')
   const configFile = path.join(root, 'config.json')
   const journalFile = path.join(root, 'journal.enc.json')
   let config = { version: VERSION, enabled: false, device: crypto.randomBytes(16).toString('hex') }
-  let key = null, credentials = null, token = null, journal = emptyJournal(), busy = false, controller = null, error = null, lastSync = null, started = false
-  let connected = false, applyingRemote = false
-  let sseReq = null, reconnectTimer = null, pushTimer = null, reconnectAttempt = 0
+  let key = null, credentials = null, journal = emptyJournal(), busy = false, controller = null, error = null, lastSync = null, started = false
+  let applyingRemote = false, pushTimer = null, p2p = null, closing = Promise.resolve()
+  const peers = new Map()
   let syncQueue = Promise.resolve()
 
   const s = () => typeof state === 'function' ? state() : state
@@ -559,32 +475,20 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     try { return safeStorage?.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend?.() !== 'basic_text' } catch { return false }
   }
   const persistConfig = () => atomic(configFile, config)
-  const pendingCount = () => {
-    if (config.transport !== 'server') return 0
-    let count = 0
-    for (const [k, rec] of Object.entries(journal.records)) {
-      if (rec.device !== config.device) continue
-      const sent = journal.pushed?.[k]
-      if (!sent || sent.clock !== rec.clock || sent.device !== rec.device) count++
-    }
-    return count
-  }
   const snapshot = () => ({
     enabled: config.enabled,
     transport: config.transport || null,
     endpoint: config.endpoint || null,
     directory: config.directory || null,
-    username: config.username || null,
     locked: !key,
-    connected,
+    connected: peers.size > 0,
+    peers: peers.size,
     keyId: config.keyId || null,
     busy,
     lastSync,
     error,
-    serverSeq: journal.serverSeq || 0,
-    pendingCount: pendingCount(),
     requiresUnlock: !config.sealedKey,
-    credentialsRequired: (config.transport === 'webdav' && !!config.hasCredentials && !credentials) || (config.transport === 'server' && !token),
+    credentialsRequired: config.transport === 'webdav' && !!config.hasCredentials && !credentials,
     conflicts: journal.conflicts.slice(-50)
   })
   const notify = () => emit('sync-changed', snapshot())
@@ -595,16 +499,13 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     const loaded = unseal(readJSON(journalFile), candidate, 'journal', config.device)
     loaded.records = validateRecords(loaded)
     if (!Number.isSafeInteger(loaded.counter) || !plain(loaded.baseline) || !plain(loaded.partitions) || !Array.isArray(loaded.conflicts)) throw fail('Invalid local sync journal')
-    if (!Number.isSafeInteger(loaded.serverSeq) || loaded.serverSeq < 0) loaded.serverSeq = 0
-    if (!plain(loaded.pushed)) loaded.pushed = {}
     return loaded
   }
   const storeSecrets = () => {
-    delete config.sealedKey; delete config.sealedCredentials; delete config.sealedToken
+    delete config.sealedKey; delete config.sealedCredentials
     if (protectedStorage()) {
       if (key) config.sealedKey = safeStorage.encryptString(key.toString('base64url')).toString('base64')
       if (credentials) config.sealedCredentials = safeStorage.encryptString(JSON.stringify(credentials)).toString('base64')
-      if (token) config.sealedToken = safeStorage.encryptString(token).toString('base64')
     }
   }
 
@@ -614,63 +515,7 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     return next
   }
 
-  function disconnectLive() {
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-    clearTimeout(pushTimer)
-    pushTimer = null
-    if (sseReq) {
-      const req = sseReq
-      sseReq = null
-      req.destroy()
-    }
-    connected = false
-  }
-
-  function schedulePush() {
-    if (!started || applyingRemote || !config.enabled || config.transport !== 'server' || !key || !token) return
-    clearTimeout(pushTimer)
-    pushTimer = setTimeout(() => {
-      pushTimer = null
-      enqueue(() => serverSync({ pull: false, push: true })).catch((failure) => {
-        if (failure?.code !== 'sync_error' || failure.message !== 'Sync cancelled') {
-          log.error('live sync push failed', why(failure))
-        }
-      })
-    }, debounceMs)
-    pushTimer.unref?.()
-  }
-
-  function notifyLocalChange() {
-    schedulePush()
-  }
-
-  function scheduleReconnect() {
-    if (!started || !config.enabled || config.transport !== 'server' || !key || !token) return
-    if (reconnectTimer) return
-    const delay = Math.min(30000, reconnectMs * Math.pow(2, reconnectAttempt++))
-    reconnectTimer = setTimeout(() => {
-      reconnectTimer = null
-      connectLive()
-    }, delay)
-    reconnectTimer.unref?.()
-  }
-
-  function absorbServerOps(working, ops, conflicts) {
-    let absorbed = 0
-    for (const op of ops) {
-      const incoming = unsealRecord(op, key)
-      const winners = merge(working.records, incoming, conflicts)
-      for (const [rKey, rec] of Object.entries(incoming)) {
-        working.counter = Math.max(working.counter, rec.clock)
-        if (winners.has(rKey)) working.pushed[rKey] = { clock: rec.clock, device: rec.device }
-      }
-      if (Number.isSafeInteger(op.seq)) working.serverSeq = Math.max(working.serverSeq, op.seq)
-      absorbed += Object.keys(incoming).length
-    }
-    if (Object.keys(working.records).length > MAX_RECORDS) throw fail('Sync record count exceeds the limit')
-    return absorbed
-  }
+  const p2pOn = () => started && config.enabled && config.transport === 'p2p' && !!key
 
   function applyRemoteState(working, conflicts) {
     working.conflicts = [...working.conflicts, ...conflicts].slice(-100)
@@ -685,206 +530,152 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     try { changed() } catch { throw fail('Sync was applied, but the browser refresh failed') } finally { applyingRemote = false }
   }
 
-  async function handleRemoteOps(payload) {
-    if (!started || !config.enabled || config.transport !== 'server' || !key) return
-    const ops = Array.isArray(payload?.ops) ? payload.ops : []
-    const seq = Number.isSafeInteger(payload?.seq) ? payload.seq : 0
-    if (!ops.length && seq <= journal.serverSeq) return
-    const t = Date.now()
-    try {
-      const working = clone(journal)
-      observe(working, s(), config.device)
-      const conflicts = []
-      const absorbed = absorbServerOps(working, ops, conflicts)
-      if (seq > working.serverSeq) working.serverSeq = seq
-      if (absorbed > 0) {
-        applyRemoteState(working, conflicts)
-        log.info('live sync received ops', { count: ops.length, seq: journal.serverSeq, ms: Date.now() - t })
-      } else {
-        persistJournal(working)
-        journal = working
-      }
-      error = null
-      notify()
-      if (pendingCount() > 0) schedulePush()
-    } catch (failure) {
-      log.error('live sync ops failed', why(failure))
-      error = failure.code === 'sync_error' ? failure.message : 'Sync failed; local browser data was not changed'
-      notify()
+  // ponytail: every new connection sends the full record set (at most MAX_RECORDS); to send less, exchange per-record digests first and ship only the differences.
+  function flush(peer) {
+    if (!peer.authed || peer.conn.destroyed) return
+    let batch = {}, size = 0, count = 0
+    const emitBatch = () => {
+      if (!count) return
+      send(peer.conn, { t: 'records', envelope: seal({ version: VERSION, records: batch }, key, 'records', config.device) })
+      batch = {}; size = 0; count = 0
+    }
+    for (const [rKey, record] of Object.entries(journal.records)) {
+      const v = version(record)
+      if (peer.known.get(rKey) === v) continue
+      const cost = JSON.stringify(record).length
+      if (count && (size + cost > CHUNK_BYTES || count >= CHUNK_RECORDS)) emitBatch()
+      batch[rKey] = record; size += cost; count++
+      peer.known.set(rKey, v)
+    }
+    emitBatch()
+  }
+
+  function flushAll() {
+    for (const peer of peers.values()) {
+      try { flush(peer) } catch (failure) { log.warn('sync send failed', why(failure)); peer.conn.destroy() }
     }
   }
 
-  function connectLive() {
-    if (!started || !config.enabled || config.transport !== 'server' || !key || !token) return
-    if (sseReq) return
-    clearTimeout(reconnectTimer)
-    reconnectTimer = null
-    let base
-    try { base = serverURL(config.endpoint) } catch (e) { error = e.message; notify(); return }
-    const url = new URL(`/v1/sync/events?since=${journal.serverSeq || 0}`, `${base}/`)
-    const mod = url.protocol === 'https:' ? https : http
-    let buffer = ''
-    const req = mod.request(url, {
-      method: 'GET',
-      headers: { Authorization: `Bearer ${token}`, Accept: 'text/event-stream' }
-    }, (res) => {
-      if (res.statusCode === 401) {
-        res.resume()
-        if (sseReq === req) sseReq = null
-        token = null
-        connected = false
-        error = 'Sync session expired; sign in again'
-        notify()
-        return
-      }
-      if (res.statusCode !== 200) {
-        res.resume()
-        if (sseReq === req) sseReq = null
-        connected = false
-        notify()
-        scheduleReconnect()
-        return
-      }
-      connected = true
-      reconnectAttempt = 0
-      error = null
-      notify()
-      res.setEncoding('utf8')
-      const dispatch = (rawFrame) => {
-        let event = 'message'
-        const dataLines = []
-        for (const line of rawFrame.split('\n')) {
-          if (!line || line.startsWith(':')) continue
-          const colon = line.indexOf(':')
-          const field = colon === -1 ? line : line.slice(0, colon)
-          const value = colon === -1 ? '' : line.slice(colon + 1).replace(/^ /, '')
-          if (field === 'event') event = value
-          else if (field === 'data') dataLines.push(value)
-        }
-        if (!dataLines.length) return
-        let parsed
-        try { parsed = JSON.parse(dataLines.join('\n')) } catch { return }
-        if (event === 'ready') {
-          enqueue(() => serverSync({ pull: true, push: true })).catch(() => {})
-        } else if (event === 'ops') {
-          enqueue(() => handleRemoteOps(parsed)).catch(() => {})
-        }
-      }
-      res.on('data', (chunk) => {
-        buffer += chunk.replace(/\r\n/g, '\n')
-        let boundary
-        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, boundary)
-          buffer = buffer.slice(boundary + 2)
-          dispatch(frame)
-        }
-      })
-      const closed = () => {
-        if (sseReq !== req) return
-        sseReq = null
-        connected = false
-        notify()
-        scheduleReconnect()
-      }
-      res.on('end', closed)
-      res.on('error', closed)
-    })
-    req.on('error', () => {
-      if (sseReq !== req) return
-      sseReq = null
-      connected = false
-      notify()
-      scheduleReconnect()
-    })
-    req.end()
-    sseReq = req
+  function publishLocal() {
+    if (!p2pOn()) return
+    const before = journal.counter
+    observe(journal, s(), config.device)
+    if (journal.counter !== before) persistJournal()
+    flushAll()
   }
 
-  function reconnect() {
-    if (!started || !config.enabled || config.transport !== 'server' || !key || !token) return
-    disconnectLive()
-    reconnectAttempt = 0
-    connectLive()
-  }
-
-  async function serverSync({ pull = true, push = true } = {}) {
-    if (!started || !config.enabled || config.transport !== 'server') throw fail('Configure and enable sync first')
-    if (!key) throw fail('Unlock sync first')
-    if (!token) throw fail('Sign in to sync host first')
-    busy = true; error = null; controller = new AbortController(); notify()
-    const signal = controller.signal
-    const t = Date.now()
-    let remote = 0, pushedCount = 0
-    try {
-      const base = serverURL(config.endpoint)
-      const auth = { Authorization: `Bearer ${token}` }
-      const pending = clone(journal)
-      pending.pushed ||= {}
-      observe(pending, s(), config.device)
-      const unsent = push ? Object.entries(pending.records).filter(([rKey, rec]) => {
-        if (rec.device !== config.device) return false
-        const sent = pending.pushed[rKey]
-        return !sent || sent.clock !== rec.clock || sent.device !== rec.device
-      }) : []
-      if (JSON.stringify(pending) !== JSON.stringify(journal)) {
-        persistJournal(pending)
-        journal = clone(pending)
-      }
-      const working = clone(pending)
-      const conflicts = []
-      if (unsent.length) {
-        const ops = unsent.map(([rKey, rec]) => ({
-          keyHash: recordKeyHash(key, rKey),
-          clock: rec.clock,
-          device: rec.device,
-          deleted: rec.deleted,
-          envelope: sealRecord(rKey, rec, key, config.device)
-        }))
-        const res = await apiJson(base, '/v1/sync/push', 'POST', auth, { ops, ...(pull && { since: working.serverSeq || 0 }) }, signal)
-        pushedCount = ops.length
-        for (const [rKey, rec] of unsent) working.pushed[rKey] = { clock: rec.clock, device: rec.device }
-        if (Number.isSafeInteger(res.seq)) working.serverSeq = Math.max(working.serverSeq, res.seq)
-        if (Array.isArray(res.ops) && res.ops.length) remote = absorbServerOps(working, res.ops, conflicts)
-      } else if (pull) {
-        const res = await apiJson(base, `/v1/sync/pull?since=${working.serverSeq || 0}`, 'GET', auth, undefined, signal)
-        if (Number.isSafeInteger(res.seq)) working.serverSeq = Math.max(working.serverSeq, res.seq)
-        if (Array.isArray(res.ops) && res.ops.length) remote = absorbServerOps(working, res.ops, conflicts)
-      }
-      if (signal.aborted || !config.enabled) throw fail('Sync cancelled')
-      observe(working, s(), config.device)
-      if (remote > 0 || conflicts.length) {
-        applyRemoteState(working, conflicts)
-      } else {
-        persistJournal(working)
-        journal = working
-        lastSync = new Date().toISOString()
-      }
-      log.info('sync cycle done', { transport: 'server', local: pushedCount, remote, seq: journal.serverSeq, ms: Date.now() - t })
-      if (pendingCount() > 0) schedulePush()
-      return { ...snapshot(), busy: false }
-    } catch (failure) {
-      if (failure?.status === 401) {
-        token = null
-        disconnectLive()
-        error = 'Sync session expired; sign in again'
-      } else {
-        error = failure.code === 'sync_error' ? failure.message : 'Sync failed; local browser data was not changed'
-      }
-      log.error('sync cycle failed', { transport: 'server', ms: Date.now() - t, ...why(failure) })
-      throw fail(error)
-    } finally {
-      busy = false
-      controller = null
-      notify()
+  function receive(peer, envelope) {
+    if (!p2pOn() || peer.conn.destroyed) return
+    const incoming = validateRecords(unseal(envelope, key, 'records', peer.device))
+    const working = clone(journal)
+    observe(working, s(), config.device)
+    const conflicts = []
+    const winners = merge(working.records, incoming, conflicts)
+    for (const [rKey, record] of Object.entries(incoming)) {
+      working.counter = Math.max(working.counter, record.clock)
+      peer.known.set(rKey, version(record))
     }
+    if (Object.keys(working.records).length > MAX_RECORDS) throw fail('Sync record count exceeds the limit')
+    if (winners.size || conflicts.length) applyRemoteState(working, conflicts)
+    else if (working.counter !== journal.counter) { persistJournal(working); journal = working }
+    lastSync = new Date().toISOString()
+    error = null
+    notify()
+    flushAll()
+  }
+
+  function authenticate(peer, message, session) {
+    if (p2p !== session || message?.t !== 'auth' || !DEVICE.test(message.device) || message.device === config.device || typeof message.proof !== 'string') throw fail('Invalid sync handshake')
+    const theirs = Buffer.from(message.proof, 'base64')
+    const ours = authProof(session.authKey, peer.conn, peer.conn.remotePublicKey)
+    if (theirs.length !== ours.length || !crypto.timingSafeEqual(theirs, ours)) throw fail('Invalid sync handshake')
+    peer.device = message.device
+    peer.authed = true
+    const previous = peers.get(peer.device)
+    peers.set(peer.device, peer)
+    previous?.conn.destroy()
+    notify()
+    enqueue(publishLocal).catch((failure) => { log.warn('sync first send failed', why(failure)); peer.conn.destroy() })
+  }
+
+  function onConnection(conn, session) {
+    conn.on('error', () => {})
+    const peer = { conn, device: null, authed: false, known: new Map() }
+    const timer = setTimeout(() => conn.destroy(), authMs)
+    timer.unref?.()
+    const drop = (failure) => { log.debug('sync connection dropped', why(failure)); conn.destroy() }
+    const feed = frames((frame) => {
+      const message = JSON.parse(frame.toString('utf8'))
+      if (!peer.authed) { authenticate(peer, message, session); clearTimeout(timer) } else if (message?.t === 'records') enqueue(() => receive(peer, message.envelope)).catch(drop)
+    })
+    conn.on('data', (chunk) => { try { feed(chunk) } catch (failure) { drop(failure) } })
+    conn.on('close', () => {
+      clearTimeout(timer)
+      if (peer.authed && peers.get(peer.device) === peer) { peers.delete(peer.device); notify() }
+    })
+    try { send(conn, { t: 'auth', device: config.device, proof: authProof(session.authKey, conn, conn.publicKey).toString('base64') }) } catch (failure) { drop(failure) }
+  }
+
+  function openSwarm() {
+    const Hyperswarm = require('hyperswarm')
+    const swarm = new Hyperswarm(bootstrap ? { bootstrap } : {})
+    const session = { swarm, keyId: config.keyId, authKey: hkdf(key, 'skiff-sync/p2p/auth/v1') }
+    p2p = session
+    swarm.on('error', (failure) => log.warn('sync swarm error', why(failure)))
+    swarm.on('connection', (conn) => onConnection(conn, session))
+    swarm.join(hkdf(key, 'skiff-sync/p2p/topic/v1'), { server: true, client: true })
+    log.info('sync swarm joined')
+  }
+
+  function closeSwarm() {
+    if (!p2p) return
+    const { swarm, authKey } = p2p
+    p2p = null
+    const had = peers.size
+    for (const peer of peers.values()) peer.conn.destroy()
+    peers.clear()
+    // A normal close announces our leaving to the network, which can stall offline; force it after a few seconds so quit never hangs.
+    const forced = setTimeout(() => swarm.destroy({ force: true }).catch(() => {}), 3000)
+    forced.unref?.()
+    const closed = swarm.destroy().catch((failure) => log.warn('sync swarm close failed', why(failure))).finally(() => clearTimeout(forced))
+    closing = Promise.all([closing, closed]).then(() => authKey.fill(0))
+    if (had) notify()
+  }
+
+  // Joins the topic of the current key while sync is on for devices, and leaves it otherwise.
+  function reconcile() {
+    if (!p2pOn()) return closeSwarm()
+    if (p2p?.keyId === config.keyId) return
+    closeSwarm()
+    try { openSwarm() } catch (failure) {
+      p2p = null
+      error = 'Could not start syncing with your other devices'
+      log.error('sync swarm failed to start', why(failure))
+    }
+  }
+
+  function notifyLocalChange() {
+    if (!p2pOn() || applyingRemote) return
+    clearTimeout(pushTimer)
+    pushTimer = setTimeout(() => {
+      pushTimer = null
+      enqueue(publishLocal).catch((failure) => log.error('live sync send failed', why(failure)))
+    }, debounceMs)
+    pushTimer.unref?.()
   }
 
   function start() {
     if (started) return snapshot()
+    fs.rmSync(path.join(path.dirname(dir), 'sync-server'), { recursive: true, force: true })
     if (fs.existsSync(configFile)) {
       const saved = readJSON(configFile)
       if (saved.version !== VERSION || !DEVICE.test(saved.device)) throw fail('Unsupported sync configuration')
       config = saved
+      if (config.transport === 'server') {
+        config = { version: VERSION, enabled: false, device: saved.device }
+        fs.rmSync(journalFile, { force: true })
+        persistConfig()
+      }
     }
     started = true
     if (config.sealedKey && protectedStorage()) {
@@ -896,13 +687,10 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
           const restored = JSON.parse(safeStorage.decryptString(Buffer.from(config.sealedCredentials, 'base64')))
           if (config.transport === 'webdav' && restored.origin === endpointURL(config.endpoint).origin) credentials = restored
         }
-        if (config.sealedToken && config.transport === 'server') {
-          token = safeStorage.decryptString(Buffer.from(config.sealedToken, 'base64'))
-        }
-      } catch (e) { key = null; token = null; error = 'Unlock sync with your pairing key'; log.warn('sync key unlock failed', why(e)) }
+      } catch (e) { key = null; error = 'Unlock sync with your pairing key'; log.warn('sync key unlock failed', why(e)) }
     }
     log.info('sync start', { enabled: config.enabled, transport: config.transport || null, locked: !key })
-    if (config.enabled && config.transport === 'server' && key && token) connectLive()
+    reconcile()
     return snapshot()
   }
 
@@ -914,13 +702,13 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
       const directory = path.resolve(params.directory)
       if (directory === path.resolve(root)) throw fail('The shared folder must not be the local sync configuration directory')
       fs.mkdirSync(directory, { recursive: true, mode: 0o700 })
-      next.directory = directory; delete next.endpoint; delete next.username
+      next.directory = directory; delete next.endpoint
     } else if (params.transport === 'webdav') {
       endpointURL(params.endpoint)
-      next.endpoint = params.endpoint; delete next.directory; delete next.username
-    } else throw fail('Choose folder or webdav transport')
-    disconnectLive()
-    token = null
+      next.endpoint = params.endpoint; delete next.directory
+    } else if (params.transport === 'p2p') {
+      delete next.directory; delete next.endpoint
+    } else throw fail('Choose p2p, folder or webdav transport')
     if (config.transport !== 'webdav' || params.transport !== 'webdav' || endpointURL(config.endpoint).origin !== endpointURL(next.endpoint).origin) {
       credentials = null
       next.hasCredentials = false
@@ -929,7 +717,9 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     next.transport = params.transport; next.enabled = true
     config = next
     if (config.transport === 'webdav' && (params.username !== undefined || params.password !== undefined)) setCredentials(params)
-    storeSecrets(); persistConfig(); error = null; notify()
+    storeSecrets(); persistConfig(); error = null
+    reconcile()
+    notify()
     log.info('sync configured', { transport: config.transport })
     return snapshot()
   }
@@ -950,7 +740,9 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     const loaded = loadJournal(candidate)
     if (key) key.fill(0)
     key = candidate; journal = loaded; config.keyId = keyId(key)
-    storeSecrets(); persistConfig(); error = null; notify()
+    storeSecrets(); persistConfig(); error = null
+    reconcile()
+    notify()
     log.info('sync key set')
     return snapshot()
   }
@@ -967,101 +759,21 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     return { key: key.toString('base64url') }
   }
 
-  async function accountAuth(mode, { endpoint, username, password }) {
-    if (!started) throw fail('Sync has not started')
-    const base = serverURL(endpoint)
-    if (typeof username !== 'string' || !username.trim()) throw fail('Username is required')
-    const user = username.trim().toLowerCase()
-    const salt = mode === 'register'
-      ? crypto.randomBytes(16).toString('base64url')
-      : (await apiJson(base, `/v1/auth/salt?username=${encodeURIComponent(user)}`, 'GET')).salt
-    const { authKey, encKey } = deriveKeys(password, salt)
-    try {
-      const res = await apiJson(base, mode === 'register' ? '/v1/auth/register' : '/v1/auth/login', 'POST', {}, {
-        username: user,
-        ...(mode === 'register' && { salt }),
-        authKey,
-        device: config.device
-      })
-      disconnectLive()
-      await syncQueue.catch(() => {})
-      const newKeyId = keyId(encKey)
-      let nextJournal
-      if (config.keyId === newKeyId && fs.existsSync(journalFile)) {
-        nextJournal = loadJournal(encKey)
-      } else {
-        nextJournal = emptyJournal()
-        fs.rmSync(journalFile, { force: true })
-      }
-      if (key) key.fill(0)
-      key = Buffer.from(encKey)
-      token = res.token
-      credentials = null
-      journal = nextJournal
-      config = {
-        version: VERSION,
-        enabled: true,
-        device: config.device,
-        transport: 'server',
-        endpoint: base,
-        username: res.username || user,
-        keyId: newKeyId
-      }
-      storeSecrets()
-      persistConfig()
-      persistJournal(journal)
-      error = null
-      notify()
-      await enqueue(() => serverSync({ pull: true, push: true }))
-      connectLive()
-      return snapshot()
-    } finally {
-      encKey.fill(0)
-    }
-  }
-
-  const registerAccount = (params) => accountAuth('register', params)
-  const loginAccount = (params) => accountAuth('login', params)
-
-  async function logoutAccount() {
-    if (!started) start()
-    disconnectLive()
-    await syncQueue.catch(() => {})
-    if (config.transport === 'server' && config.endpoint && token) {
-      try {
-        await apiJson(serverURL(config.endpoint), '/v1/auth/logout', 'POST', { Authorization: `Bearer ${token}` }, {})
-      } catch {}
-    }
-    if (key) key.fill(0)
-    key = null
-    token = null
-    journal = emptyJournal()
-    fs.rmSync(journalFile, { force: true })
-    config = { version: VERSION, enabled: false, device: config.device }
-    persistConfig()
-    error = null
-    notify()
-    return snapshot()
-  }
-
-  async function unlock(params = {}) {
+  function unlock(params = {}) {
     available()
-    log.info('sync unlock', { key: params.key !== undefined, credentials: params.username !== undefined || params.password !== undefined, password: params.password !== undefined })
-    if (config.transport === 'server' && params.password !== undefined && params.key === undefined) {
-      return loginAccount({ endpoint: config.endpoint, username: params.username || config.username, password: params.password })
-    }
+    log.info('sync unlock', { key: params.key !== undefined, credentials: params.username !== undefined || params.password !== undefined })
     if (params.key !== undefined) importKey(params)
     if (params.username !== undefined || params.password !== undefined) { setCredentials(params); storeSecrets(); persistConfig() }
     if (!key) throw fail('A pairing key is required to unlock sync')
-    if (config.enabled && config.transport === 'server' && token) connectLive()
     notify(); return snapshot()
   }
 
   function disable() {
     if (!started) start()
     controller?.abort()
-    disconnectLive()
-    config.enabled = false; persistConfig(); notify()
+    config.enabled = false; persistConfig()
+    reconcile()
+    notify()
     log.info('sync disabled')
     return snapshot()
   }
@@ -1069,12 +781,19 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
   async function now() {
     available()
     if (!config.enabled || !config.transport) throw fail('Configure and enable sync first')
-    if (config.transport === 'server') {
-      const out = await enqueue(() => serverSync({ pull: true, push: true }))
-      if (config.enabled && !sseReq) connectLive()
-      return out
-    }
     if (!key) throw fail('Unlock sync first')
+    if (config.transport === 'p2p') {
+      try {
+        await enqueue(publishLocal)
+        if (peers.size) lastSync = new Date().toISOString()
+        error = null
+        return snapshot()
+      } catch (failure) {
+        log.error('sync cycle failed', { transport: 'p2p', ...why(failure) })
+        error = failure.code === 'sync_error' ? failure.message : 'Sync failed; local browser data was not changed'
+        throw fail(error)
+      } finally { notify() }
+    }
     if (config.hasCredentials && (!credentials || config.transport !== 'webdav' || credentials.origin !== endpointURL(config.endpoint).origin)) throw fail('Unlock WebDAV credentials first')
     busy = true; error = null; controller = new AbortController(); notify()
     const signal = controller.signal
@@ -1158,9 +877,12 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
   function stop() {
     log.info('sync stop')
     controller?.abort()
-    disconnectLive()
+    clearTimeout(pushTimer)
+    pushTimer = null
+    closeSwarm()
     if (key) key.fill(0)
-    key = null; credentials = null; token = null; started = false
+    key = null; credentials = null; started = false
+    return closing
   }
 
   function register(registry) {
@@ -1168,14 +890,11 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     const string = { type: 'string' }
     const definitions = [
       ['sync.status', 'Show encrypted sync status', schema(), snapshot],
-      ['sync.configure', 'Opt in to encrypted folder or WebDAV sync', schema({ transport: { enum: ['folder', 'webdav'] }, directory: string, endpoint: string, username: string, password: string }, ['transport']), configure],
+      ['sync.configure', 'Opt in to encrypted sync between your devices (p2p, no other parameter), a shared folder or WebDAV', schema({ transport: { enum: ['p2p', 'folder', 'webdav'] }, directory: string, endpoint: string, username: string, password: string }, ['transport']), configure],
       ['sync.key.create', 'Create a new high-entropy pairing key', schema(), createKey],
       ['sync.key.import', 'Pair using an existing encryption key', schema({ key: string }, ['key']), importKey],
       ['sync.key.export', 'Reveal the pairing key for deliberate device pairing', schema(), exportKey],
       ['sync.unlock', 'Unlock encrypted sync for this run', schema({ key: string, username: string, password: string }), unlock],
-      ['sync.account.register', 'Create a sync account on a host and pair this device', schema({ endpoint: string, username: string, password: string }, ['endpoint', 'username', 'password']), registerAccount],
-      ['sync.account.login', 'Sign in to an existing sync account on a host', schema({ endpoint: string, username: string, password: string }, ['endpoint', 'username', 'password']), loginAccount],
-      ['sync.account.logout', 'Sign out of the sync host on this device', schema(), logoutAccount],
       ['sync.now', 'Synchronize portable browser records now', schema(), now],
       ['sync.disable', 'Disable sync without deleting browser data', schema(), disable]
     ]
@@ -1183,11 +902,7 @@ function createSync({ dir, state, changed = () => {}, safeStorage, emit = () => 
     return () => { for (const dispose of disposers) dispose() }
   }
 
-  return {
-    start, stop, snapshot, register, configure, createKey, importKey, exportKey,
-    unlock, now, disable, notifyLocalChange, reconnect,
-    registerAccount, loginAccount, logoutAccount
-  }
+  return { start, stop, snapshot, register, configure, createKey, importKey, exportKey, unlock, now, disable, notifyLocalChange }
 }
 
-module.exports = { createSync, serverURL }
+module.exports = { createSync }

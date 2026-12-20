@@ -7,9 +7,7 @@ const http = require('node:http')
 const { execFileSync } = require('node:child_process')
 const { writeArc } = require('./arc-fixture')
 
-const test = base.extend({
-  fixtureOptions: [{}, { option: true }],
-  skiff: async ({ fixtureOptions }, use, testInfo) => {
+const skiffFixture = async ({ fixtureOptions }, use, testInfo) => {
     if (!['darwin', 'linux'].includes(process.platform)) throw new Error('Visual tests currently support macOS and Linux')
     if (process.platform === 'darwin' && process.env.SKIFF_VISUAL_DESKTOP !== '1') throw new Error('Mac visual tests open desktop windows. Use a Linux virtual display, or explicitly set SKIFF_VISUAL_DESKTOP=1 only when the desktop is available for testing.')
     if (process.platform === 'linux' && process.getuid?.() === 0) throw new Error('Run visual tests as an unprivileged user with DISPLAY (for example xvfb-run -a npm run test:visual). Never disable the Electron sandbox.')
@@ -392,7 +390,8 @@ const test = base.extend({
       }
     }
   }
-})
+// A second app of its own, for specs that pair two Skiffs.
+const test = base.extend({ fixtureOptions: [{}, { option: true }], skiff: skiffFixture, otherSkiff: skiffFixture })
 
 async function snapshot(locator, name, options = {}) {
   // WebContentsView is a separate native surface, absent from shell screenshots.

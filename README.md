@@ -47,7 +47,7 @@ Data dir: `~/Library/Application Support/Skiff` on macOS, `~/.config/Skiff` else
 | `components/` | composition, owned source, active revisions, recovery backups and versioned component data |
 | `transcripts/` | normal-chat recovery records; not private chats |
 | `conversations/` | attachments waiting to be sent to an agent tab's bb thread, removed after two days |
-| `sync/` | opt-in sync configuration and encrypted journal; not cookies or passwords |
+| `sync/` | opt-in sync configuration, the sealed pairing code and the encrypted journal; not cookies or passwords |
 
 A profile saved on another shell by an older version loses its `settings.shell` on load and opens in Layer.
 
@@ -405,7 +405,9 @@ The selected-shell watcher compares file contents before reloading, so metadata-
 
 `ui.openTools` opens searchable settings, commands, history, downloads, profiles, nested folders, site permissions, component management, agent grants, transcripts and encrypted sync. Find in page, reversible reader mode, split view, user link peek, collapsible trails, persisted site zoom and crashed-page recovery are available. A page that asks to share the screen (a call's Present button) gets the macOS picker of screens, windows and apps on macOS 15 or later, after the site's own `display-capture` permission; elsewhere Skiff asks which screen, or the asking tab. Memory saver is opt-in and reloads discarded pages; it does not preserve arbitrary JavaScript or scroll state.
 
-Sync is manual and opt-in, using end-to-end encrypted records over a user-provided WebDAV endpoint or shared folder. It is not a hosted account service, and does not transfer cookies, passwords, component source, transcripts or private browsing. Pairing keys and transcript exports reveal sensitive material deliberately; keep them out of logs and shared folders. See the guide for conflict and unlock limitations.
+Sync is opt-in and end-to-end encrypted. To sync your own devices, open Tools, Sync and choose Start syncing on this device. Skiff shows a pairing code; on each other device, enter it under Join with a pairing code. Devices that hold the same code find each other and exchange changes directly, with no account, host, URL, username or password, and Skiff stores no login data. A change on one device shows up on the others within seconds while they run, and a device that was off catches up when it starts. Spaces, tabs, folders, profiles and a few preferences sync; cookies, passwords, component source, transcripts and private browsing never do.
+
+The pairing code decrypts everything you sync, so treat it like a password: Skiff shows it only when you ask, and anyone who has it can join your devices. The only outside party is the public peer-finding network that lets two devices locate each other; it sees each device's IP address and a random-looking identifier, never your data or the pairing code. macOS asks once to let Skiff use the local network, and Windows may ask once to allow Skiff through its firewall; allow both, or devices on the same Wi-Fi cannot connect. Where the system has no protected storage, enter the pairing code again after each restart. Sync to a shared folder or a WebDAV endpoint stays available as a manual alternative. Pairing codes and transcript exports reveal sensitive material deliberately; keep them out of logs and shared folders. See the guide for conflict and unlock limitations.
 
 The import skips Arc's archive and space icons, and there is no import from other browsers. Password import and deliberate filling are supported; saving newly entered passwords, automatic fill and password editing are not. There is no app icon or general failed-load error-page replacement.
 
