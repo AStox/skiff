@@ -56,7 +56,7 @@ jobs:
     needs: bump
     if: needs.bump.outputs.tag
     runs-on: macos-latest
-    steps:
+    steps: &mac-steps
       - uses: actions/checkout@v4
         with:
           ref: ${{ needs.bump.outputs.tag }}
@@ -73,6 +73,12 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+  # GitHub often has no macOS machine and cancels build-mac after 15 minutes; Adam's MacBook builds it then.
+  build-mac-local:
+    needs: [bump, build-mac]
+    if: ${{ always() && needs.bump.outputs.tag && needs.build-mac.result != 'success' }}
+    runs-on: [self-hosted, macOS]
+    steps: *mac-steps
   build-win:
     needs: bump
     if: needs.bump.outputs.tag
@@ -90,8 +96,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   publish:
-    needs: [bump, build-mac, build-win]
-    if: needs.bump.outputs.tag
+    needs: [bump, build-mac, build-mac-local, build-win]
+    if: ${{ always() && needs.bump.outputs.tag && needs.build-win.result == 'success' && (needs.build-mac.result == 'success' || needs.build-mac-local.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       # Installed apps read every pushed tag, so a tag left as a draft breaks their update checks.
