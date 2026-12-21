@@ -60,6 +60,8 @@ function fitNest(d) {
   root.classList.toggle('nested', Boolean(d?.nested))
   root.classList.toggle('rimmed', Boolean(d?.rim))
   root.classList.toggle('covered', Boolean(d?.covered))
+  root.classList.toggle('side-left', d?.side === 'left')
+  root.classList.toggle('side-top', d?.side === 'top')
   if (!d?.rim) return
   root.style.setProperty('--nest-depth', String(d.depth || 0))
   root.style.setProperty('--page-l', `${d.x - d.rim.x}px`)

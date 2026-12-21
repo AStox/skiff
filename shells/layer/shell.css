@@ -138,6 +138,10 @@ html.frame.rimmed #nest { --nest-base: #fbfaf7; display: block; position: fixed;
 @media (prefers-color-scheme: dark) { html.frame.rimmed #nest { --nest-base: #1a1a18; } }
 html.frame.rimmed.nested #ring { inset: calc(var(--page-t) - 1px) calc(var(--page-r) - 1px) calc(var(--page-b) - 1px) calc(var(--page-l) - 1px); border-radius: 11px; }
 html.frame.tiled.rimmed #nest { border-radius: 0; }
+/* Nest: a bar of the space colour in the rim's pad on the side where the parent's page lies, like the thread line of a nested comment; one more per level, so depth reads without colour. */
+html.frame.tiled.rimmed:is(.side-left, .side-top) #nest::before { content: ''; position: absolute; border-radius: 2px; background: var(--accent); }
+html.frame.tiled.rimmed.side-left #nest::before { left: 1px; top: 6px; bottom: 6px; width: 4px; }
+html.frame.tiled.rimmed.side-top #nest::before { top: 1px; left: 6px; right: 6px; height: 4px; }
 html.frame.tiled.nested:not(.rimmed) #ring { box-shadow: 0 0 0 1px var(--frame-ring), 0 0 0 12px var(--accent); }
 html.frame.nested :is(#grips, #lit, #ear, #offer) { display: none; }
 html.frame.covered #ring { display: none; }

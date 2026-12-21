@@ -137,6 +137,27 @@ test('Nest: a link splits the window it came from, each window inside a rim of i
   const stack = await order(skiff)
   const lastFrame = Math.max(...[one.id, link.id, deep.id].map((id) => stack.indexOf(`frame:${id}`)))
   expect(lastFrame).toBeLessThan(Math.min(...paths.map((p) => stack.indexOf(`page:${p}`))))
+  // A window opened from a page wears a bar of the space colour in its rim, on the side where its parent's page lies; the root page has none.
+  const space = (await skiff.state()).spaces.find((s) => s.id === one.spaceId)
+  const spine = (id) => frameOf(skiff, id).evaluate((color) => {
+    const probe = document.body.appendChild(document.createElement('i'))
+    probe.style.background = color
+    const space = getComputedStyle(probe).backgroundColor
+    probe.remove()
+    const side = ['side-left', 'side-top'].filter((c) => document.documentElement.classList.contains(c))
+    const bar = getComputedStyle(document.getElementById('nest'), '::before')
+    return { side, bar: ['none', 'normal'].includes(bar.content) ? null : bar.backgroundColor, space }
+  }, space.color)
+  const touches = (page, rim) => (page.x + page.width === rim.x ? 'side-left' : page.y + page.height === rim.y ? 'side-top' : null)
+  const linkSide = touches(a, linkRim)
+  const deepSide = touches(b, await frameAt(skiff, deep.id))
+  expect([linkSide, deepSide].every(Boolean)).toBe(true)
+  for (const [id, side] of [[link.id, linkSide], [deep.id, deepSide]]) {
+    await expect.poll(() => spine(id).then((s) => s.side)).toEqual([side])
+    const got = await spine(id)
+    expect(got.bar).toBe(got.space)
+  }
+  expect(await spine(one.id)).toMatchObject({ side: [], bar: null })
   await grab(skiff, '12-nest')
 
   // Switching moves nothing.

@@ -273,6 +273,7 @@ const trail = () => {
 const box = (r) => [r.x, r.y, r.width, r.height]
 const inside = (a, b) => a.x >= b.x && a.y >= b.y && a.x + a.width <= b.x + b.width && a.y + a.height <= b.y + b.height
 const area = { x: 2, y: 2, width: 1436, height: 896 }
+const PAD = 6
 
 test('nest: a window and the ones opened from it share its place, each inside its own rim, and nothing overlaps', () => {
   const { s, inbox, page, link, deep, other, at } = trail()
@@ -287,10 +288,15 @@ test('nest: a window and the ones opened from it share its place, each inside it
   assert.ok(inside(r[deep.id].rim, r[link.id].rim), 'a child of a child lies inside its parent\'s rim')
   for (const [i, a] of group.entries()) for (const b of group.slice(i + 1)) assert.ok(!meets(box(a), box(b)), 'pages never overlap')
   assert.ok(group.every((g) => inside(g, area)))
-  // Nothing lies between windows: the page's far edge is its first child's rim edge, and sibling rims share an edge.
+  // One gutter: the page's far edge is its first child's rim edge, and two sibling pages are exactly PAD apart, the width of the rim round them, because their rims overlap by PAD.
   const edge = (a, b) => (a.x + a.width === b.x && a.y === b.y && a.height === b.height) || (a.y + a.height === b.y && a.x === b.x && a.width === b.width)
   assert.ok(edge(r[page.id], r[link.id].rim), 'the root page touches its first child\'s rim')
-  assert.ok(edge(r[link.id].rim, r[other.id].rim), 'sibling rims touch')
+  const apart = (a, b) => (a.x + a.width + PAD === b.x && a.y === b.y) || (a.y + a.height + PAD === b.y && a.x === b.x)
+  assert.ok(apart(r[link.id], r[other.id]), 'sibling pages are PAD apart')
+  assert.ok(edge({ ...r[link.id].rim, width: r[link.id].rim.width - PAD }, r[other.id].rim), 'sibling rims overlap by PAD')
+  assert.equal(r[link.id].rim.x + PAD, r[link.id].x, 'a page lies PAD inside its rim')
+  // side: the edge of a rim on which its parent's page lies, left when the parent split across and top when it split downwards.
+  assert.deepEqual(group.map((g) => g.side), [undefined, 'left', 'top', 'left'])
   // Parents are drawn before what they hold.
   assert.ok(r[page.id].rank < r[link.id].rank && r[link.id].rank < r[deep.id].rank)
   // Switching moves nothing.

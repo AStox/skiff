@@ -1480,7 +1480,7 @@ function allot(len, weights, min) {
 
 // Fills rects for both nested modes. Each window of a group (a page and every window under it) gets: group (its page's id) and rank, its order back to front within the group;
 // depth; nested; rim, the rect its frame fills when a rim is drawn round it; covered, for a window that lies hidden under the one in front of it.
-// Nest: a window takes the start of its place along the longer side and the windows opened from it share the rest, each inside a rim of its own, rims and pages touching with nothing between; tiled, so frames go under every page.
+// Nest: a window takes the start of its place along the longer side and the windows opened from it share the rest, each inside a rim of its own; the first rim touches its parent's page and sibling rims overlap by PAD, so the band between two pages is one PAD, as wide as the rim round them. side is the edge of a rim on which its parent's page lies; tiled, so frames go under every page.
 // Dolls: only the trail from the page to the window last used in the group is open, each child set into its parent from the top and left; that window holds the child it last showed in its corner.
 function nestedLayout(s, mode, tabs, rects, area, T) {
   const ids = new Set(tabs.map((t) => t.id))
@@ -1509,13 +1509,14 @@ function nestedLayout(s, mode, tabs, rects, area, T) {
     if (mode === 'nest') {
       const onPath = new Set(path)
       const weight = (t) => 1 + under(t).length
-      const nest = (t, box, depth) => {
+      const nest = (t, box, depth, side) => {
         const inner = depth ? shrink(box, PAD) : box
         const kids = kidsOf(t.id)
         let page = inner
         let room = null
+        let across = false
         if (kids.length) {
-          const across = inner.w >= inner.h * 1.15
+          across = inner.w >= inner.h * 1.15
           const L = across ? inner.w : inner.h
           const minPage = across ? 120 : 90 + T
           const minRoom = across ? NEST_W : NEST_H + T
@@ -1526,23 +1527,24 @@ function nestedLayout(s, mode, tabs, rects, area, T) {
             room = across ? { x: inner.x + len, y: inner.y, w: inner.w - len, h: inner.h } : { x: inner.x, y: inner.y + len, w: inner.w, h: inner.h - len }
           }
         }
-        put(t, pageOf(page), { depth, ...(depth && { rim: rectOf(box) }) })
+        put(t, pageOf(page), { depth, ...(depth && { rim: rectOf(box), side }) })
         if (!room) return hide(under(t))
         const down = room.h > room.w
         const len = down ? room.h : room.w
         const min = down ? NEST_H + T : NEST_W
         let n = kids.length
-        while (n > 1 && n * min > len) n--
+        while (n > 1 && n * min - (n - 1) * PAD > len) n--
         let keep = kids.slice(0, n)
         // The window on the way to the one in use is never the one left out.
         const onWay = kids.find((k) => onPath.has(k))
         if (onWay && !keep.includes(onWay)) keep = [...keep.slice(0, n - 1), onWay]
         for (const k of kids) if (!keep.includes(k)) hide([k, ...under(k)])
-        const lens = allot(len, keep.map(weight), min)
+        const lens = allot(len + (keep.length - 1) * PAD, keep.map(weight), min)
+        const from = across ? 'left' : 'top'
         let at = down ? room.y : room.x
         keep.forEach((k, i) => {
-          nest(k, down ? { x: room.x, y: at, w: room.w, h: lens[i] } : { x: at, y: room.y, w: lens[i], h: room.h }, depth + 1)
-          at += lens[i]
+          nest(k, down ? { x: room.x, y: at, w: room.w, h: lens[i] } : { x: at, y: room.y, w: lens[i], h: room.h }, depth + 1, from)
+          at += lens[i] - PAD
         })
       }
       nest(root, area, 0)
