@@ -159,6 +159,16 @@ const fakeDesktops = (ids) => {
   }
   return { open: () => ({ list: () => fake.ids.map((id, i) => ({ id, number: i + 1 })), current: () => fake.current, subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener) } }) }
 }
+// The app a link came from: 'away' while a spec's stand-in window (global.__away) has the keyboard; restore() records the handle and gives that window the keyboard back.
+global.__restored = []
+const fakeFrontApp = {
+  current: () => (global.__away && !global.__away.isDestroyed() && global.__away.isFocused() ? 'away' : null),
+  restore(app) {
+    global.__restored.push(app)
+    global.__away?.focus()
+    return true
+  }
+}
 const mainFile = path.join(__dirname, '..', 'src', 'main.js')
 const load = Module._load
 Module._load = function (request, parent, ...rest) {
@@ -171,6 +181,7 @@ Module._load = function (request, parent, ...rest) {
       return instance
     } }
   }
+  if (request === './front-app' && parent?.filename === mainFile) return fakeFrontApp
   if (request === './desktops' && parent?.filename === mainFile && process.env.SKIFF_VISUAL_DESKTOPS) return fakeDesktops(process.env.SKIFF_VISUAL_DESKTOPS.split(',').map(Number))
   if (request !== 'electron' || parent?.filename !== mainFile) return exported
   return new Proxy(exported, { get: (target, key) => (key === 'BrowserWindow' ? RecordedWindow : Reflect.get(target, key)) })

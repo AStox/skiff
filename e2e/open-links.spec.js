@@ -71,3 +71,65 @@ test('a skiff://tab link shows that tab and brings Skiff in front', async ({ ski
   expect(await shown()).toBe(agent.id)
   expect((await skiff.state()).tabs.length).toBe(tabs + 1)
 })
+
+test('closing the tab a link from another app opened hands the front back to that app', async ({ skiff }) => {
+  const deskId = await skiff.onDesk((win) => win.id)
+  const open = (url) => skiff.app.evaluate(({ app }, u) => app.emit('open-url', { preventDefault() {} }, u), url)
+  const tabAt = async (path) => { await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.url === `${skiff.origin}${path}`))).toBe(true); return (await skiff.state()).tabs.find((t) => t.url === `${skiff.origin}${path}`) }
+  const restored = () => skiff.app.evaluate(() => global.__restored.slice())
+  const inFront = (front) => expect.poll(() => skiff.rpc('ui.inFront').then((r) => r.front)).toBe(front)
+  const reset = () => skiff.app.evaluate(() => { global.__restored.length = 0; global.__away?.destroy(); global.__away = null })
+  const away = async () => { await putOtherAppInFront(skiff, deskId); await inFront(false) }
+  const deskBack = async () => {
+    await skiff.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).focus(), deskId)
+    await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+    await inFront(true)
+  }
+
+  // 1. The link's tab is the one on top and Skiff stayed in front: closing it gives the keyboard back to the other app.
+  await away()
+  await open(`${skiff.origin}/handback-1`)
+  const first = await tabAt('/handback-1')
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+  await inFront(true)
+  await skiff.rpc('tabs.close', { id: first.id })
+  await expect.poll(restored).toEqual(['away'])
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(false)
+
+  // 2. Another tab became the active one in between: closing the link's tab stays in Skiff.
+  await reset()
+  const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/handback-other` })
+  await away()
+  await open(`${skiff.origin}/handback-2`)
+  const second = await tabAt('/handback-2')
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+  await skiff.rpc('tabs.activate', { id: other.id })
+  await skiff.rpc('tabs.activate', { id: second.id })
+  await skiff.rpc('tabs.close', { id: second.id })
+  await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.id === second.id))).toBe(false)
+  expect(await restored()).toEqual([])
+  expect(await deskFocused(skiff, deskId)).toBe(true)
+
+  // 3. Skiff was already in front when the link arrived: nothing to hand back.
+  await reset()
+  await deskBack()
+  await open(`${skiff.origin}/handback-3`)
+  const third = await tabAt('/handback-3')
+  await skiff.rpc('tabs.close', { id: third.id })
+  await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.id === third.id))).toBe(false)
+  expect(await restored()).toEqual([])
+
+  // 4. The person went back to the other app and raised Skiff again themselves: not Skiff's to hand back.
+  await reset()
+  await away()
+  await open(`${skiff.origin}/handback-4`)
+  const fourth = await tabAt('/handback-4')
+  await inFront(true)
+  await skiff.app.evaluate(() => global.__away.focus())
+  await inFront(false)
+  await skiff.rpc('ui.raise')
+  await inFront(true)
+  await skiff.rpc('tabs.close', { id: fourth.id })
+  await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.id === fourth.id))).toBe(false)
+  expect(await restored()).toEqual([])
+})

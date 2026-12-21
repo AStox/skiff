@@ -34,6 +34,7 @@ const { createTranscripts } = require('./transcripts')
 const { createSync } = require('./sync')
 const { createSyncServer } = require('./sync-server')
 const D = require('./desktops')
+const frontApp = require('./front-app')
 const WF = require('./win-fullscreen')
 const { createHttpAuth } = require('./http-auth')
 const { createPasskey } = require('./passkey')
@@ -90,7 +91,7 @@ const pendingUrls = process.argv.filter(isLink)
 app.on('open-url', (event, url) => {
   event.preventDefault()
   if (!isLink(url)) return
-  if (state && win) openExternalUrl(url)
+  if (state && win) openExternalUrls([url]).catch(console.error)
   else pendingUrls.push(url)
 })
 const SPARKLE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="#8b5cf6" d="M8 0c.6 4.2 3.8 7.4 8 8-4.2.6-7.4 3.8-8 8-.6-4.2-3.8-7.4-8-8 4.2-.6 7.4-3.8 8-8z"/></svg>'
@@ -270,6 +271,7 @@ const live = (t) => ({ loading: false, canGoBack: false, canGoForward: false, ..
 // Whether the user is looking at Skiff, and at this tab in it.
 const frontNow = () => (deskMode ? inFront : Boolean(win?.isFocused()))
 const looking = (id) => S.activeTab(state)?.id === id && frontNow()
+let borrowed = null // {tabId, app}: the tab a link from another app opened and the app that was in front, while closing the tab should hand the front back
 // Whether wheel deltas follow the fingers (macOS "natural scrolling"); an absent setting is the macOS default, on.
 // ponytail: read once at launch; a change in System Settings applies after a restart.
 const naturalScroll = process.platform !== 'darwin' || (() => {
@@ -301,6 +303,7 @@ function pushState() {
 const watchState = diag.stateWatcher(S.activeTab)
 
 function changed() {
+  if (borrowed && S.activeTab(state)?.id !== borrowed.tabId) borrowed = null
   watchState(state)
   save()
   if (installingShell) return
@@ -790,7 +793,7 @@ function createView(tab) {
     if (/^(?:https?|chrome-extension|view-source:https?):/.test(e.url)) return reidentify(e)
     e.preventDefault()
     // bb in a Skiff tab opens an app link by navigating to it.
-    if (tabLink(e.url)) return void openExternalUrl(e.url).catch(console.error)
+    if (tabLink(e.url)) return void openExternalUrls([e.url]).catch(console.error)
     openExternalApp(e.url, { partition, pageUrl: wc.getURL() }).catch(console.error)
   })
   const openWindow = ({ url, disposition }) => {
@@ -1591,6 +1594,7 @@ function focusLeft() {
     const was = inFront
     inFront &&= Boolean(focused && (focused === win || parkedWin(focused) || popupWindows.has(focused) || extensions.ownsWindow(focused) || [...overlays.values()].some((o) => o.float && o.host === focused)))
     if (was && !inFront) {
+      borrowed = null
       pressOutside()
       extensions.closePopup()
     }
@@ -2035,13 +2039,18 @@ def('tabs.reroute', '{id}', "Close a tab opened from the command bar (its intent
   return call('tabs.close', { id: tab.id }, context)
 })
 function closeTabNow(p) {
-  const spaceId = S.getTab(state, p.id).spaceId
+  const { id, spaceId } = S.getTab(state, p.id)
+  const back = borrowed?.tabId === id && frontNow() ? borrowed.app : null
   const result = S.closeTab(state, p, Date.now())
   if (result.archived || result.closed) tabChat.delete(result.archived || result.closed)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
   // Incognito ends with its last tab, as a private window does.
   if (result.closed && S.isIncognito(state, spaceId) && !state.tabs.some((t) => t.spaceId === spaceId)) removeSpace({ id: spaceId }).catch(console.error)
   else changed()
+  if (back !== null) {
+    frontApp.restore(back)
+    borrowed = null
+  }
   return result
 }
 def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and pinned tabs are unloaded and kept; incognito tabs are dropped, and the last one closes incognito. An archived agent tab restores as a plain tab', closeTabNow)
@@ -3193,9 +3202,13 @@ const openLink = async (url) => {
   return shown.ok ? shown : rpc('archive.restore', { id })
 }
 
-async function openExternalUrl(url) {
-  await openLink(url)
+async function openExternalUrls(urls) {
+  const from = frontNow() ? null : frontApp.current()
+  for (const url of urls) await openLink(url)
   await rpc('ui.raise')
+  const tabId = S.activeTab(state)?.id
+  borrowed = from !== null && urls.length === 1 && tabId ? { tabId, app: from } : null
+  logger.info('external links opened', { count: urls.length, captured: from !== null })
 }
 
 async function runGlobalShortcut(method, params) {
@@ -3495,11 +3508,10 @@ async function start() {
   desktops?.subscribe(desktopsChanged)
   prefetchIcons()
   app.on('activate', () => { if (!win) createWindow().catch(console.error) })
-  for (const url of pendingUrls.splice(0)) openExternalUrl(url)
+  if (pendingUrls.length) openExternalUrls(pendingUrls.splice(0)).catch(console.error)
   app.on('second-instance', async (_event, argv) => {
     if (!win) await createWindow().catch(console.error)
-    for (const url of argv.filter(isLink)) await openLink(url)
-    await rpc('ui.raise')
+    await openExternalUrls(argv.filter(isLink))
   })
   rpc('archive.sweep')
   setInterval(() => rpc('archive.sweep'), 60e3)
