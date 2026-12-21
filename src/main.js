@@ -42,6 +42,8 @@ const { buildPageContextMenu, createExternalUrlHandler, createCertHandler, creat
 
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
+// Chromium 156 keeps the WebGPU feature atomic-vec2u-min-max behind this; drop it on Electron 46, where it is on by default.
+app.commandLine.appendSwitch('enable-unsafe-webgpu')
 const nativeUserAgent = app.userAgentFallback.replace(/ Electron\/\S+/, '')
 const compatibleUserAgent = nativeUserAgent.replace(new RegExp(` ${app.getName()}/\\S+`, 'gi'), '')
 // Service workers read app.userAgentFallback; match the default native profile so they agree with pages.
