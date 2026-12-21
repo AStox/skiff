@@ -287,6 +287,10 @@ test('nest: a window and the ones opened from it share its place, each inside it
   assert.ok(inside(r[deep.id].rim, r[link.id].rim), 'a child of a child lies inside its parent\'s rim')
   for (const [i, a] of group.entries()) for (const b of group.slice(i + 1)) assert.ok(!meets(box(a), box(b)), 'pages never overlap')
   assert.ok(group.every((g) => inside(g, area)))
+  // Nothing lies between windows: the page's far edge is its first child's rim edge, and sibling rims share an edge.
+  const edge = (a, b) => (a.x + a.width === b.x && a.y === b.y && a.height === b.height) || (a.y + a.height === b.y && a.x === b.x && a.width === b.width)
+  assert.ok(edge(r[page.id], r[link.id].rim), 'the root page touches its first child\'s rim')
+  assert.ok(edge(r[link.id].rim, r[other.id].rim), 'sibling rims touch')
   // Parents are drawn before what they hold.
   assert.ok(r[page.id].rank < r[link.id].rank && r[link.id].rank < r[deep.id].rank)
   // Switching moves nothing.

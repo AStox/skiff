@@ -130,6 +130,8 @@ test('Nest: a link splits the window it came from, each window inside a rim of i
   const linkRim = await frameAt(skiff, link.id)
   expect(inside(b, linkRim) && inside(c, linkRim)).toBe(true)
   expect(inside(await frameAt(skiff, deep.id), linkRim)).toBe(true)
+  // Nothing lies between the page and its child's rim.
+  expect(a.x + a.width === linkRim.x || a.y + a.height === linkRim.y).toBe(true)
   expect(await frameAt(skiff, deep.id)).toEqual(grown(c, 6))
   // Tiled: every frame of the group under every page of it.
   const stack = await order(skiff)
