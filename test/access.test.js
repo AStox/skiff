@@ -48,7 +48,8 @@ test('owner MCP contexts restrict browsing without issuing or selecting an agent
   const orphan = { ...a, id: 'orphan', spaceId: 'removed-space' }
   const privatePartition = { ...a, id: 'private-partition', sessionPartition: 'incognito-test' }
   const chat = { ...a, id: 'conversation', chat: { agent: 'Worker' } }
-  state.tabs.push(peek, agent, orphan, privatePartition, chat)
+  const waiting = { ...a, id: 'waiting-link', needsSpace: true }
+  state.tabs.push(peek, agent, orphan, privatePartition, chat, waiting)
   const context = access.ownerBrowserContext()
   assert.equal(Object.isFrozen(context), true)
   assert.deepEqual(access.list(), [])
@@ -67,7 +68,7 @@ test('owner MCP contexts restrict browsing without issuing or selecting an agent
   ])
   assert.deepEqual(tools.map((tool) => tool.name), ['browser_list_tabs', 'browser_read_page', 'browser_open_tab'])
   assert.deepEqual(await tools[0].run(), { tabs: [a, b, agent, chat], activeTabId: null })
-  for (const excluded of [secret, peek, orphan, privatePartition]) {
+  for (const excluded of [secret, peek, orphan, privatePartition, waiting]) {
     await assert.rejects(tools[1].run({ tabId: excluded.id }), { code: 'forbidden', message: `No tab ${excluded.id}` })
     await assert.rejects(tools[1].run({ id: excluded.id }), { code: 'forbidden' })
   }

@@ -213,6 +213,7 @@ function dockLabel(tab, by = tab) {
 const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?? (t.agentUnseen ? 3 : 4)
 
 // Each space's favorites, then its open tabs, as icons. The shared pill holds every space as a softly tinted segment (no active space); what does not fit folds into a +N that opens the tab list.
+// The tabs that wait for their space stand after the spaces, in none of them, and never fold.
 // An agent tab on the host of exactly one favorite of its space rides on that favorite's icon instead of having its own.
 // Folded first: quiet open tabs (from the last space backwards), then closed favorites, then the rest, each from the last backwards. A tab playing sound never folds.
 const dockKeys = new WeakMap()
@@ -234,8 +235,9 @@ function renderDock(box, spaces, extra) {
     const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
     return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
   })
+  const waiting = box.id === 'buoy-dock' ? state.tabs.filter((t) => t.needsSpace) : []
   const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
-  const key = JSON.stringify([[...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
@@ -247,7 +249,7 @@ function renderDock(box, spaces, extra) {
   const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tab.protections?.audible)
   const button = ({ tab, group, riders, space: from }) => {
     const rider = riders[0]
-    const label = `${dockLabel(tab, rider)}${segmented ? `, in ${from.name}` : ''}`
+    const label = from ? `${dockLabel(tab, rider)}${segmented ? `, in ${from.name}` : ''}` : waitingLabel(tab)
     const bring = Boolean(rider)
     const agentTab = agentNameOf(rider || tab) ? (rider || tab) : null
     const agentPhase = agentTab ? agentStateOf(agentTab) : ''
@@ -255,12 +257,17 @@ function renderDock(box, spaces, extra) {
     const working = agentPhase === 'working'
     const current = tab.id === active || riders.some((r) => r.id === active)
     return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
       oncontextmenu: (event) => (group === 0 ? favoriteMenu : tabMenu)(event, tab)
     }, favicon(tab), dockMark(rider || tab))
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
+  const unplaced = waiting.map((tab) => {
+    const el = button({ tab, group: 1, riders: [], space: null })
+    el.style.setProperty('--accent', NO_SPACE)
+    return el
+  })
   const more = (n) => h('button', { id: box.id === 'buoy-dock' ? 'buoy-more' : null, class: 'buoy-tab bx-more', type: 'button', title: `${n} more tabs. Show the tab list`, 'aria-label': `${n} more tabs. Show the tab list`, 'aria-haspopup': 'dialog', onclick: () => { if (!press?.moved) buoyAction('tabs', { key: row.parentElement.dataset.key }) } }, `+${n}`)
   const folderButton = (folder, from) => h('button', {
     class: 'buoy-tab buoy-fav buoy-folder', type: 'button', 'data-folder-id': folder.id, 'aria-haspopup': 'dialog', 'aria-label': `${folder.name}, folder${segmented ? `, in ${from.name}` : ''}`,
@@ -284,6 +291,7 @@ function renderDock(box, spaces, extra) {
       const inner = [...favs, ...(favs.length && tabs.length ? [h('span', { class: 'buoy-sep', 'aria-hidden': 'true' })] : []), ...tabs]
       parts.push(...(segmented ? [segment(space, inner)] : inner))
     }
+    parts.push(...unplaced)
     if (folded) parts.push(more(folded))
     box.hidden = !parts.length
     box.replaceChildren(...parts)
@@ -641,7 +649,7 @@ function openCard(mode = 'new', { keepSpace = false } = {}) {
   // Cmd+T / Option+Space opens on the space of whichever tab was last viewed.
   if (!keepSpace && !isPrivateSpace(state, state.activeSpaceId)) {
     const cur = activeTabOf(state)
-    if (cur && cur.spaceId !== state.activeSpaceId) {
+    if (cur?.spaceId && cur.spaceId !== state.activeSpaceId) {
       state = { ...state, activeSpaceId: cur.spaceId }
       skiff.call('spaces.activate', { id: cur.spaceId }).catch(() => {})
     }

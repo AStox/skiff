@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'">
+<title>Choose a space</title>
+<link rel="stylesheet" href="choose-space.css">
+</head>
+<body>
+<main id="question" hidden>
+  <h1>Open in which space?</h1>
+  <p id="link"><span id="host"></span><span id="rest"></span></p>
+  <ul id="spaces" aria-label="Spaces"></ul>
+  <button id="decline" class="choice" type="button" aria-keyshortcuts="Escape"><span class="name">Don’t open</span><kbd aria-hidden="true">Esc</kbd></button>
+</main>
+<script src="choose-space.js"></script>
+</body>
+</html>

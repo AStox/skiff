@@ -334,6 +334,8 @@ function earNatural(tab) {
 // ponytail: the unread count is read from the title only ("(3) WhatsApp", "Inbox (3) - ..."); the app badge or Notification hooks come when a site needs them.
 const siteNotice = (tab) => (/^\(([1-9]\d{0,2}\+?)\)\s|^Inbox \(([1-9]\d{0,2}\+?)\) - /.exec(tab.title || '') || []).slice(1).find(Boolean) || ''
 const earTitle = (tab) => tab.title || hostOf(tab.url) || 'New tab'
+// Names a link that waits for its space where its host does not stand beside the title.
+const waitingLabel = (tab) => `${tab.title} for ${hostOf(tab.url)}`
 // Shown after the title for web pages only; a chat tab has no host.
 const earHost = (tab) => (/^https?:/.test(tab.url) ? hostOf(tab.url) : '')
 
@@ -431,10 +433,12 @@ function earLayout(windows, fixed = [], deskWidth = Infinity) {
 }
 const windowCount = (n) => `${n} ${n === 1 ? 'window' : 'windows'}`
 
+// A tab that waits for its space (needsSpace) is in none (spaceId null): what surrounds it wears this grey instead of a space's colour.
+const NO_SPACE = '#8e8e93'
 function paintSpace(state, id = state.activeSpaceId) {
   const space = state.spaces.find((s) => s.id === id)
-  document.documentElement.style.setProperty('--accent', space.color)
-  document.documentElement.classList.toggle('incognito', Boolean(space.incognito))
+  document.documentElement.style.setProperty('--accent', space?.color || NO_SPACE)
+  document.documentElement.classList.toggle('incognito', Boolean(space?.incognito))
   return space
 }
 

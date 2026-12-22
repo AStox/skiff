@@ -117,9 +117,9 @@ skiff.on('buoy', (data) => {
     skiff.call('tabs.activate', { id: data.id }).then(() => skiff.call('ui.raise')).catch(() => {})
   }
 })
-// The strip round an arranged desk wears the active space's colour (shell.css); it is not drawn on an empty desk or in Free, and its corners are square where ears stand.
+// The strip round an arranged desk wears the active space's colour (shell.css), or none while the tab in front waits for its space; it is not drawn on an empty desk or in Free, and its corners are square where ears stand.
 function markEdge() {
-  paintSpace(state)
+  paintSpace(state, activeTabOf(state)?.needsSpace ? null : state.activeSpaceId)
   const root = document.documentElement
   root.classList.toggle('edged', state.settings.tabLayout !== 'free' && deskWindows(state).length > 0)
   root.classList.toggle('eared', state.deskTop > 0)

@@ -1521,6 +1521,66 @@ test('external routing validates destinations, exact hosts outrank longest suffi
   assert.equal(S.routeLink(s, { url: 'https://docs.example.com/' }).spaceId, home)
 })
 
+const openLink = (s, address, now) => {
+  const { url, spaceId, needsSpace } = S.routeLink(s, { url: address })
+  return S.createTab(s, { url, spaceId, needsSpace }, now)
+}
+
+test('a link from another app waits for its space only when no rule picks one and there are two to choose from', () => {
+  const s = S.load()
+  const waits = (url) => Boolean(S.routeLink(s, { url }).needsSpace)
+  assert.equal(waits('https://a.example/'), false)
+  S.openIncognito(s)
+  assert.equal(waits('https://a.example/'), false, 'a link never opens in incognito, so it is not a choice')
+  const work = S.createSpace(s, { name: 'Work' })
+  assert.equal(waits('https://a.example/'), true)
+  S.setLinkRule(s, { host: 'ruled.example', spaceId: work.id })
+  assert.equal(waits('https://ruled.example/'), false)
+})
+
+test('a waiting link selects no space until it is given one, and then takes that space and its session', () => {
+  const s = S.load()
+  const home = s.spaces[0]
+  const dev = S.createSpace(s, { name: 'Dev', profileId: S.createProfile(s, { name: 'Dev' }).id })
+  const first = openLink(s, 'https://a.example/', 1)
+  assert.deepEqual([first.needsSpace, S.bucketOf(first), s.activeTabId], [true, 'active', first.id])
+  S.createTab(s, { url: 'https://dev.example/', spaceId: dev.id }, 2)
+  S.activateTab(s, { id: first.id }, 3)
+  assert.deepEqual([s.activeTabId, s.activeSpaceId], [first.id, dev.id], 'coming back to it keeps the space the user works in')
+  const incognito = S.openIncognito(s)
+  assert.throws(() => S.moveTab(s, { id: first.id, spaceId: incognito.id }, 4), { code: 'bad_params' })
+  S.activateTab(s, { id: first.id }, 4)
+  assert.deepEqual([first.needsSpace, S.isIncognito(s, s.activeSpaceId)], [true, false])
+  // The space it stood in is an answer as much as any other.
+  S.moveTab(s, { id: first.id, spaceId: home.id }, 5)
+  assert.deepEqual([first.needsSpace, first.spaceId, first.sessionPartition, S.bucketOf(first), s.activeSpaceId], [undefined, home.id, home.sessionPartition, 'progress', home.id])
+  const second = openLink(s, 'https://b.example/', 6)
+  S.moveTab(s, { id: second.id, spaceId: dev.id }, 7)
+  assert.deepEqual([second.needsSpace, second.spaceId, second.sessionPartition, second.profileId, S.bucketOf(second), s.activeSpaceId], [undefined, dev.id, dev.sessionPartition, dev.profileId, 'progress', dev.id])
+})
+
+test('a waiting link still waits after a new address, a restart and a trip through the archive', () => {
+  const s = S.load()
+  S.createSpace(s, { name: 'Work' })
+  const { id } = openLink(s, 'https://a.example/', 1)
+  S.navigateTab(s, { id, url: 'https://b.example/' }, 2)
+  const restart = (state) => S.load(JSON.parse(JSON.stringify(S.persistable(state))))
+  const next = restart(s)
+  const tab = S.getTab(next, id)
+  assert.deepEqual([tab.needsSpace, tab.url, S.bucketOf(tab), next.activeTabId], [true, 'https://b.example/', 'active', id])
+  assert.deepEqual(S.closeTab(next, { id }, 3), { archived: id })
+  const back = S.restore(restart(next), { id }, 4)
+  assert.deepEqual([back.needsSpace, back.url, S.bucketOf(back)], [true, 'https://b.example/', 'active'])
+})
+
+test('no agent, split or peek can use a link that waits for its space', () => {
+  const s = S.load()
+  S.createSpace(s, { name: 'Work' })
+  const page = S.createTab(s, { url: 'https://page.example/' }, 1)
+  const { id } = openLink(s, 'https://a.example/', 2)
+  for (const use of [() => S.handToAgent(s, { id, agent: 'omp' }, 3), () => S.agentRequest(s, { id, agent: 'omp' }), () => S.setSplit(s, { ids: [page.id, id] }, 3), () => S.createPeek(s, { url: 'https://b.example/', sourceId: id }, 3)]) assert.throws(use, { code: 'bad_params' })
+})
+
 test('split preserves identities, ratio and independent focus, rejects invalid pairs atomically and cleans removal', () => {
   const s = S.load()
   const home = s.activeSpaceId

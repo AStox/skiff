@@ -28,7 +28,7 @@ function askChoice() {
 }
 const pageTab = () => {
   const tab = activeTab()
-  return !activeSpace().incognito && tab && !tab.chat && /^https?:/i.test(tab.url) ? tab : null
+  return !activeSpace().incognito && tab && !tab.chat && !tab.needsSpace && /^https?:/i.test(tab.url) ? tab : null
 }
 
 function askRow() {

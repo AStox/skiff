@@ -52,7 +52,7 @@ function createAccess({ state, registry, changed = () => {}, emit = () => {} }) 
   }
   const componentScoped = (grant, id) => Boolean(grant && grant.components.includes(id) && (!grant.parentId || componentScoped(grants.get(grant.parentId), id)))
   const normalSpace = (id) => current().spaces.find((space) => space.id === id && !space.incognito)
-  const isNormalTab = (tab) => !tab.userPeek && normalSpace(tab.spaceId) && !String(tab.sessionPartition || '').startsWith('incognito-')
+  const isNormalTab = (tab) => !tab.userPeek && !tab.needsSpace && normalSpace(tab.spaceId) && !String(tab.sessionPartition || '').startsWith('incognito-')
   const normalTab = (id) => current().tabs.find((tab) => tab.id === id && isNormalTab(tab))
   const listNormalTabs = () => current().tabs.filter(isNormalTab)
   const scoped = (grant, tab) => Boolean(grant && tab && (grant.tabIds.includes(tab.id) || grant.spaceIds.includes(tab.spaceId)) && (!grant.parentId || scoped(grants.get(grant.parentId), tab)))

@@ -297,6 +297,8 @@ html.resizing-v, html.resizing-v * { cursor: ns-resize !important; }
 :is(#buoy, .bx).vertical .buoy-folder .icon { width: 14px; height: 14px; }
 :is(#buoy-row, .bx-row) .buoy-tab:hover .favicon { opacity: 1; }
 .buoy-tab .favicon.letter { background: color-mix(in srgb, var(--buoy-ink) 14%, transparent); color: var(--buoy-ink); font-size: 9px; }
+/* A link that waits for its space, which only the user can give it. */
+.buoy-tab.waiting .favicon { opacity: 1; }
 /* A favorite whose page is not loaded. */
 .buoy-tab.closed .favicon { filter: grayscale(1); opacity: .36; }
 :is(#buoy-row, .bx-row) .buoy-tab.closed:hover .favicon { opacity: .62; }

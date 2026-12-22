@@ -137,7 +137,7 @@ function setActiveTab(s, tab, { syncSpace = true } = {}) {
   s.activeTabId = tab ? tab.id : null
   if (tab) {
     s.activeTabBySpace[tab.spaceId] = tab.id
-    if (syncSpace) s.activeSpaceId = tab.spaceId
+    if (syncSpace && !tab.needsSpace) s.activeSpaceId = tab.spaceId
     if (!isIncognito(s, tab.spaceId)) {
       s.ordinaryActiveTabId = tab.id
       if (s.desktops) {
@@ -389,7 +389,7 @@ function dropTab(s, tab) {
 
 function archiveTab(s, tab, now) {
   dropTab(s, tab)
-  s.archive.unshift({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: tab.favicon, sessionPartition: tab.sessionPartition, ...(tab.profileId && { profileId: tab.profileId }), ...(tab.browserIdentity !== undefined && { browserIdentity: tab.browserIdentity }), arcSourceId: tab.arcSourceId, arcSourceKind: tab.arcSourceKind, chat: tab.chat, archivedAt: now })
+  s.archive.unshift({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: tab.favicon, sessionPartition: tab.sessionPartition, ...(tab.profileId && { profileId: tab.profileId }), ...(tab.browserIdentity !== undefined && { browserIdentity: tab.browserIdentity }), arcSourceId: tab.arcSourceId, arcSourceKind: tab.arcSourceKind, chat: tab.chat, ...(tab.needsSpace && { needsSpace: true }), archivedAt: now })
   // ponytail: flat cap of 500, oldest entries dropped; page or cap per space if the archive becomes a real history
   s.archive.length = Math.min(s.archive.length, 500)
 }
@@ -659,7 +659,8 @@ function routeLink(s, p) {
   const rule = candidates[0]
   const space = rule ? getSpace(s, rule.spaceId) : normalSpace(s)
   const profile = s.profiles.find((x) => x.id === (rule?.profileId || space.profileId))
-  return { url, spaceId: space.id, ...(profile && { profileId: profile.id }), sessionPartition: rule?.profileId ? profile.partition : space.sessionPartition || 'persist:main' }
+  const needsSpace = !rule && s.spaces.filter((x) => !x.incognito).length > 1
+  return { url, spaceId: space.id, ...(profile && { profileId: profile.id }), sessionPartition: rule?.profileId ? profile.partition : space.sessionPartition || 'persist:main', ...(needsSpace && { needsSpace }) }
 }
 
 function splitRatio(value = .5) {
@@ -670,7 +671,7 @@ function splitRatio(value = .5) {
 function setSplit(s, p, now) {
   if (!Array.isArray(p.ids) || p.ids.length !== 2 || !p.ids.every((id) => typeof id === 'string' && id) || p.ids[0] === p.ids[1]) throw bad('Split needs two distinct tab IDs')
   const tabs = p.ids.map((id) => getTab(s, id))
-  if (tabs.some((t) => t.agent || t.userPeek || t.chat || !/^https?:/.test(t.url)) || tabs[0].spaceId !== tabs[1].spaceId) throw bad('Split needs two web tabs in the same space')
+  if (tabs.some((t) => t.agent || t.userPeek || t.chat || t.needsSpace || !/^https?:/.test(t.url)) || tabs[0].spaceId !== tabs[1].spaceId) throw bad('Split needs two web tabs in the same space')
   const spaceId = tabs[0].spaceId
   const activeId = p.activeId ?? (p.ids.includes(s.activeTabBySpace[spaceId]) ? s.activeTabBySpace[spaceId] : p.ids[0])
   if (!p.ids.includes(activeId)) throw bad('activeId must belong to the split')
@@ -701,7 +702,7 @@ function cleanupSplit(s, id) {
 
 function createPeek(s, p, now) {
   const source = getTab(s, p.sourceId)
-  if (source.agent || source.userPeek || source.chat) throw bad('Peek source must be a user web tab')
+  if (source.agent || source.userPeek || source.chat || source.needsSpace) throw bad('Peek source must be a user web tab')
   if (!sameDesk(s, source.spaceId, s.activeSpaceId)) throw bad('Peek source must be on the current desk')
   const url = webUrl(p.url)
   if (!/^https?:/.test(url)) throw bad('Peek requires an http or https URL')
@@ -952,7 +953,7 @@ function activateTab(s, p, now) {
   if (s.desktops) tab.desktopId = s.desktops.current
   const previous = activeTab(s)
   if (previous) previous.lastActiveAt = now
-  activateSpace(s, { id: tab.spaceId, show: false })
+  activateSpace(s, { id: tab.needsSpace ? normalSpace(s).id : tab.spaceId, show: false })
   setActiveTab(s, tab)
   tab.lastActiveAt = now
   look(s)
@@ -961,6 +962,7 @@ function activateTab(s, p, now) {
 
 // chat {id, agent, title, favicon} makes a conversation tab; only the agent core passes it.
 // agent makes a tab the agent may drive: an ordinary tab of the space, never activated (on the desk it starts hidden).
+// needsSpace makes a link from another app wait until the user picks its space (moveTab): nothing of it loads, and its spaceId only stands in, so it never selects that space.
 function createTab(s, p, now, chat) {
   const url = chat ? `skiff://chat/${chat.id}` : navUrl(s, p.url)
   const agent = p.agent === undefined ? '' : agentName(p.agent)
@@ -971,7 +973,7 @@ function createTab(s, p, now, chat) {
   const profile = p.profileId === undefined ? s.profiles.find((x) => x.id === space.profileId) : getProfile(s, p.profileId)
   if (space.incognito && p.profileId !== undefined) throw bad('Incognito tabs cannot use persistent profiles')
   const partition = p.profileId !== undefined ? profile.partition : space.sessionPartition || profile?.partition || 'persist:main'
-  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat ? 'active' : 'progress', order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
+  const tab = { id: newId('t'), spaceId, sessionPartition: partition, ...(profile?.partition === partition && { profileId: profile.id }), url, title: chat ? chat.title : url, favicon: chat ? chat.favicon : '', favorite: false, status: chat || p.needsSpace ? 'active' : 'progress', ...(p.needsSpace && { needsSpace: true }), order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(chat && { chat: { agent: chat.agent, ...(chat.machine && { machine: chat.machine }), sessionId: null } }), ...(isObject(p.intent) && { intent: p.intent }), ...(agent && { agent, agentState: 'working', agentControl: 'agent', agentAt: now }), ...(agent && p.thread !== undefined && { agentThread: threadOf(p.thread) }) }
   if (parent && parent.spaceId === spaceId && isPlain(parent)) tab.parentId = parent.id
   s.tabs.push(tab)
   if (s.deskSize) {
@@ -1041,7 +1043,7 @@ function moveTab(s, p, now) {
   if (!tab.userPeek) userTab(s, p.id)
   else if (p.spaceId === undefined) throw bad('A link peek moves only to a space, which makes it a tab there')
   if (p.index !== undefined && !(Number.isInteger(p.index) && p.index >= 0)) throw bad('index must be a non-negative integer')
-  if (p.spaceId !== undefined && getSpace(s, p.spaceId).id !== tab.spaceId) {
+  if (p.spaceId !== undefined && (getSpace(s, p.spaceId).id !== tab.spaceId || tab.needsSpace)) {
     if (isIncognito(s, p.spaceId) !== isIncognito(s, tab.spaceId)) throw bad('Tabs cannot move into or out of the incognito space')
     const destinationFolder = tab.folderId ? ensureFolder(s, p.spaceId, tab.folder) : null
     const opener = deskParentOf(tab)
@@ -1062,6 +1064,10 @@ function moveTab(s, p, now) {
     }
     if (destinationFolder) tab.folderId = destinationFolder.id
     joinSession(s, tab, getSpace(s, p.spaceId))
+    if (tab.needsSpace) {
+      delete tab.needsSpace
+      if (isPlain(tab)) mark(tab, 'progress', now)
+    }
   }
   s.tabs.splice(s.tabs.indexOf(tab), 1)
   const peers = s.tabs.filter((t) => t.spaceId === tab.spaceId && t.favorite === tab.favorite && !t.pinned === !tab.pinned && (t.folder || '') === (tab.folder || '') && t.parentId === tab.parentId)
@@ -1132,6 +1138,7 @@ function agentTarget(s, id) {
   if (typeof id !== 'string') throw bad('A tab id is required')
   const tab = getTab(s, id)
   if (tab.chat || tab.userPeek || isIncognito(s, tab.spaceId)) throw bad('Agents can only use web tabs of a normal space')
+  if (tab.needsSpace) throw bad('The user has not picked a space for this link yet')
   return tab
 }
 
@@ -1801,7 +1808,7 @@ function restore(s, p, now) {
   if (!entry) throw err('not_found', p.id === undefined ? 'The archive is empty' : `No archived tab ${p.id}`)
   s.archive.splice(i, 1)
   const spaceId = findSpace(s, entry.spaceId) ? entry.spaceId : normalSpace(s).id
-  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), ...((entry.browserIdentity === null || validTabIdentity(entry.browserIdentity)) && { browserIdentity: entry.browserIdentity }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat ? 'active' : 'progress', order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
+  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), ...((entry.browserIdentity === null || validTabIdentity(entry.browserIdentity)) && { browserIdentity: entry.browserIdentity }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat || entry.needsSpace ? 'active' : 'progress', ...(entry.needsSpace && { needsSpace: true }), order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
   s.tabs.push(tab)
   if (s.deskSize) tab.desk = { ...newDesk(s, tab), z: 0 }
   return activateTab(s, { id: tab.id }, now)

@@ -275,7 +275,7 @@ function project(s, partitions) {
   for (const folder of s.folders || []) if (spaceIds.has(folder.spaceId)) add('folders', folder)
   const privateSpaces = new Set((s.spaces || []).filter((space) => space.incognito).map((space) => space.id))
   for (const [items, archived] of [[s.tabs || [], false], [s.archive || [], true]]) for (const tab of items) {
-    if ((!archived && !spaceIds.has(tab.spaceId)) || privateSpaces.has(tab.spaceId) || tab.agent || tab.incognito || tab.private || tab.userPeek || tab.chat || (tab.sessionPartition && !tab.sessionPartition.startsWith('persist:'))) continue
+    if ((!archived && !spaceIds.has(tab.spaceId)) || privateSpaces.has(tab.spaceId) || tab.agent || tab.incognito || tab.private || tab.userPeek || tab.needsSpace || tab.chat || (tab.sessionPartition && !tab.sessionPartition.startsWith('persist:'))) continue
     add('tabs', { ...tab, archived, profileId: profileFor(tab.sessionPartition || 'persist:main') })
   }
   for (const [spaceId, split] of Object.entries(s.splitBySpace || {})) {
@@ -347,7 +347,7 @@ function apply(journal, s) {
   const live = (kind) => Object.entries(journal.records).filter(([key, r]) => key.startsWith(`${kind}/`) && !r.deleted).map(([, r]) => r.value)
   const tombstoned = (kind, id) => journal.records[recordKey(kind, id)]?.deleted
   const privateSpaces = new Set((s.spaces || []).filter((space) => space.incognito).map((space) => space.id))
-  const localOnly = (kind, item) => item && (item.incognito || item.private || item.agent || item.userPeek || item.chat || privateSpaces.has(item.spaceId) || (kind === 'tabs' && (!portableURL(item.url) || (item.sessionPartition && !item.sessionPartition.startsWith('persist:')))))
+  const localOnly = (kind, item) => item && (item.incognito || item.private || item.agent || item.userPeek || item.needsSpace || item.chat || privateSpaces.has(item.spaceId) || (kind === 'tabs' && (!portableURL(item.url) || (item.sessionPartition && !item.sessionPartition.startsWith('persist:')))))
   const partitionFor = (id) => {
     const reference = id || 'unassigned'
     return journal.partitions[reference] ||= `persist:sync-${crypto.randomBytes(12).toString('hex')}`

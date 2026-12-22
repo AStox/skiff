@@ -1,5 +1,5 @@
 'use strict'
-const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, desktopCapturer, powerMonitor } = require('electron')
+const { app, BrowserWindow, WebContentsView, Menu, ipcMain, session, dialog, safeStorage, net, clipboard, screen, systemPreferences, Notification, globalShortcut, nativeImage, nativeTheme, desktopCapturer, powerMonitor } = require('electron')
 const fs = require('node:fs')
 const path = require('node:path')
 const http = require('node:http')
@@ -63,6 +63,7 @@ const faviconDir = path.join(dataDir, 'favicons')
 const bundledShell = path.join(__dirname, '..', 'shells', 'layer')
 const chatDir = path.join(__dirname, '..', 'chat')
 const controlDir = path.join(__dirname, '..', 'control')
+const chooseSpaceDir = path.join(__dirname, '..', 'choose-space')
 const toolsDir = path.join(__dirname, '..', 'components', 'browser-tools')
 let safeMode = process.argv.includes('--safe-mode')
 const previewMode = process.argv.includes('--component-preview')
@@ -161,7 +162,8 @@ let frameSpec = null
 const views = new Map()
 const runtime = new Map()
 const streams = new Set()
-const chatViews = new WeakSet()
+// The views of tabs that show a page of Skiff's own, not a web page.
+const ownViews = new WeakSet()
 const agentViews = new WeakSet()
 // Agent tabs are parked in this window while they are not on screen, so they keep painting and a DevTools screenshot works.
 let agentWin = null
@@ -189,8 +191,8 @@ const tabOfContents = (wcId) => [...views].find(([, view]) => view.webContents.i
 const extensions = createExtensions({
   dataDir,
   hooks: {
-    liveTabs: () => [...views.values()].filter((view) => !chatViews.has(view)).map((view) => view.webContents).filter((wc) => !wc.isDestroyed()),
-    activeTabWebContents: () => (attached && !chatViews.has(attached) ? attached.webContents : null),
+    liveTabs: () => [...views.values()].filter((view) => !ownViews.has(view)).map((view) => view.webContents).filter((wc) => !wc.isDestroyed()),
+    activeTabWebContents: () => (attached && !ownViews.has(attached) ? attached.webContents : null),
     window: () => win,
     tabInfo(wcId) {
       const id = tabOfContents(wcId)
@@ -267,7 +269,8 @@ function save() {
   saveTimer ??= setTimeout(flush, 500)
 }
 
-const live = (t) => ({ loading: false, canGoBack: false, canGoForward: false, ...t, ...runtime.get(t.id) })
+// A link still waiting for its space is in none, and named by what it waits for, for the shell and for anyone who reads the state.
+const live = (t) => ({ loading: false, canGoBack: false, canGoForward: false, ...t, ...(t.needsSpace && { spaceId: null, title: 'Choose a space' }), ...runtime.get(t.id) })
 // Whether the user is looking at Skiff, and at this tab in it.
 const frontNow = () => (deskMode ? inFront : Boolean(win?.isFocused()))
 const looking = (id) => S.activeTab(state)?.id === id && frontNow()
@@ -290,7 +293,7 @@ function pushState() {
   // ponytail: full snapshot per change; send patches if state grows past a few hundred tabs
   const snap = snapshot()
   pushed++
-  for (const wc of [win?.webContents, ...[...overlays.values()].map((o) => o.host.webContents), ...chatContents()]) sendEvent(wc, 'state', snap)
+  for (const wc of [win?.webContents, ...[...overlays.values()].map((o) => o.host.webContents), ...ownContents()]) sendEvent(wc, 'state', snap)
   for (const view of shown) {
     if (!seen.has(view)) continue
     sendEvent(view.webContents, 'state', snap)
@@ -386,8 +389,8 @@ function destroyFrame(id) {
   if (!view.webContents.isDestroyed()) view.webContents.close()
 }
 
-function shellView() {
-  const view = new WebContentsView({ webPreferences: { ...shellWebPreferences, transparent: true } })
+function shellView(preferences) {
+  const view = new WebContentsView({ webPreferences: { ...shellWebPreferences, transparent: true, ...preferences } })
   view.setBackgroundColor('#00000000')
   guardShell(view.webContents)
   return view
@@ -446,7 +449,8 @@ function throughFrame(view, mouse) {
 }
 
 function createFrame(id) {
-  const view = shellView()
+  // It lies under its page and loads beside it, and a view that navigates takes the keyboard unless told not to.
+  const view = shellView({ focusOnNavigation: false })
   loadSurface(view.webContents, roleFile('frame', path.join(shellRoot(), frameSpec.file), S.findTab(state, id)?.spaceId), { query: { tab: id } })
   frames.set(id, view)
   view.webContents.on('did-navigate', () => frameHits.delete(view))
@@ -537,7 +541,6 @@ function readFrame(shellJson) {
   return { file: f.file, top: inset('top'), right: inset('right'), bottom: inset('bottom'), left: inset('left') }
 }
 
-// A conversation tab shows the bundled chat page with the shell's bridge; the core owns its title and icon.
 // A click in a tab's page means the user is using it, so the guess behind its reroute offer was right.
 function clickedPage(id, view) {
   const tab = S.findTab(state, id)
@@ -546,7 +549,8 @@ function clickedPage(id, view) {
   changedSoon()
 }
 
-function createChatView(tab) {
+// A tab that shows a page of Skiff's own, with the shell's bridge: a conversation, whose title and icon the core owns, or the question which space a link opens in.
+function createOwnView(tab) {
   const view = new WebContentsView({ webPreferences: shellWebPreferences })
   const wc = view.webContents
   guardShell(wc)
@@ -555,8 +559,12 @@ function createChatView(tab) {
     if (mouse.type === 'mouseDown') clickedPage(tab.id, view)
     if (deskMode && mouse.type === 'mouseDown' && views.get(tab.id) === view && S.activeTab(state)?.id !== tab.id) call('tabs.activate', { id: tab.id }).catch(console.error)
   })
-  loadSurface(wc, roleFile('chat', path.join(chatDir, 'chat.html'), tab.spaceId), { query: { id: tab.url.slice('skiff://chat/'.length) } })
-  chatViews.add(view)
+  if (tab.needsSpace) {
+    // The page's own background, or the desktop shows through the view until its first frame.
+    view.setBackgroundColor(nativeTheme.shouldUseDarkColors ? '#151515' : '#ffffff')
+    loadSurface(wc, path.join(chooseSpaceDir, 'choose-space.html'), { query: { id: tab.id } }).catch(console.error)
+  } else loadSurface(wc, roleFile('chat', path.join(chatDir, 'chat.html'), tab.spaceId), { query: { id: tab.url.slice('skiff://chat/'.length) } })
+  ownViews.add(view)
   views.set(tab.id, view)
   return view
 }
@@ -582,7 +590,7 @@ const devicePicker = createDevicePicker({ dialog, getWindow: () => win })
 const jsPrompt = createJsPrompt({ BrowserWindow, ipcMain, fallbackWindow: () => win })
 
 function createView(tab) {
-  if (tab.chat) return createChatView(tab)
+  if (tab.chat || tab.needsSpace) return createOwnView(tab)
   const { id } = tab
   const partition = tab.sessionPartition || 'persist:main'
   const ses = getSession(partition)
@@ -884,9 +892,9 @@ function pushAi(name, data) {
       }
     }
     const view = views.get(data.tabId)
-    if (view && chatViews.has(view)) sendEvent(view.webContents, 'chat', data)
+    if (view && ownViews.has(view)) sendEvent(view.webContents, 'chat', data)
   } else {
-    for (const wc of [...shellContents(), ...chatContents()]) sendEvent(wc, name, data)
+    for (const wc of [...shellContents(), ...ownContents()]) sendEvent(wc, name, data)
   }
   for (const res of streams) res.write(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`)
   components?.emit(name, data)
@@ -919,7 +927,8 @@ function pageFetch(url, { signal }) {
   })
 }
 
-const prefetchIcons = F.createPrefetch({ dir: faviconDir, fetch: pageFetch, tabs: () => S.storedTabs(state), changed })
+// Looking for an icon asks for the tab's own address, which a link still waiting for its space must not have asked for.
+const prefetchIcons = F.createPrefetch({ dir: faviconDir, fetch: pageFetch, tabs: () => S.storedTabs(state).filter((t) => !t.needsSpace), changed })
 
 // The frame's insets around a page, and the room `ear` it keeps free above it; with the ear hidden nothing stands there, so the top inset is as thin as the bottom one.
 const frameInsets = () => frameSpec && (state.settings.hideEars ? { ...frameSpec, top: frameSpec.bottom, ear: 0 } : { ...frameSpec, ear: frameSpec.top })
@@ -1257,7 +1266,7 @@ const inShell = (url) => inDir(shellRoot(), url)
 const shellContents = () => [win?.webContents, ...[...overlays.values()].map((o) => o.host.webContents), ...[...frames.values()].map((view) => view.webContents)].filter(Boolean)
 // A press on a page, a frame or the desk, or another app taking over, is a click outside whatever floats open (the tab list); the Buoy card keeps its own rules.
 const pressOutside = () => { if (deskMode) for (const wc of shellContents()) sendEvent(wc, 'desk-press', null) }
-const chatContents = () => [...views.values()].filter((view) => chatViews.has(view)).map((view) => view.webContents)
+const ownContents = () => [...views.values()].filter((view) => ownViews.has(view)).map((view) => view.webContents)
 const shellWebPreferences = { preload: path.join(__dirname, 'preload.js'), get additionalArguments() { return [`--skiff-tools-url=${pathToFileURL(toolsDir + path.sep).href}`, `--skiff-icons-url=${pathToFileURL(faviconDir + path.sep).href}`, `--skiff-shell-url=${pathToFileURL(shellRoot() + path.sep).href}`] }, contextIsolation: true, sandbox: true, nodeIntegration: false }
 
 function guardShell(wc) {
@@ -1320,7 +1329,7 @@ function sendEvent(wc, name, data) {
 }
 
 function notifyHostSettings({ owner, key, spaceId } = {}) {
-  for (const wc of [...shellContents(), ...chatContents()]) {
+  for (const wc of [...shellContents(), ...ownContents()]) {
     const source = trustedFiles.get(wc)
     if (source?.owner === 'host' || source?.grants.has('host.manage')) sendEvent(wc, 'component-settings-changed', { owner, key, spaceId })
   }
@@ -1331,7 +1340,7 @@ async function replaceSurfaces({ roles = [], owner, action } = {}) {
   if (!win || installingShell) return
   const retiredOwners = new Set(action !== 'bind' && owner ? [owner] : [])
   notifyHostSettings({ owner })
-  if (owner && action !== 'bind') for (const wc of [...shellContents(), ...chatContents()]) {
+  if (owner && action !== 'bind') for (const wc of [...shellContents(), ...ownContents()]) {
     const source = trustedFiles.get(wc)
     if (source?.owner === owner) source.invalid = true
   }
@@ -1366,9 +1375,9 @@ async function replaceSurfaces({ roles = [], owner, action } = {}) {
     for (const [id, view] of frames) await loadChanged(view.webContents, roleFile('frame', path.join(shellRoot(), frameSpec.file), S.findTab(state, id)?.spaceId), { query: { tab: id } })
   }
   if (roles.includes('chat')) {
-    for (const [id, view] of views) if (chatViews.has(view)) {
+    for (const [id, view] of views) {
       const tab = S.findTab(state, id)
-      await loadChanged(view.webContents, roleFile('chat', path.join(chatDir, 'chat.html'), tab.spaceId), { query: { id: tab.url.slice('skiff://chat/'.length) } })
+      if (tab?.chat) await loadChanged(view.webContents, roleFile('chat', path.join(chatDir, 'chat.html'), tab.spaceId), { query: { id: tab.url.slice('skiff://chat/'.length) } })
     }
   }
   for (const [name, overlay] of overlays) {
@@ -2071,7 +2080,7 @@ def('tabs.navigate', '{id?, url, browserIdentity?, agent?, look?}', "Navigate a 
   const tab = S.navigateTab(state, p, Date.now())
   const identityChanged = identityForTab(tab) !== previousIdentity
   if ((wasChat || identityChanged) && views.has(tab.id)) destroyView(tab.id)
-  else if (views.has(tab.id)) loadTab(views.get(tab.id).webContents, tab, tab.url).catch(() => {})
+  else if (views.has(tab.id) && !tab.needsSpace) loadTab(views.get(tab.id).webContents, tab, tab.url).catch(() => {})
   changed()
   if (p.agent === undefined || p.look === false) return tab
   const loaded = await agentBrowser.landing(tab.id)
@@ -2131,15 +2140,19 @@ def('tabs.viewSource', '{id?}', 'Open the HTML source of a web tab in a new tab'
 def('tabs.copyUrl', '{id?}', 'Copy the address of a tab to the clipboard and show a confirmation; returns {url}, or null with no active tab', (p) => {
   if (p.id === undefined && !S.activeTab(state)) return null
   const tab = S.getTab(state, p.id)
-  const url = views.get(tab.id)?.webContents.getURL() || tab.url
+  const url = (!tab.needsSpace && views.get(tab.id)?.webContents.getURL()) || tab.url
   clipboard.writeText(url)
   for (const wc of shellContents()) sendEvent(wc, 'url-copied', { url })
   return { url }
 })
-def('tabs.move', '{id, index?, spaceId?}', "Reorder a tab among its siblings or move it to another space as a root; not into or out of the incognito space. The tab takes the destination space's profile: when that differs, the page reloads at its current address in the new profile's session, and a tab-level browserIdentity is dropped; within one profile the live page is untouched. A link peek needs spaceId (its own is fine) and becomes a tab there, active", (p) => {
-  const before = S.getTab(state, p.id).sessionPartition
-  const tab = mutate(S.moveTab)(p)
-  if (tab.sessionPartition !== before) destroyView(tab.id)
+def('tabs.move', '{id, index?, spaceId?}', "Reorder a tab among its siblings or move it to another space as a root; not into or out of the incognito space. The tab takes the destination space's profile: when that differs, the page reloads at its current address in the new profile's session, and a tab-level browserIdentity is dropped; within one profile the live page is untouched. A link peek needs spaceId (its own is fine) and becomes a tab there, active. A tab that waits for its space (needsSpace, see links.open) gets it with spaceId, and loads its page there", (p) => {
+  const { sessionPartition, needsSpace } = S.getTab(state, p.id)
+  const tab = S.moveTab(state, p, Date.now())
+  const answered = needsSpace && !tab.needsSpace
+  // The view of the old session, or the question, goes before the change is drawn, so the page it draws is the new one.
+  if (answered || tab.sessionPartition !== sessionPartition) destroyView(tab.id)
+  changed()
+  if (answered && looking(tab.id)) attached?.webContents.focus()
   return tab
 })
 def('tabs.setFavorite', '{id?, favorite}', 'Make a tab a favorite of its space, or turn it back into a plain tab there', mutate(S.setFavorite))
@@ -2912,7 +2925,17 @@ command('tabs.setAgentPanel', 'Open the conversation beside an agent tab whose a
 command('profiles.list', 'List browsing profiles', {}, [], () => state.profiles)
 command('links.rules', 'List external link routing rules', {}, [], () => state.linkRules)
 command('links.route', 'Resolve an external link profile', { url: string }, ['url'], (p) => S.routeLink(state, p))
-command('links.open', 'Open an external link in its routed profile', { url: string }, ['url'], (p) => openProfileTab(S.routeLink(state, p)))
+command('links.open', "Open an external link in its routed profile. With no rule for its host and more than one space to pick from, the tab asks the user which space it opens in: it has needsSpace, is in no space (spaceId null in the state) and loads nothing until tabs.move gives it one", { url: string }, ['url'], async (p) => {
+  const route = S.routeLink(state, p)
+  if (!route.needsSpace) return openProfileTab(route)
+  const tab = S.createTab(state, { url: route.url, spaceId: route.spaceId, needsSpace: true, activate: false }, Date.now())
+  // The question loads out of sight first, so its tab does not come forward empty.
+  const { webContents } = createView(tab)
+  await new Promise((resolve) => webContents.once('did-finish-load', resolve))
+  S.activateTab(state, { id: tab.id }, Date.now())
+  changed()
+  return tab
+})
 command('settings.catalog', 'Search core and owned component settings metadata; core entries carry their current value, action entries their status text and availability (unsupported actions are omitted); quickPanel: true lists what an interface draws in its quick Settings panel', { query: string, section: string, spaceId: string, owner: string, quickPanel: boolean, scope: { enum: ['global', 'space', 'tab', 'profile'] } }, [], async (p) => settingsCatalog.searchEntries([...settingsCatalog.present(settingsCatalog.list(), { values: state.settings, actions: settingsActions }), ...await registry.call('components.settings.list', { spaceId: p.spaceId })], p.query || '', p))
 command('settings.run', 'Run a settings action entry from settings.catalog (for example defaultBrowser) and return the refreshed entry', { id: string }, ['id'], (p) => settingsCatalog.run(p.id, settingsActions))
 command('updates.check', 'Check for a new Skiff version now; resolves with the update state (packaged app only)', {}, [], () => updates.check())
@@ -3107,7 +3130,7 @@ function roleOf(wc) {
     if (!wc || wc.isDestroyed()) return 'destroyed'
     if (wc === win?.webContents) return deskMode ? 'shell:desk' : 'shell'
     const tab = tabOfContents(wc.id)
-    if (tab) return `${chatViews.has(views.get(tab)) ? 'chat' : 'tab'}:${tab}@${S.findTab(state, tab)?.sessionPartition || 'persist:main'}`
+    if (tab) return `${!ownViews.has(views.get(tab)) ? 'tab' : S.findTab(state, tab)?.chat ? 'chat' : 'choose-space'}:${tab}@${S.findTab(state, tab)?.sessionPartition || 'persist:main'}`
     for (const [name, o] of overlays) if (o.host.webContents === wc) return `overlay:${name}`
     for (const [id, view] of frames) if (view.webContents === wc) return `frame:${id}`
     if (wc === agentWin?.webContents) return 'agent-window'
@@ -3414,7 +3437,7 @@ async function start() {
   await syncServer.start()
   powerMonitor.on('resume', () => sync?.reconnect?.())
   components = createComponents({ dir: path.join(dataDir, 'components'), bundledRoot: path.join(__dirname, '..'), legacyShellDir: legacyShell, registry, call, state: () => state, changed, onReplace: replaceSurfaces, onSettingsChanged: (entry) => {
-    for (const wc of [...shellContents(), ...chatContents()]) if (trustedFiles.get(wc)?.owner === entry.owner) sendEvent(wc, 'settings.changed', entry)
+    for (const wc of [...shellContents(), ...ownContents()]) if (trustedFiles.get(wc)?.owner === entry.owner) sendEvent(wc, 'settings.changed', entry)
     notifyHostSettings(entry)
   }, preview: previewComponent, safeMode })
   registerStockComponents()

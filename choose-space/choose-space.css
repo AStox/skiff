@@ -1,0 +1,41 @@
+@font-face {
+  font-family: Allo;
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../chat/AlloVariable.woff2') format('woff2');
+}
+
+/* The neutral page a conversation tab has; each choice wears its space's tint as on the Buoy. */
+:root {
+  --canvas: oklch(100% 0 0);
+  --ink: oklch(32.11% 0 0);
+  --muted: oklch(44% 0 0);
+  --tint: 10%; --tint-hover: 15%; --tint-on: 20%;
+  color-scheme: light dark;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --canvas: oklch(19.5% 0 0); --ink: oklch(81% 0 0); --muted: oklch(72% 0 0); --tint: 14%; --tint-hover: 20%; --tint-on: 26%; }
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body { display: grid; justify-content: center; align-content: safe center; padding: 24px 24px 8vh; overflow: auto; background: var(--canvas); color: var(--ink); font: 14px/1.4 Allo, system-ui, sans-serif; font-variation-settings: 'ROND' 50; font-feature-settings: 'calt' 0; -webkit-font-smoothing: antialiased; cursor: default; user-select: none; }
+main { width: min(340px, 100vw - 48px); }
+h1 { padding: 0 14px; font-size: 20px; font-weight: 600; line-height: 1.25; text-wrap: balance; }
+/* One line whatever its length, so the spaces always stand at the same place. */
+#link { margin: 6px 14px 20px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; user-select: text; }
+#host { color: var(--ink); font-weight: 550; }
+#spaces { display: grid; gap: 6px; margin-bottom: 14px; list-style: none; }
+.choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-weight: 550; text-align: left; }
+.choice:focus-visible { outline: 2px solid var(--space, var(--ink)); outline-offset: -2px; }
+#spaces .choice { background: color-mix(in srgb, var(--space) var(--tint), var(--canvas)); }
+#spaces .choice:hover { background: color-mix(in srgb, var(--space) var(--tint-hover), var(--canvas)); }
+#spaces .choice:is(:focus-visible, :active, .picked) { background: color-mix(in srgb, var(--space) var(--tint-on), var(--canvas)); }
+.dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--space); }
+.name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+kbd { flex: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
+#decline { color: var(--muted); }
+#decline .name { padding-left: 22px; }
+#decline:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); color: var(--ink); }
+#decline:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }

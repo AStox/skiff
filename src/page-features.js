@@ -10,6 +10,8 @@ const TEXT_LIMIT = 20000
 const ARTICLE_LIMIT = 200000
 const URL_LIMIT = 8192
 const error = (code, message) => Object.assign(new Error(message), { code })
+// A conversation, or a link still waiting for its space, shows one of Skiff's own pages instead of a web page.
+const pageless = (tab) => Boolean(tab.chat || tab.needsSpace)
 const text = (value, limit) => typeof value === 'string' ? value.slice(0, limit) : ''
 const webURL = (value) => {
   if (typeof value !== 'string' || value.length > URL_LIMIT) return ''
@@ -111,7 +113,7 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
   const publishProtection = (rec) => update(rec, { protections: { ...rec.protections, dirty: [...rec.frames.values()].some((frame) => frame.dirty), media: rec.playing || [...rec.frames.values()].some((frame) => frame.media) } })
 
   function attach(tab, view) {
-    if (stopped || tab.chat) return
+    if (stopped || pageless(tab)) return
     if (records.get(tab.id)?.view === view) return
     beforeDestroy(tab.id)
     const wc = view.webContents
@@ -165,7 +167,7 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
   function ensure(tab, create = true) {
     if (stopped) throw error('stopped', 'Page features have stopped')
     if (!tab || !S.findTab(currentState(), tab.id)) throw error('not_found', 'No such tab')
-    if (tab.chat) throw error('bad_params', 'This operation requires a web page')
+    if (pageless(tab)) throw error('bad_params', 'This operation requires a web page')
     const view = views.get(tab.id) || (create && createView(tab))
     if (!view || view.webContents.isDestroyed()) throw error('page_closed', 'This page is not loaded')
     if (!records.has(tab.id)) attach(tab, view)
@@ -358,7 +360,7 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
   }
   function recover(params) {
     const tab = tabFor(params.id)
-    if (tab.chat) throw error('bad_params', 'This operation requires a web page')
+    if (pageless(tab)) throw error('bad_params', 'This operation requires a web page')
     let view = views.get(tab.id)
     if (view && !view.webContents.isDestroyed()) {
       const rec = records.get(tab.id)

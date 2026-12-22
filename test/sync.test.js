@@ -100,7 +100,7 @@ test('folder transport encrypts actual portable records, preserves live objects 
 test('privacy projection excludes private, agent, peek, transcript, credentials, local paths and executable settings', async (t) => {
   const f = fixture(t), a = f.make('a')
   a.state.spaces.push({ id: 'private', name: 'SECRET_PRIVATE', incognito: true, sessionPartition: 'incognito-1' })
-  a.state.tabs.push(tab('normal'), { ...tab('private-tab'), spaceId: 'private' }, { ...tab('agent-tab'), agent: 'SECRET_AGENT' }, { ...tab('peek-tab'), userPeek: true }, { ...tab('chat-tab'), url: 'skiff://chat/c123', chat: { transcript: 'SECRET_TRANSCRIPT' } }, { ...tab('credential'), url: 'https://user:SECRET_PASSWORD@example.com/' }, { ...tab('token'), url: 'https://example.com/?access_token=SECRET_TOKEN' }, { ...tab('file'), url: 'file:///home/SECRET_PATH' }, { ...tab('loopback'), url: 'http://127.0.0.1/private' })
+  a.state.tabs.push(tab('normal'), { ...tab('private-tab'), spaceId: 'private' }, { ...tab('agent-tab'), agent: 'SECRET_AGENT' }, { ...tab('peek-tab'), userPeek: true }, { ...tab('waiting-tab'), needsSpace: true }, { ...tab('chat-tab'), url: 'skiff://chat/c123', chat: { transcript: 'SECRET_TRANSCRIPT' } }, { ...tab('credential'), url: 'https://user:SECRET_PASSWORD@example.com/' }, { ...tab('token'), url: 'https://example.com/?access_token=SECRET_TOKEN' }, { ...tab('file'), url: 'file:///home/SECRET_PATH' }, { ...tab('loopback'), url: 'http://127.0.0.1/private' })
   a.state.tabs[0].runtime = { secret: 'SECRET_RUNTIME' }
   a.state.tabs[0].desk = { local: 'SECRET_DESK' }
   a.state.settings.ai = { command: '/home/SECRET_CODE' }
@@ -617,6 +617,7 @@ test('archive clear syncs permanent deletions while archive privacy exclusions m
     { ...tab('private-archive'), private: true },
     { ...tab('agent-archive'), agent: 'local' },
     { ...tab('peek-archive'), userPeek: true },
+    { ...tab('waiting-archive'), needsSpace: true },
     { ...tab('chat-archive'), chat: { sessionId: 'local' } },
     { ...tab('credential-archive'), url: 'https://example.com/#code=SECRET' },
     { ...tab('incognito-archive'), sessionPartition: 'incognito-local' }

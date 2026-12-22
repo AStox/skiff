@@ -29,6 +29,7 @@ A small browser host owns sessions, native page views and persistence. Stock and
 - Trails can be nested and collapsed. Persisted folders can be nested or empty.
 - Pinning and favoriting by drag, with a preview of the exact result before you let go. No pin or star buttons.
 - Any tab or window can move to another space: drag it onto a space dot, or right-click the page and pick Move to Space (`tabs.move`). It takes that space's profile, so a Dev tab moved to Work reloads signed in as Work; a link peek moved to a space becomes a real tab there. Spaces on one profile keep the live page.
+- A link from another app never guesses its space: its tab lists the spaces, and the page loads only once Adam picks one, with that space's sign-ins. A rule for the site, or having one space, is the answer already.
 - One incognito space. Cmd+Shift+N or a command bar row opens it, and the same key or row closes it. Its tabs, cookies and site data live in memory and are gone when it closes. Nothing in it is saved or archived.
 - Site icons are saved as local files. Opening a page saves its icon. Imported tabs use the icons Arc saved. Startup and import ask a site once for an icon no one has yet, without credentials.
 - Web pages never get the command API.

@@ -86,7 +86,7 @@ async function settings() {
 }
 async function page() {
   const spaceId = state.activeSpaceId
-  const active = state.tabs.find((t) => !t.chat && !t.userPeek && t.id === (selectedId || state.activeTabBySpace[spaceId]))
+  const active = state.tabs.find((t) => !t.chat && !t.userPeek && !t.needsSpace && t.id === (selectedId || state.activeTabBySpace[spaceId]))
   const nodes = active ? [] : [el('p', {}, 'Choose a browser page to use Find, Reader, site settings or Peek. These controls do not apply to conversations.')]
   if (active) nodes.push(row(active.title || active.url, active.lifecycle || 'Current page', action('Find in page', 'ui.openFind', { id: active.id }), action('Reader', 'ui.openReader', { id: active.id }), action('Reload / wake', 'tabs.recover', { id: active.id }), action('Site settings', 'ui.openTools', { section: 'sites', id: active.id })))
   const options = tabOptions(), first = select(options, active?.id), second = select(options, options.find(([id]) => id !== active?.id)?.[0])
@@ -161,7 +161,7 @@ async function profiles() {
   return [el('p', {}, 'Profiles isolate sign-ins. Assigning a profile affects new tabs only; existing tabs keep their cookies. Removing a profile does not delete cookies.'), form('New profile', [field('Name', name)], () => call('profiles.create', { name: name.value }), 'Create profile'), ...empty((state.profiles || []).filter(matching).map((p) => {
     const rename = input(p.name, 'text', { required: true })
     return row(p.name, p.partition, field('Profile name', rename), button('Rename', async () => { await call('profiles.update', { id:p.id, name:rename.value }); await render() }), action('Remove profile', 'profiles.remove', { id:p.id }, 'Remove this profile from the chooser? Existing sign-ins and tabs are preserved.'))
-  }), 'No profiles.'), ...assignments, form('New tabs in a space', [field('Space', space), field('Profile', profile)], () => call('profiles.assign', { spaceId:space.value, profileId:profile.value }), 'Assign profile'), form('External link routing', [field('Host pattern',host),field('Routing space',routeSpace),field('Routing profile',routeProfile)], () => call('links.setRule', { host:host.value, spaceId:routeSpace.value, profileId:routeProfile.value }), 'Add rule'), ...empty((state.linkRules || []).filter(matching).map((r) => row(r.host, `${state.spaces.find((s) => s.id === r.spaceId)?.name || r.spaceId} · ${state.profiles.find((p) => p.id === r.profileId)?.name || 'Space profile'}`, action('Remove rule', 'links.removeRule', { id:r.id }))), 'External links use the active space unless a rule matches.')]
+  }), 'No profiles.'), ...assignments, form('New tabs in a space', [field('Space', space), field('Profile', profile)], () => call('profiles.assign', { spaceId:space.value, profileId:profile.value }), 'Assign profile'), form('External link routing', [field('Host pattern',host),field('Routing space',routeSpace),field('Routing profile',routeProfile)], () => call('links.setRule', { host:host.value, spaceId:routeSpace.value, profileId:routeProfile.value }), 'Add rule'), ...empty((state.linkRules || []).filter(matching).map((r) => row(r.host, `${state.spaces.find((s) => s.id === r.spaceId)?.name || r.spaceId} · ${state.profiles.find((p) => p.id === r.profileId)?.name || 'Space profile'}`, action('Remove rule', 'links.removeRule', { id:r.id }))), 'Links from other apps ask which space to open in unless a rule matches.')]
 }
 async function folders() {
   const all = state.folders || [], current = all.filter((f) => f.spaceId === state.activeSpaceId)
@@ -323,7 +323,7 @@ async function components() {
 async function grants() {
   const data = entries(await call('grants.list'))
   const agents = await call('ai.agents'), owner = select(entries(agents).map((a) => [a.name,a.name]))
-  const tabs = state.tabs.filter((t) => !t.chat && !t.userPeek && !state.spaces.find((s) => s.id === t.spaceId)?.incognito)
+  const tabs = state.tabs.filter((t) => !t.chat && !t.userPeek && !t.needsSpace && !state.spaces.find((s) => s.id === t.spaceId)?.incognito)
   const boxes = tabs.map((t) => {const checkbox = input('','checkbox');return {t,checkbox}})
   const spaceBoxes = state.spaces.filter((space) => !space.incognito).map((space) => ({space,checkbox:input('','checkbox')}))
   const read = input('','checkbox'), mutate = input('','checkbox'), session = input(selectedId || '')

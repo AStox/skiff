@@ -8,8 +8,34 @@ const putOtherAppInFront = async (skiff, deskId) => {
     global.__away.focus()
   })
   await expect.poll(() => skiff.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isFocused(), deskId)).toBe(false)
+  // Skiff counts as left 100ms after that. This window claims the keyboard for as long as it lives, so a raise before then is taken for its.
+  await skiff.shell.waitForTimeout(150)
 }
 const deskFocused = (skiff, deskId) => skiff.app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isFocused(), deskId)
+const openUrl = (skiff, url) => skiff.app.evaluate(({ app }, u) => app.emit('open-url', { preventDefault() {} }, u), url)
+// Work and Dev, each with a session of its own.
+const twoSpaces = async (skiff) => {
+  const [work] = (await skiff.state()).spaces
+  await skiff.rpc('spaces.update', { id: work.id, name: 'Work' })
+  const dev = await skiff.rpc('spaces.create', { name: 'Dev' })
+  await skiff.rpc('profiles.assign', { spaceId: dev.id, profileId: (await skiff.rpc('profiles.create', { name: 'Dev' })).id })
+  return { work, dev }
+}
+// The question a waiting link's tab shows, and that tab.
+const question = async (skiff, url) => {
+  await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.url === url && t.needsSpace))).toBe(true)
+  const { id } = (await skiff.state()).tabs.find((t) => t.url === url)
+  const at = (p) => !p.isClosed() && p.url().endsWith(`/choose-space.html?id=${id}`)
+  await expect.poll(() => skiff.app.context().pages().some(at)).toBe(true)
+  const page = skiff.app.context().pages().find(at)
+  await expect(page.getByRole('heading', { name: 'Open in which space?' })).toBeVisible()
+  return { id, page }
+}
+// An answer closes the question's page before the key press is over, which Playwright reports as an error.
+const answer = (page, key) => page.keyboard.press(key).catch((error) => { if (!/has been closed/.test(error.message)) throw error })
+const tabOf = async (skiff, id) => (await skiff.state()).tabs.find((t) => t.id === id)
+// The address of the page that has the keyboard.
+const keyboardIn = (skiff) => skiff.app.evaluate(({ webContents }) => webContents.getFocusedWebContents()?.getURL() || '')
 
 test('a link another app opens brings Skiff in front; an agent tab stays behind', async ({ skiff }) => {
   const deskId = await skiff.onDesk((win) => win.id)
@@ -132,4 +158,93 @@ test('closing the tab a link from another app opened hands the front back to tha
   await skiff.rpc('tabs.close', { id: fourth.id })
   await expect.poll(() => skiff.state().then((s) => s.tabs.some((t) => t.id === fourth.id))).toBe(false)
   expect(await restored()).toEqual([])
+})
+
+test('a link from another app asks for its space, loads nothing before the answer, and opens in the space picked', async ({ skiff }) => {
+  const deskId = await skiff.onDesk((win) => win.id)
+  const { work, dev } = await twoSpaces(skiff)
+  const link = `${skiff.origin}/asked?for=space`
+  await putOtherAppInFront(skiff, deskId)
+  await openUrl(skiff, link)
+  const { id, page } = await question(skiff, link)
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(true)
+  await expect.poll(() => keyboardIn(skiff)).toBe(page.url())
+  await expect(page.locator('#link')).toHaveText(link.replace('http://', ''))
+  await expect(page.locator('#spaces .name')).toHaveText(['Work', 'Dev'])
+
+  // It is in no space yet: the Buoy keeps its icon apart from both spaces' own.
+  await skiff.rpc('tabs.create', { url: `${skiff.origin}/work-page`, spaceId: work.id })
+  await skiff.rpc('tabs.create', { url: `${skiff.origin}/dev-page`, spaceId: dev.id })
+  await skiff.rpc('tabs.activate', { id })
+  const icon = `.buoy-tab[data-tab-id="${id}"]`
+  const buoy = await skiff.bar()
+  await expect(buoy.locator(`#buoy-dock > ${icon}`)).toHaveAttribute('aria-label', 'Choose a space for 127.0.0.1')
+  await expect(buoy.locator('.buoy-seg')).toHaveCount(2)
+  // A space added meanwhile is one more choice; Enter alone picks none.
+  await skiff.rpc('spaces.create', { name: 'Third' })
+  await expect(page.locator('#spaces .name')).toHaveText(['Work', 'Dev', 'Third'])
+  await page.keyboard.press('Enter')
+  await skiff.shell.waitForTimeout(300)
+  expect(await tabOf(skiff, id)).toMatchObject({ needsSpace: true, spaceId: null, title: 'Choose a space' })
+  expect(skiff.requests).not.toContain('/asked?for=space')
+
+  await answer(page, '2')
+  await expect.poll(() => tabOf(skiff, id)).toMatchObject({ spaceId: dev.id, sessionPartition: (await skiff.state()).spaces.find((s) => s.id === dev.id).sessionPartition, title: 'Fixture reading' })
+  expect(await tabOf(skiff, id)).not.toHaveProperty('needsSpace')
+  expect((await skiff.state()).activeSpaceId).toBe(dev.id)
+  await expect.poll(() => keyboardIn(skiff)).toBe(link)
+  await expect(buoy.locator(`.buoy-seg[data-space-id="${dev.id}"] ${icon}`)).toHaveCount(1)
+})
+
+test('a link that is not given a space opens nothing and hands the front back; it asks again when reopened', async ({ skiff }) => {
+  const deskId = await skiff.onDesk((win) => win.id)
+  const { work } = await twoSpaces(skiff)
+  const link = `${skiff.origin}/declined`
+  const inFront = (front) => expect.poll(() => skiff.rpc('ui.inFront').then((r) => r.front)).toBe(front)
+  await putOtherAppInFront(skiff, deskId)
+  await inFront(false)
+  await openUrl(skiff, link)
+  const { id, page } = await question(skiff, link)
+  await inFront(true)
+  await answer(page, 'Escape')
+  await expect.poll(() => tabOf(skiff, id)).toBeUndefined()
+  await expect.poll(() => skiff.app.evaluate(() => global.__restored.slice())).toEqual(['away'])
+  await expect.poll(() => deskFocused(skiff, deskId)).toBe(false)
+
+  await skiff.rpc('archive.restore')
+  const again = await question(skiff, link)
+  expect(again.id).toBe(id)
+  expect(skiff.requests).not.toContain('/declined')
+  await again.page.getByRole('button', { name: 'Work' }).click()
+  await expect.poll(() => tabOf(skiff, id)).toMatchObject({ spaceId: work.id, title: 'Fixture reading' })
+})
+
+test('a link left waiting stays as it is behind other tabs and through a restart, and nothing else can load it', async ({ skiff }) => {
+  const { dev } = await twoSpaces(skiff)
+  const link = `${skiff.origin}/left-waiting`
+  await openUrl(skiff, link)
+  const { id } = await question(skiff, link)
+  const other = await skiff.rpc('tabs.create', { url: `${skiff.origin}/other`, spaceId: dev.id })
+  await skiff.rpc('tabs.activate', { id })
+  expect((await skiff.state()).activeSpaceId, 'looking at it changes no space').toBe(dev.id)
+
+  // Its address can change and be copied, but it stays a question; neither agents nor page tools reach it.
+  const moved = `${skiff.origin}/still-waiting`
+  await skiff.rpc('tabs.navigate', { id, url: moved })
+  expect(await skiff.rpc('tabs.copyUrl', { id })).toEqual({ url: moved })
+  await expect((await question(skiff, moved)).page.locator('#rest')).toHaveText('/still-waiting')
+  for (const [method, params] of [['tabs.read', { id }], ['find.open', { id }], ['tabs.recover', { id }], ['tabs.duplicate', { id }], ['agent.requestTab', { tabId: id, agent: 'omp' }]]) await expect(skiff.rpc(method, params), method).rejects.toThrow('bad_params')
+  expect((await skiff.rpc('tabs.list')).tabs.map((t) => t.id)).toEqual([other.id])
+
+  await skiff.restart()
+  const { page } = await question(skiff, moved)
+  expect(skiff.requests.filter((url) => url.endsWith('waiting'))).toEqual([])
+  await page.keyboard.press('ArrowUp')
+  await answer(page, 'Enter')
+  await expect.poll(() => tabOf(skiff, id)).toMatchObject({ spaceId: dev.id, title: 'Fixture reading' })
+
+  // A rule for the host is the answer, so that link is not asked about.
+  await skiff.rpc('links.setRule', { host: '127.0.0.1', spaceId: dev.id })
+  await openUrl(skiff, `${skiff.origin}/ruled`)
+  await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.url === `${skiff.origin}/ruled`))).toMatchObject({ spaceId: dev.id, title: 'Fixture reading' })
 })
