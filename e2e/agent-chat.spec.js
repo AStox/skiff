@@ -17,14 +17,25 @@ const EVENTS = [
 ]
 
 // A stub bb on the login shell's PATH (~/.profile), backed by e2e/fake-bb.js and <root>/bb/state.json.
-function fakeBb(skiff) {
+// enrolled: the bb on the PATH has no server any more, and of the two servers in ~/.bb-machines only home.example has the thread.
+function fakeBb(skiff, { enrolled = false } = {}) {
   const dir = path.join(skiff.root, 'bb')
   const bin = path.join(skiff.root, 'stub-bin')
   fs.mkdirSync(path.join(dir, 'repo'), { recursive: true })
-  fs.mkdirSync(bin, { recursive: true })
+  const stub = (folder, script) => {
+    fs.mkdirSync(folder, { recursive: true })
+    fs.writeFileSync(path.join(folder, 'bb'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
+  }
+  const fake = `exec '${process.execPath}' '${path.join(__dirname, 'fake-bb.js')}' '${dir}' "$@"`
+  const fail = (message) => `{ echo 'Error: ${message}' >&2; exit 1; }`
+  stub(bin, enrolled ? fail('Cannot connect to BB server.') : fake)
+  if (enrolled) {
+    const machines = path.join(skiff.home, '.bb-machines')
+    stub(path.join(machines, 'work.example', 'npm', 'bin'), fail('HTTP 404: Thread not found'))
+    stub(path.join(machines, 'home.example', 'npm', 'bin'), `[ "$BB_DATA_DIR" = '${path.join(machines, 'home.example')}' ] || ${fail('Cannot connect to BB server.')}\n${fake}`)
+  }
   const file = path.join(dir, 'state.json')
   fs.writeFileSync(file, JSON.stringify({ title: 'Fix the preview deploy', status: 'idle', events: EVENTS, interactions: [], queue: [], calls: [] }))
-  fs.writeFileSync(path.join(bin, 'bb'), `#!/bin/sh\nexec '${process.execPath}' '${path.join(__dirname, 'fake-bb.js')}' '${dir}' "$@"\n`, { mode: 0o755 })
   fs.writeFileSync(path.join(skiff.home, '.profile'), `export PATH='${bin}':"$PATH"\n`)
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'))
   return {
@@ -189,6 +200,23 @@ test('an agent tab in bb shows its whole conversation in its frame, and what the
   await frame.locator('#convo-close').click()
   await expect.poll(() => pageBounds(skiff, url)).toEqual(folded)
   await expect(frame.locator('.chat-badge')).toHaveCount(0)
+})
+
+test('a thread on a server this machine is enrolled with is read and answered there', async ({ skiff }) => {
+  const bb = fakeBb(skiff, { enrolled: true })
+  const tab = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent-form', agent: 'Claude', thread: THREAD })
+  await skiff.rpc('tabs.activate', { id: tab.id })
+  const frame = await shellPage(skiff, `/frame.html?tab=${tab.id}`)
+  await expect(frame.locator('.msg-agent')).toHaveCount(2)
+  await expect(frame.locator('.convo-title')).toHaveText('Fix the preview deploy')
+  await expect(frame.locator('#tb-model')).toContainText('Opus 5.5 · High')
+  await frame.locator('#composer-text').fill('Carry on')
+  await frame.locator('#composer-text').press('Enter')
+  await expect(frame.locator('.msg-agent').last()).toHaveText('Got it: Carry on')
+  await skiff.rpc('agent.takeOver', { id: tab.id })
+  await skiff.rpc('agent.giveBack', { id: tab.id })
+  await expect.poll(() => bb.tells().length).toBe(2)
+  expect(bb.tells()[1].input).toMatch(/has now given it back to you/)
 })
 
 test('picking an element hands the page to the user until they click, and attaches its HTML and a picture of it', async ({ skiff }) => {

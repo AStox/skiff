@@ -47,15 +47,10 @@ function nvmNodeBin(home, nvmDir) {
   const bin = path.join(versionsDir, picked, 'bin')
   return fs.existsSync(bin) ? bin : null
 }
-function bbMachineBins(home) {
+// bb's folder for each server this machine is enrolled with: ~/.bb-machines/<server host>.
+function bbFolders(home) {
   const root = path.join(home, '.bb-machines')
-  let folders = []
-  try { folders = fs.readdirSync(root) } catch { return [] }
-  const out = []
-  for (const folder of folders) {
-    out.push(path.join(root, folder, 'npm'))
-  }
-  return out
+  try { return fs.readdirSync(root).map((name) => path.join(root, name)) } catch { return [] }
 }
 function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process.env.NVM_DIR, platform = process.platform, env = process.env } = {}) {
   const win = platform === 'win32'
@@ -65,7 +60,7 @@ function augmentedPath(currentPath = '', { home = os.homedir(), nvmDir = process
   const seen = new Set(existing.map(norm))
   const candidates = win ? [
     path.join(home, '.bb', 'bin'),
-    ...bbMachineBins(home),
+    ...bbFolders(home).map((folder) => path.join(folder, 'npm')),
     env.APPDATA ? path.join(env.APPDATA, 'npm') : null,
     env.LOCALAPPDATA ? path.join(env.LOCALAPPDATA, 'Programs', 'bb') : null,
     path.join(home, '.volta', 'bin'),
@@ -206,12 +201,9 @@ function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new
 
   function readLocal() {
     const ids = new Set()
-    const root = path.join(home, '.bb-machines')
-    let folders = []
-    try { folders = fs.readdirSync(root) } catch { return ids }
-    for (const folder of folders) {
+    for (const folder of bbFolders(home)) {
       try {
-        const id = fs.readFileSync(path.join(root, folder, 'host-id'), 'utf8').trim()
+        const id = fs.readFileSync(path.join(folder, 'host-id'), 'utf8').trim()
         if (id) ids.add(id)
       } catch {}
     }
@@ -257,4 +249,4 @@ function createMachines({ home = os.homedir(), bb = 'bb', run = (command) => new
   }
 }
 
-module.exports = { createMachines, aliasOf, quote, winQuote, loginShell, prepareWinCommand, spawnCommand, execCommand, killTree, nvmNodeBin, augmentedPath }
+module.exports = { createMachines, aliasOf, quote, winQuote, loginShell, prepareWinCommand, spawnCommand, execCommand, killTree, nvmNodeBin, augmentedPath, bbFolders }

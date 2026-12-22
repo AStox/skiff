@@ -15,7 +15,7 @@ const { createExtensions } = require('./extensions')
 const { createAi, browserTools, handleMcp } = require('./ai')
 const { createAgentSkill } = require('./agent-skill')
 const { createMachines } = require('./machines')
-const { createConversations } = require('./conversation')
+const { createConversations, bbServers } = require('./conversation')
 const { createDriver } = require('./driver')
 const { createDriverAgent } = require('./driver-agent')
 const { createAgentBrowser } = require('./agent-browser')
@@ -2913,10 +2913,10 @@ command('conversation.queue', "Act on a queued message of an agent tab's convers
 })
 command('conversation.files', "Files in the folder of an agent tab's conversation whose path matches query, for mentioning them: [{path, name}]", { id: string, query: string }, ['id'], (p) => conversations.files(conversationTab(p.id).agentThread, p.query || ''))
 command('conversation.transcribe', 'Turn recorded speech (data, base64; type, default audio/webm) into text with the voice service set in bb: {text}', { id: string, data: string, type: string }, ['id', 'data'], async (p) => {
-  conversationTab(p.id)
+  const thread = conversationTab(p.id).agentThread
   const type = p.type || 'audio/webm'
   const file = conversations.store(`speech.${type.includes('mp4') ? 'm4a' : type.includes('ogg') ? 'ogg' : 'webm'}`, Buffer.from(p.data, 'base64'))
-  try { return await conversations.transcribe(file, type.split(';')[0]) } finally { fs.rm(path.dirname(file), { recursive: true, force: true }, () => {}) }
+  try { return await conversations.transcribe(thread, file, type.split(';')[0]) } finally { fs.rm(path.dirname(file), { recursive: true, force: true }, () => {}) }
 })
 command('tabs.setAgentPanel', 'Open the conversation beside an agent tab whose agent named its bb thread, or fold it into the rail; the page is narrower while it is open. It is open unless folded, folds when the user takes the tab over and opens again when they give it back', { id: string, open: boolean }, ['id', 'open'], (p) => {
   const tab = mutate(S.setAgentPanel)(p)
@@ -3469,7 +3469,7 @@ async function start() {
   purgeIncognitoFiles()
   wipeIncognito()
   ai = createAi({ dir: path.join(dataDir, 'ai'), version: app.getVersion(), state: () => state, changed, favicon: F.storeIcon(faviconDir, 'https://skiff.invalid/agent.svg', Buffer.from(SPARKLE)), api: agentApi, revokeAccess: (selector) => access.revoke(selector), transcripts, pageText, pageGeneration: (id) => runtime.get(id)?.generation, push: pushAi, watching: looking, skills: createAgentSkill({ source: process.env.SKIFF_AGENT_SKILL_SOURCE || undefined }), machines: createMachines({ bb: process.env.SKIFF_BB || undefined }) })
-  conversations = createConversations({ bb: process.env.SKIFF_BB || undefined, dir: path.join(dataDir, 'conversations'), push: pushConversation })
+  conversations = createConversations({ bb: process.env.SKIFF_BB || undefined, servers: bbServers, dir: path.join(dataDir, 'conversations'), push: pushConversation })
   extensions.start()
   ipcMain.handle('skiff:call', (e, method, params) => shellCaller.run(e.sender, shellCall, e, method, params))
   async function shellCall(e, method, params) {

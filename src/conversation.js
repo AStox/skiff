@@ -1,8 +1,9 @@
 'use strict'
 const fs = require('node:fs')
+const os = require('node:os')
 const path = require('node:path')
 const crypto = require('node:crypto')
-const { quote, winQuote, spawnCommand, killTree } = require('./machines')
+const { quote, winQuote, spawnCommand, killTree, bbFolders } = require('./machines')
 const log = require('./log').scope('conversation')
 
 // The conversation an agent running in bb is having, read and answered through the bb CLI in the user's login shell (bb is on its PATH, not necessarily Skiff's).
@@ -24,10 +25,17 @@ const ATTACHMENT_DAYS = 2
 const clip = (text, max) => (typeof text === 'string' ? (text.length > max ? `${text.slice(0, max)}…` : text) : '')
 const firstLine = (text, max) => clip(String(text || '').trim().split('\n')[0], max)
 
+// A server is '' (the bb on the PATH, with the server it picks itself) or bb's folder for one this machine is enrolled with, which has its own bb and how to reach that server.
+const folderBb = (folder) => path.join(folder, 'npm', process.platform === 'win32' ? 'bb.cmd' : 'bin/bb')
+const bbServers = (home = os.homedir()) => [...bbFolders(home).filter((folder) => fs.existsSync(folderBb(folder))), '']
+// Without the bb variables of whatever started Skiff: an inherited BB_CLI sends the command back to the default server.
+const folderEnv = (folder) => ({ ...Object.fromEntries(Object.keys(process.env).filter((key) => key.startsWith('BB_')).map((key) => [key, undefined])), BB_DATA_DIR: folder })
+
 function runner(bb) {
-  return (args, { input } = {}) => new Promise((resolve, reject) => {
-    const cmd = process.platform === 'win32' ? [winQuote(bb), ...args.map(winQuote)].join(' ') : [bb, ...args.map(quote)].join(' ')
-    const child = spawnCommand(cmd, { stdio: ['pipe', 'pipe', 'pipe'] })
+  return (args, { input, server } = {}) => new Promise((resolve, reject) => {
+    const cli = server ? folderBb(server) : bb
+    const cmd = process.platform === 'win32' ? [cli, ...args].map(winQuote).join(' ') : [server ? quote(cli) : cli, ...args.map(quote)].join(' ')
+    const child = spawnCommand(cmd, { stdio: ['pipe', 'pipe', 'pipe'], env: server ? folderEnv(server) : {} })
     let out = ''
     let err = ''
     const timer = setTimeout(() => killTree(child), TIMEOUT)
@@ -207,9 +215,12 @@ const queued = (q) => ({ id: q.id, text: clip(textOf(q.content), 2000), attachme
 
 /* ---------- the bridge ---------- */
 
-function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}, now = () => Date.now() } = {}) {
+function createConversations({ bb = 'bb', run = runner(bb), servers = () => [''], dir, push = () => {}, now = () => Date.now() } = {}) {
   const threads = new Map()
-  const catalog = { providers: null, providersAt: 0, models: new Map() }
+  // thread -> the server that has it (a promise), kept until a read or a message there fails.
+  const homes = new Map()
+  // What a server offers, by server and command: {list, at}.
+  const catalog = new Map()
   const sentByUs = new Set()
 
   if (dir) sweepAttachments()
@@ -223,10 +234,29 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
     return t
   }
 
+  // Only the server that has a thread knows its id, so all are asked and the one that answers is it.
+  async function locate(thread) {
+    const all = servers()
+    if (all.length === 1) return all[0]
+    try {
+      return await Promise.any(all.map((server) => run(['thread', 'show', thread, '--json'], { server }).then(() => server)))
+    } catch (e) {
+      const said = all.map((server, i) => `${path.basename(server) || 'bb on this machine'}: ${e.errors[i].message}`)
+      throw Object.assign(new Error(`Thread not found on any bb server (${said.join('; ')})`), { code: 'unavailable' })
+    }
+  }
+
+  function serverOf(thread) {
+    if (!homes.has(thread)) homes.set(thread, locate(thread).catch((e) => { homes.delete(thread); throw e }))
+    return homes.get(thread)
+  }
+
+  const ask = async (thread, args, opts) => run(args, { ...opts, server: await serverOf(thread) })
+
   async function readLog(t) {
     let changed = false
     for (let page = 0; page < 50; page++) {
-      const events = json(await run(['thread', 'log', t.thread, '--format', 'json', '--limit', String(PAGE), '--after-seq', String(t.log.seq)]))
+      const events = json(await ask(t.thread, ['thread', 'log', t.thread, '--format', 'json', '--limit', String(PAGE), '--after-seq', String(t.log.seq)]))
       if (!Array.isArray(events)) break
       if (fold(t.log, events)) changed = true
       if (events.length < PAGE) break
@@ -234,35 +264,31 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
     return changed
   }
 
-  async function readProviders() {
-    if (catalog.providers && now() - catalog.providersAt < CATALOG_MS) return catalog.providers
-    catalog.providers = json(await run(['provider', 'list', '--json']))
-    catalog.providersAt = now()
-    return catalog.providers
-  }
-
-  async function readModels(providerId, environmentId) {
-    const key = `${providerId}/${environmentId || ''}`
-    const hit = catalog.models.get(key)
+  async function offered(thread, args) {
+    const key = [await serverOf(thread), ...args].join(' ')
+    const hit = catalog.get(key)
     if (hit && now() - hit.at < CATALOG_MS) return hit.list
-    const list = json(await run(['provider', 'models', providerId, ...(environmentId ? ['--environment', environmentId] : []), '--json']))
-    catalog.models.set(key, { list, at: now() })
+    const list = json(await ask(thread, args))
+    catalog.set(key, { list, at: now() })
     return list
   }
 
   async function readMeta(t) {
     const [show, interactions, queue] = await Promise.all([
-      run(['thread', 'show', t.thread, '--json']).then(json),
-      run(['thread', 'interactions', 'list', t.thread, '--json']).then(json).catch(() => []),
-      run(['thread', 'queue', 'list', t.thread, '--json']).then(json).catch(() => [])
+      ask(t.thread, ['thread', 'show', t.thread, '--json']).then(json),
+      ask(t.thread, ['thread', 'interactions', 'list', t.thread, '--json']).then(json).catch(() => []),
+      ask(t.thread, ['thread', 'queue', 'list', t.thread, '--json']).then(json).catch(() => [])
     ])
     const th = show.thread || {}
     const env = show.environment || {}
     const providerId = th.providerId
-    const [providers, modelList] = await Promise.all([readProviders().catch(() => []), providerId ? readModels(providerId, env.id).catch(() => []) : []])
+    const [providers, modelList] = await Promise.all([
+      offered(t.thread, ['provider', 'list', '--json']).catch(() => []),
+      providerId ? offered(t.thread, ['provider', 'models', providerId, ...(env.id ? ['--environment', env.id] : []), '--json']).catch(() => []) : []
+    ])
     if (now() - t.commandsAt > CATALOG_MS) {
       t.commandsAt = now()
-      t.commands = await run(['thread', 'commands', t.thread, '--json']).then(json).then((r) => (r.commands || []).map((c) => ({ name: c.name, description: firstLine(c.description, 160), ...(c.argumentHint && { hint: c.argumentHint }) }))).catch(() => [])
+      t.commands = await ask(t.thread, ['thread', 'commands', t.thread, '--json']).then(json).then((r) => (r.commands || []).map((c) => ({ name: c.name, description: firstLine(c.description, 160), ...(c.argumentHint && { hint: c.argumentHint }) }))).catch(() => [])
     }
     t.meta = {
       title: th.title || th.titleFallback || '',
@@ -309,6 +335,7 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
       t.error = null
       if (changed || wantMeta || first || hadError) push(t.thread, snapshot(t))
     } catch (e) {
+      homes.delete(t.thread)
       const message = e.code === 'ENOENT' ? 'bb is not installed' : e.message
       if (t.error !== message) {
         t.error = message
@@ -353,7 +380,7 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
   }
 
   async function act(thread, args, input) {
-    const out = await run(args, { input })
+    const out = await ask(thread, args, { input }).catch((e) => { homes.delete(thread); throw e })
     refresh(thread).catch(() => {})
     try { return json(out) } catch { return { ok: true } }
   }
@@ -400,12 +427,12 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
   async function files(thread, query) {
     const env = threads.get(thread)?.meta?.environment
     if (!env) return []
-    const out = json(await run(['file', 'paths', env.path, '--query', String(query || ''), '--files', '--limit', '12', ...(env.host ? ['--host', env.host] : []), '--json']))
+    const out = json(await ask(thread, ['file', 'paths', env.path, '--query', String(query || ''), '--files', '--limit', '12', ...(env.host ? ['--host', env.host] : []), '--json']))
     return (out.paths || []).map((p) => ({ path: p.path, name: p.name }))
   }
 
-  async function transcribe(file, type) {
-    const out = json(await run(['voice', 'transcribe', file, '--type', type, '--json']))
+  async function transcribe(thread, file, type) {
+    const out = json(await ask(thread, ['voice', 'transcribe', file, '--type', type, '--json']))
     return { text: String(out.text ?? out.transcript ?? '') }
   }
 
@@ -442,4 +469,4 @@ function createConversations({ bb = 'bb', run = runner(bb), dir, push = () => {}
 const hash = (text) => crypto.createHash('sha1').update(String(text).trim()).digest('hex')
 const safeName = (name) => (String(name || 'file').replace(/[/\\\0]/g, '_').replace(/^\.+/, '').slice(0, 120) || 'file')
 
-module.exports = { createConversations, fold, emptyLog, interaction, provider, models, runner, commandLine, tabsIn }
+module.exports = { createConversations, bbServers, fold, emptyLog, interaction, provider, models, runner, commandLine, tabsIn }

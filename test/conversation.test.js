@@ -4,7 +4,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { createConversations, fold, emptyLog, interaction, commandLine, tabsIn } = require('../src/conversation')
+const { createConversations, bbServers, runner, fold, emptyLog, interaction, commandLine, tabsIn } = require('../src/conversation')
 
 const ev = (seq, type, data) => ({ seq, type, createdAt: 1000 + seq, data })
 const EVENTS = [
@@ -131,6 +131,69 @@ test('a failing bb shows as an error on the conversation, not a crash', async ()
   assert.equal(snap.error, 'Thread thr_x not found')
   assert.equal(snap.loaded, false)
   c.stopAll()
+})
+
+// Three servers, of which only `home` has the thread; it can move.
+function threeServers(home) {
+  const s = { home, calls: [] }
+  s.run = async (args, { server }) => {
+    s.calls.push([server, args.slice(0, 2).join(' ')])
+    if (server !== s.home) throw new Error(server ? 'Thread not found' : 'Cannot connect')
+    return args[1] === 'log' ? JSON.stringify(EVENTS) : args[1] === 'show' ? '{"thread":{"title":"Fix deploy","providerId":"p"}}' : args[0] === 'voice' ? '{"text":"hi"}' : '[]'
+  }
+  s.servers = () => ['/m/work.example', '/m/home.example', '']
+  return s
+}
+
+test('a thread is looked for once, and everything about it then goes to the server that has it', async () => {
+  const s = threeServers('/m/home.example')
+  const c = createConversations(s)
+  const snap = await c.watch('thr_a', 't1', true)
+  assert.deepEqual([snap.error, snap.title, snap.items.length], [null, 'Fix deploy', 4])
+  await c.send('thr_a', { text: 'go on' })
+  await c.transcribe('thr_a', '/tmp/speech.webm', 'audio/webm')
+  assert.deepEqual(s.calls.filter(([server]) => server !== s.home), [['/m/work.example', 'thread show'], ['', 'thread show']])
+  const asked = s.calls.filter(([server]) => server === s.home).map(([, what]) => what)
+  for (const what of ['thread log', 'provider list', 'provider models', 'thread commands', 'thread tell', 'voice transcribe']) assert.ok(asked.includes(what), what)
+  c.stopAll()
+})
+
+test('a message to a thread nothing shows yet finds its server too', async () => {
+  const s = threeServers('/m/home.example')
+  const c = createConversations(s)
+  await c.send('thr_a', { text: 'The user allowed you to use the tab' })
+  assert.deepEqual(s.calls.filter(([, what]) => what === 'thread tell'), [['/m/home.example', 'thread tell']])
+  c.stopAll()
+})
+
+test('a thread no server has says what each one answered, and a thread whose server changed is found again', async () => {
+  const s = threeServers(null)
+  const c = createConversations(s)
+  assert.equal((await c.watch('thr_a', 't1', true)).error, 'Thread not found on any bb server (work.example: Thread not found; home.example: Thread not found; bb on this machine: Cannot connect)')
+  for (const home of ['/m/home.example', '/m/work.example']) {
+    s.home = home
+    await c.refresh('thr_a')
+    await c.refresh('thr_a')
+    assert.equal(c.snapshotOf('thr_a').error, null, home)
+  }
+  c.stopAll()
+})
+
+test('an enrolled server is asked through the bb in its own folder, whatever bb variables Skiff was started with', async () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-conv-'))
+  const inherited = process.env.BB_CLI
+  test.after(() => { fs.rmSync(home, { recursive: true, force: true }); if (inherited === undefined) delete process.env.BB_CLI; else process.env.BB_CLI = inherited })
+  const machines = path.join(home, '.bb-machines')
+  const folder = path.join(machines, 'my server')
+  const win = process.platform === 'win32'
+  const bin = path.join(folder, 'npm', win ? '' : 'bin')
+  fs.mkdirSync(bin, { recursive: true })
+  fs.writeFileSync(path.join(bin, win ? 'bb.cmd' : 'bb'), win ? '@echo [%BB_DATA_DIR%] [%BB_CLI%] %*\r\n' : '#!/bin/sh\necho "[$BB_DATA_DIR] [$BB_CLI] $*"\n', { mode: 0o755 })
+  fs.mkdirSync(path.join(machines, 'half-installed'))
+  fs.writeFileSync(path.join(machines, '.DS_Store'), '')
+  assert.deepEqual(bbServers(home), [folder, ''])
+  process.env.BB_CLI = 'another-bb'
+  assert.equal((await runner('bb')(['thread', 'show'], { server: folder })).trim(), `[${folder}] [] thread show`)
 })
 
 test('a message sent from Skiff is marked as Skiff\'s when it comes back in the log', async () => {
