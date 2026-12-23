@@ -49,7 +49,8 @@ const test = base.extend({
         clientHints: request.headers['sec-ch-ua'],
         mobile: request.headers['sec-ch-ua-mobile'],
         platform: request.headers['sec-ch-ua-platform'],
-        fullVersionList: request.headers['sec-ch-ua-full-version-list']
+        fullVersionList: request.headers['sec-ch-ua-full-version-list'],
+        languages: request.headers['accept-language']
       })
       if (request.headers.cookie) cookied.push(request.url)
       if (request.url === '/icon.png') {
@@ -76,42 +77,20 @@ const test = base.extend({
         response.setHeader('Set-Cookie', 'fixture-session=signed-in; Path=/; SameSite=Lax')
         return response.end(`<!doctype html><html lang="en"><head><title>Local Reading Article</title></head><body><nav>Fixture navigation</nav><article><h1>A useful local article</h1>${Array.from({ length: 12 }, (_, i) => `<p>Chapter ${i + 1}. Skiff keeps live pages and their sign-in sessions intact while browser tools change around them. This readable article contains enough real sentences for article extraction, native find, and reader tests. Needle appears in this paragraph.</p>`).join('')}</article><a href="/second" id="peek-link">Peek this link</a><a href="/download" id="download-link">Download fixture</a><input aria-label="Draft"></body></html>`)
       }
-      if (route === '/identity/accept-ch') {
-        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Accept-CH': 'Sec-CH-UA-Full-Version-List' })
-        return response.end('<!doctype html><title>CH</title><h1>Local fixture page</h1>')
+      // Free to hold cross-site frames, unlike the pages below; the second asks for more client hints.
+      if (route === '/identity/page' || route === '/identity/accept-ch') {
+        response.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', ...(route === '/identity/accept-ch' && { 'Accept-CH': 'Sec-CH-UA-Full-Version-List' }) })
+        return response.end('<!doctype html><title>Identity</title><h1>Local fixture page</h1>')
       }
-      if (route === '/identity/sw.js') {
-        response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
-        return response.end('self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim())); self.addEventListener("message", (e) => e.source.postMessage(navigator.userAgent));')
-      }
-      if (route === '/identity/redirect') {
-        response.writeHead(302, { Location: '/identity/target' })
-        return response.end()
-      }
-      // A redirect to any address, so a spec can cross from one host to another on the server's say.
-      if (route === '/identity/hop') {
-        response.writeHead(302, { Location: new URL(request.url, 'http://x').searchParams.get('to') })
-        return response.end()
-      }
-      // Entry, chooser and consent, as Google's flow runs: the legacy choice rides in the query, and consent with it ends on the not-supported page.
-      const google = route.match(/^\/google\/([^/]+)(\/chooser|\/consent)?$/)
-      if (google) {
-        const [, name, step] = google
-        const legacy = new URL(request.url, 'http://x').searchParams.has('legacy')
-        if (!step) {
-          response.writeHead(302, { Location: `/google/${name}/chooser${/Skiff\//.test(request.headers['user-agent']) ? '?legacy=1' : ''}` })
-          return response.end()
-        }
-        if (step === '/chooser') {
-          response.setHeader('Content-Type', 'text/html; charset=utf-8')
-          return response.end(`<!doctype html><title>Chooser</title><h1>Chooser</h1><a id="pick" href="/google/${name}/consent${legacy ? '?legacy=1' : ''}">Pick</a>`)
-        }
-        if (legacy) {
-          response.writeHead(302, { Location: 'https://myaccount.google.com/not-supported' })
-          return response.end()
-        }
+      // Playwright does not see a cross-site frame of an Electron page, so the frame tells its parent who it is.
+      if (route === '/identity/frame') {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
-        return response.end('<!doctype html><title>Consent</title><h1>Consent</h1>')
+        return response.end("<!doctype html><script>fetch('/identity/from-frame').then(() => parent.postMessage({ userAgent: navigator.userAgent, brands: navigator.userAgentData.brands }, '*'))</script>")
+      }
+      // Says who it is as a dedicated worker at once, as a service worker when asked.
+      if (route === '/identity/worker.js') {
+        response.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' })
+        return response.end('const who = { userAgent: navigator.userAgent, brands: navigator.userAgentData.brands }; if (self.clients) { self.addEventListener("install", () => self.skipWaiting()); self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim())); self.addEventListener("message", (e) => e.source.postMessage(who)) } else postMessage(who)')
       }
       if (route.startsWith('/basic-auth')) {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
@@ -283,7 +262,7 @@ const test = base.extend({
           const next = !isShell(shell) && app.windows().find(isShell)
           if (next) useShell(next)
           return shell
-        }, home, data, origin, listedOrigin: `http://listed.test:${port}`, requests, identities, cookied, release,
+        }, home, data, origin, requests, identities, cookied, release,
         rpc: async (method, params) => {
           // Source activation can replace the invoking renderer before IPC resolves.
           if (['ui.resetShell', 'ui.safeMode', 'components.apply', 'components.enable', 'components.revert', 'components.bind'].includes(method)) {

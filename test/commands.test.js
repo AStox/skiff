@@ -236,7 +236,7 @@ test('abort reentrancy can register a fresh generation without the old disposer 
 
 test('explicit core schemas handle nested settings, null resets, payloads and unions', () => {
   validateSchema(schemaFor('settings.set'), { memorySaver: true, memorySaverMinutes: 12, ai: { agents: [{ name: 'Local', command: 'agent --acp' }] }, shortcuts: { 'Ctrl+T': { method: 'tabs.create', params: { url: 'example.com' } } } })
-  validateSchema(schemaFor('tabs.navigate'), { url: 'example.com', browserIdentity: null })
+  assert.throws(() => validateSchema(schemaFor('tabs.navigate'), { url: 'example.com', browserIdentity: 'native' }), { code: 'bad_params' })
   validateSchema(schemaFor('ui.setDesk'), { preview: null, only: null, capture: false })
   validateSchema(schemaFor('ui.emit'), { name: 'custom-event', data: { arbitrary: [null, true, 1] } })
   validateSchema(schemaFor('ai.permit'), { chatId: 'chat', cancel: true })

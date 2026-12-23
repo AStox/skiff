@@ -14,7 +14,7 @@ const OWNER = 'stock.browser-data'
 const automatic = new Set([
   'fullscreen', 'pointerLock', 'clipboard-sanitized-write',
   'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock',
-  'payment-handler', 'persistent-storage', 'storage-access', 'top-level-storage-access'
+  'payment-handler', 'persistent-storage', 'storage-access', 'top-level-storage-access', 'keyboardLock'
 ])
 const webPermissionMap = {
   notifications: 'notifications', geolocation: 'geolocation', midi: 'midi',

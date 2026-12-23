@@ -478,7 +478,7 @@ test('Chrome-default non-sensitive permissions and storage-access are granted au
   let asked = false
   f.dialog.showMessageBox = async () => { asked = true; return { response: 0 } }
   f.manager.attachSession(session, 'persist:main')
-  for (const permission of ['storage-access', 'top-level-storage-access', 'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock', 'payment-handler', 'persistent-storage']) {
+  for (const permission of ['storage-access', 'top-level-storage-access', 'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock', 'payment-handler', 'persistent-storage', 'keyboardLock']) {
     assert.equal(session.check(wc, permission, 'https://example.test'), true)
     assert.equal(await request(session, wc, permission), true)
   }

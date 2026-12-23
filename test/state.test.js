@@ -444,95 +444,14 @@ test('global shortcuts gain the default on load, keep overrides, and are validat
   assert.deepEqual(s.settings.globalShortcuts['Alt+X'], { method: 'tabs.forward' })
 })
 
-test('browser identity has no profile overrides by default (native) and loads only supported persistent ones', () => {
-  assert.deepEqual(S.load().settings.browserIdentity, {})
-  for (const value of [null, 'native', [], 1]) assert.deepEqual(S.load({ settings: { browserIdentity: value } }).settings.browserIdentity, {})
-  assert.deepEqual(S.load({ settings: { browserIdentity: {
-    'persist:main': 'native', 'persist:arc-work': 'compatible', 'persist:': 'native',
-    'incognito-private': 'native', 'persist:bad/name': 'native', 'persist:bad\n': 'native', 'persist:unsupported': 'chrome'
-  } } }).settings.browserIdentity, { 'persist:main': 'native', 'persist:arc-work': 'compatible' })
-})
-
-test('browser identity settings merge atomically, preserve the startup map and survive persistence', () => {
-  const s = S.load()
-  const initial = s.settings.browserIdentity
-  S.setSettings(s, { browserIdentity: { 'persist:arc-work': 'native' } })
-  const startup = s.settings.browserIdentity
-  S.setSettings(s, { browserIdentity: { 'persist:main': 'native' } })
-  S.setSettings(s, { browserIdentity: { 'persist:arc-work': 'compatible' } })
-  assert.deepEqual(initial, {})
-  assert.deepEqual(startup, { 'persist:arc-work': 'native' })
-  assert.deepEqual(s.settings.browserIdentity, { 'persist:arc-work': 'compatible', 'persist:main': 'native' })
-  const saved = structuredClone(S.persistable(s))
-  const loaded = S.load(JSON.parse(JSON.stringify(saved)))
-  assert.deepEqual(loaded.settings.browserIdentity, s.settings.browserIdentity)
-  for (const value of [null, [], 'native', { main: 'native' }, { 'persist:': 'native' }, { 'incognito-private': 'native' },
-    { 'persist:bad/name': 'native' }, { 'persist:bad\n': 'native' }, { 'persist:main': true }, { 'persist:main': 'chrome' },
-    { 'persist:main': 'compatible', 'persist:other': null }]) {
-    assert.throws(() => S.setSettings(s, { autoArchiveHour: 9, browserIdentity: value }), { code: 'bad_params' })
-    assert.deepEqual(S.persistable(s), saved)
-  }
-})
-
-test('browser identity settings do not create profiles or change moved and restored tab ownership', () => {
-  const s = S.load()
-  const home = s.spaces[0]
-  S.importSetup(s, { sessionPartition: 'persist:arc-work', favorites: [], spaces: [{ name: 'Work', pinned: [], tabs: [{ url: 'https://work.example/', title: 'Work' }] }] }, 1)
-  const tab = s.tabs[0]
-  const spaces = s.spaces.map((space) => ({ ...space }))
-  S.setSettings(s, { browserIdentity: { 'persist:arc-work': 'native', 'persist:unused': 'native' } })
-  assert.deepEqual(s.spaces, spaces)
-  S.moveTab(s, { id: tab.id, spaceId: home.id }, 2)
-  S.closeTab(s, { id: tab.id }, 3)
-  assert.equal(s.archive[0].sessionPartition, 'persist:main')
-  S.restore(s, { id: tab.id }, 4)
-  const loaded = S.load(JSON.parse(JSON.stringify(S.persistable(s))))
-  assert.equal(loaded.tabs[0].sessionPartition, 'persist:main')
-  assert.equal(loaded.tabs[0].spaceId, home.id)
-  assert.equal(loaded.settings.browserIdentity['persist:arc-work'], 'native')
-  assert.equal(S.createTab(loaded, { url: 'https://home.example/', spaceId: home.id }, 5).sessionPartition, 'persist:main')
-})
-
-test('the site list names an identity for exact http and https hosts only and stamps no tab', () => {
-  for (const url of ['https://web.whatsapp.com/', 'http://web.whatsapp.com/chat?x=1#y', 'https://account.apple.com/account', 'https://appleid.apple.com/sign-in', 'https://idmsa.apple.com/IDMSWebAuth/signin', 'https://iforgot.apple.com/unlock']) assert.equal(S.siteIdentity(url), 'compatible')
-  for (const url of ['https://web.whatsapp.com.example.org/', 'https://www.web.whatsapp.com/', 'https://example.org/?site=web.whatsapp.com', 'ftp://web.whatsapp.com/',
-    'skiff://chat/web.whatsapp.com', 'https://constructor/', 'https://__proto__/', 'web.whatsapp.com', '', undefined]) assert.equal(S.siteIdentity(url), undefined)
-  const s = S.load()
-  const whatsapp = S.createTab(s, { url: 'https://web.whatsapp.com/' }, 1)
-  assert.equal(Object.hasOwn(whatsapp, 'browserIdentity'), false)
-  S.navigateTab(s, { id: whatsapp.id, url: 'https://example.org/' }, 2)
-  S.navigateTab(s, { id: whatsapp.id, url: 'https://web.whatsapp.com/' }, 3)
-  assert.equal(Object.hasOwn(whatsapp, 'browserIdentity'), false)
-
-  // Tabs saved by earlier versions keep whatever they carry, and none is added.
-  const saved = structuredClone(S.persistable(s))
-  assert.equal(Object.hasOwn(S.load(structuredClone(saved)).tabs.find((tab) => tab.id === whatsapp.id), 'browserIdentity'), false)
-  saved.tabs.find((tab) => tab.id === whatsapp.id).browserIdentity = 'compatible'
-  assert.equal(S.load(saved).tabs.find((tab) => tab.id === whatsapp.id).browserIdentity, 'compatible')
-})
-
-test('explicit tab identity stays through navigation, archive, restore and reset', () => {
-  const s = S.load()
-  const tab = S.createTab(s, { url: 'https://www.google.com/' }, 1)
-  assert.equal(Object.hasOwn(tab, 'browserIdentity'), false)
-  S.navigateTab(s, { id: tab.id, url: 'https://web.whatsapp.com/', browserIdentity: 'compatible' }, 2)
-  assert.equal(tab.browserIdentity, 'compatible')
-  S.navigateTab(s, { id: tab.id, url: 'https://example.org/elsewhere' }, 3)
-  assert.equal(tab.browserIdentity, 'compatible')
-
-  S.closeTab(s, { id: tab.id }, 4)
-  assert.equal(s.archive[0].browserIdentity, 'compatible')
-  const restored = S.restore(s, { id: tab.id }, 5)
-  assert.equal(restored.browserIdentity, 'compatible')
-  const loaded = S.load(JSON.parse(JSON.stringify(S.persistable(s))))
-  assert.equal(loaded.tabs.find((item) => item.id === tab.id).browserIdentity, 'compatible')
-
-  S.navigateTab(loaded, { id: tab.id, url: 'https://web.whatsapp.com/', browserIdentity: null }, 6)
-  assert.equal(loaded.tabs.find((item) => item.id === tab.id).browserIdentity, null)
-  const reset = S.load(JSON.parse(JSON.stringify(S.persistable(loaded))))
-  assert.equal(reset.tabs.find((item) => item.id === tab.id).browserIdentity, null)
-  assert.throws(() => S.navigateTab(loaded, { id: tab.id, url: 'https://invalid.example/', browserIdentity: 'other' }, 7), { code: 'bad_params' })
-  assert.equal(loaded.tabs.find((item) => item.id === tab.id).url, 'https://web.whatsapp.com/')
+test('a browser identity saved by an earlier version is dropped from settings, tabs and the archive', () => {
+  const s = S.load({
+    spaces: [{ id: 's1', name: 'Home', color: '#8b5cf6' }],
+    settings: { browserIdentity: { 'persist:main': 'native' } },
+    tabs: [{ id: 't1', spaceId: 's1', url: 'https://example.org/', title: 'x', browserIdentity: 'native' }],
+    archive: [{ id: 't2', spaceId: 's1', url: 'https://example.org/2', title: 'y', browserIdentity: null }]
+  })
+  for (const item of [s.settings, s.tabs[0], s.archive[0]]) assert.equal('browserIdentity' in item, false)
 })
 
 test('agent settings default to none, migrate the old single command and the old Cmd+J', () => {
@@ -2038,16 +1957,11 @@ test('moving a tab to a space on another profile joins that session; the same pr
   const other = S.createSpace(s, { name: 'Other', profileId: dev.profileId })
   const work = s.spaces[0]
   const tab = S.createTab(s, { url: 'https://work.example/', spaceId: dev.id }, 1)
-  tab.browserIdentity = 'native'
   assert.equal(tab.sessionPartition, dev.sessionPartition)
   S.moveTab(s, { id: tab.id, spaceId: other.id }, 2)
-  assert.deepEqual([tab.sessionPartition, tab.profileId, tab.browserIdentity], [dev.sessionPartition, dev.profileId, 'native'])
+  assert.deepEqual([tab.sessionPartition, tab.profileId], [dev.sessionPartition, dev.profileId])
   S.moveTab(s, { id: tab.id, spaceId: work.id }, 3)
   assert.deepEqual([tab.spaceId, tab.sessionPartition, tab.profileId], [work.id, work.sessionPartition, work.profileId])
-  assert.equal('browserIdentity' in tab, false)
-  const chat = S.createTab(s, { url: 'https://web.whatsapp.com/', spaceId: work.id }, 4)
-  S.moveTab(s, { id: chat.id, spaceId: dev.id }, 5)
-  assert.deepEqual([chat.sessionPartition, 'browserIdentity' in chat], [dev.sessionPartition, false])
 })
 
 test('moving a link peek to a space, its own included, makes it an active tab there', () => {

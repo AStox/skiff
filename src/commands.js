@@ -220,7 +220,6 @@ const array = (items, extra = {}) => ({ type: 'array', items, ...extra })
 const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] })
 const rect = { x: number, y: number, width: { type: 'number', minimum: 0 }, height: { type: 'number', minimum: 0 } }
 const rectSchema = shape(rect, Object.keys(rect))
-const identity = { enum: ['native', 'compatible', null] }
 const schemas = {
   'commands.list': shape(),
   'state.get': shape(),
@@ -237,7 +236,7 @@ const schemas = {
   'tabs.close': shape({ id }),
   'tabs.activate': shape({ id }, ['id']),
   'tabs.read': shape({ id }),
-  'tabs.navigate': shape({ id, url: string, browserIdentity: identity, agent: { type: 'string', minLength: 1, maxLength: 40 }, look: boolean }, ['url']),
+  'tabs.navigate': shape({ id, url: string, agent: { type: 'string', minLength: 1, maxLength: 40 }, look: boolean }, ['url']),
   'tabs.back': shape({ id }),
   'tabs.forward': shape({ id }),
   'tabs.reload': shape({ id, ignoreCache: boolean }),
@@ -272,7 +271,6 @@ const schemas = {
     ...Object.fromEntries(settings.catalog.filter((entry) => entry.type !== 'action').map((entry) => [entry.id, settings.schemaForSetting(entry.id)])),
     shortcuts: { type: 'object', additionalProperties: shape({ method: id, params: { type: 'object' } }, ['method']) },
     globalShortcuts: { type: 'object', additionalProperties: shape({ method: id, params: { type: 'object' } }, ['method']) },
-    browserIdentity: { type: 'object', additionalProperties: { enum: ['native', 'compatible'] } },
     driver: shape({ agent: { type: 'string', maxLength: 200 }, account: { type: 'string', maxLength: 200 }, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 200 } }),
     ai: shape({ agents: array(shape({ name: { type: 'string', minLength: 1, maxLength: 40 }, command: { type: 'string', minLength: 1, maxLength: 500 } }, ['name', 'command']), { maxItems: 10 }), agent: string, model: { type: 'string', maxLength: 200 }, effort: { type: 'string', maxLength: 200 }, machine: { type: 'string', maxLength: 200 } })
   }),

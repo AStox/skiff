@@ -21,10 +21,9 @@ app.setPath('appData', path.join(home, 'app-data'))
 app.setPath('logs', path.join(root, 'logs'))
 app.commandLine.appendSwitch('lang', 'en-US')
 app.commandLine.appendSwitch('force-color-profile', 'srgb')
-// A second name for the fixture server that the site list names, so a spec can load a listed host without leaving the fixture.
+// A second name for the fixture server, so a spec can cross sites without leaving the fixture.
 // localhost maps to it too (a secure context with a valid WebAuthn rp id; it can resolve to ::1, where the fixture does not listen).
 app.commandLine.appendSwitch('host-resolver-rules', 'MAP listed.test 127.0.0.1, MAP localhost 127.0.0.1')
-require('../src/state').SITE_IDENTITY['listed.test'] = 'compatible'
 nativeTheme.themeSource = process.env.SKIFF_VISUAL_THEME || 'light'
 writeDatabases(home, `http://127.0.0.1:${process.env.SKIFF_VISUAL_PORT}`)
 

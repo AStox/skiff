@@ -45,10 +45,11 @@ app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
 // Chromium 156 keeps the WebGPU feature atomic-vec2u-min-max behind this; drop it on Electron 46, where it is on by default.
 app.commandLine.appendSwitch('enable-unsafe-webgpu')
-const nativeUserAgent = app.userAgentFallback.replace(/ Electron\/\S+/, '')
-const compatibleUserAgent = nativeUserAgent.replace(new RegExp(` ${app.getName()}/\\S+`, 'gi'), '')
-// Service workers read app.userAgentFallback; match the default native profile so they agree with pages.
-app.userAgentFallback = nativeUserAgent
+// That switch also puts experimental WebGPU names on every page, and Electron adds a CSS property with its own name. No other browser has either, and captchas list both.
+app.commandLine.appendSwitch('disable-blink-features', 'WebGPUExperimentalFeatures,ElectronCSSCornerSmoothing')
+// What Chromium itself sends: the major version only, and neither Electron's name nor Skiff's. Cross-site frames, workers and a popup's first page always read this one, so a page given another would contradict its own frames.
+const userAgent = app.userAgentFallback.replace(/ (?:Electron|Skiff)\/\S+/g, '').replace(/(Chrome\/\d+)\S*/, '$1.0.0.0')
+app.userAgentFallback = userAgent
 
 const dataDir = app.getPath('userData')
 const log = require('./log')
@@ -99,20 +100,6 @@ const SPARKLE = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><pa
 const { CODES } = S
 
 let state
-let browserIdentity
-// Most specific first: the site list (by the address a main frame loads), the tab, its profile, then native.
-const identityForTab = (tab, url) => S.siteIdentity(url) || tab.browserIdentity || browserIdentity[tab.sessionPartition || 'persist:main'] || 'native'
-const userAgentFor = (tab, url) => (identityForTab(tab, url) === 'compatible' ? compatibleUserAgent : nativeUserAgent)
-// A tab's page is always loaded with the user agent of the address it loads, set before the load so its first request carries it.
-const loadTab = (wc, tab, url) => {
-  wc.setUserAgent(userAgentFor(tab, url))
-  return wc.loadURL(url)
-}
-// Google answers a native identity with this redirect for flows that have no legacy page (sign-in for its own desktop apps).
-const googleNotSupported = (e) => { try { const url = new URL(e.url); return e.isMainFrame && url.hostname === 'myaccount.google.com' && url.pathname === '/not-supported' } catch { return false } }
-// Google's later pages carry the legacy choice in their addresses, so a retry restarts where the page entered the site: the entry changes only when the origin does.
-const originOf = (u) => { try { return new URL(u).origin } catch { return null } }
-const entryAfter = (entry, from, to) => { const o = originOf(from); return o && o === originOf(to) ? entry : to }
 let win = null
 let windowReady = Promise.resolve()
 let deskMode = false
@@ -730,7 +717,7 @@ function createView(tab) {
       hungPrompt = false
       if (!recovered && response === 1 && !wc.isDestroyed()) {
         wc.forcefullyCrashRenderer?.()
-        loadTab(wc, current, current.url).catch(() => {})
+        wc.loadURL(current.url).catch(() => {})
       }
     }).catch(() => { wc.removeListener('responsive', onBack); hungPrompt = false })
   })
@@ -790,15 +777,8 @@ function createView(tab) {
     })
     Menu.buildFromTemplate(menu).popup({ window: win })
   })
-  // A main-frame address that wants another user agent than the page has (a listed site) is cancelled and loaded again with it, so no request goes out with the wrong one.
-  const reidentify = (e) => {
-    const current = S.findTab(state, id)
-    if (!e.isMainFrame || views.get(id) !== view || !current || userAgentFor(current, e.url) === wc.getUserAgent()) return
-    e.preventDefault()
-    loadTab(wc, current, e.url).catch(() => {})
-  }
   wc.on('will-navigate', (e) => {
-    if (/^(?:https?|chrome-extension|view-source:https?):/.test(e.url)) return reidentify(e)
+    if (/^(?:https?|chrome-extension|view-source:https?):/.test(e.url)) return
     e.preventDefault()
     // bb in a Skiff tab opens an app link by navigating to it.
     if (tabLink(e.url)) return void openExternalUrls([e.url]).catch(console.error)
@@ -824,28 +804,10 @@ function createView(tab) {
     return { action: 'deny' }
   }
   wc.setWindowOpenHandler(openWindow)
-  let entry = tab.url
-  wc.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) entry = entryAfter(entry, wc.getURL(), e.url) })
-  wc.on('will-redirect', (e) => {
-    const current = S.findTab(state, id)
-    if (views.get(id) !== view || !current) return
-    if (!googleNotSupported(e) || identityForTab(current, e.url) !== 'native') return reidentify(e)
-    e.preventDefault()
-    call('tabs.navigate', { id, url: entry, browserIdentity: 'compatible' }).catch(console.error)
-  })
-  wc.on('did-create-window', (child, details) => {
+  wc.on('did-create-window', (child) => {
     popupWindows.add(child)
     child.once('closed', () => popupWindows.delete(child))
-    const popup = child.webContents
-    popup.setWindowOpenHandler(openWindow)
-    let popupEntry = details.url
-    popup.on('did-start-navigation', (e) => { if (e.isMainFrame && !e.isSameDocument) popupEntry = entryAfter(popupEntry, popup.getURL(), e.url) })
-    popup.on('will-redirect', (e) => {
-      if (!googleNotSupported(e) || popup.getUserAgent() !== nativeUserAgent) return
-      e.preventDefault()
-      popup.setUserAgent(compatibleUserAgent)
-      popup.loadURL(popupEntry).catch(() => {})
-    })
+    child.webContents.setWindowOpenHandler(openWindow)
   })
   // A page that closes itself (window.close()) takes its webContents with it; the tab closes as it does when the user closes it.
   wc.once('destroyed', () => {
@@ -855,7 +817,7 @@ function createView(tab) {
     changed()
   })
   // The first page of a session waits for its extensions (the built-in blocker has to be filtering), and the incognito space's for its wipe.
-  Promise.all([extensions.ready(ses), partition === S.INCOGNITO_PARTITION && incognitoWipe]).then(() => { if (!wc.isDestroyed()) loadTab(wc, tab, tab.url).catch(() => {}) })
+  Promise.all([extensions.ready(ses), partition === S.INCOGNITO_PARTITION && incognitoWipe]).then(() => { if (!wc.isDestroyed()) wc.loadURL(tab.url).catch(() => {}) })
   return view
 }
 
@@ -1972,14 +1934,6 @@ const page = (fn) => (p) => {
   if (wc) fn(wc, tab)
   return null
 }
-// A step through history lands on an address that may want another user agent than the one now set.
-const step = (delta) => page((wc, tab) => {
-  const history = wc.navigationHistory
-  const entry = history.getEntryAtIndex(history.getActiveIndex() + delta)
-  if (entry) wc.setUserAgent(userAgentFor(tab, entry.url))
-  if (delta < 0) history.goBack()
-  else history.goForward()
-})
 
 def('commands.list', '', 'Every command with its description and params', () => registry.list())
 def('state.get', '', 'The full current state', snapshot)
@@ -2069,27 +2023,24 @@ def('tabs.read', '{id?}', "A tab's page as {title, url, selection, text}", (p, c
   if (tab.chat) throw S.err('bad_params', 'That tab is a conversation, not a web page.')
   return readTab(tab, { signal: context.signal })
 })
-def('tabs.navigate', '{id?, url, browserIdentity?, agent?, look?}', "Navigate a tab using its existing profile and selected search behavior; with agent (a tab that agent holds) the call waits for the page to load and answers with it: text and refs (the outline), url and title, or loadFailed with the error; look: false answers at once", async (p, context) => {
+def('tabs.navigate', '{id?, url, agent?, look?}', "Navigate a tab using its existing profile and selected search behavior; with agent (a tab that agent holds) the call waits for the page to load and answers with it: text and refs (the outline), url and title, or loadFailed with the error; look: false answers at once", async (p, context) => {
   if (p.agent !== undefined) agentGuard(p, context)
-  const before = S.getTab(state, p.id)
-  const wasChat = Boolean(before.chat)
-  const previousIdentity = identityForTab(before)
+  const wasChat = Boolean(S.getTab(state, p.id).chat)
   p = { ...p, url: context.accessContext ? S.webUrl(p.url) : (await call('search.resolve', { text: p.url }, context)).url }
   context.signal?.throwIfAborted()
   if (context.accessContext) access.assert(context.accessContext, { command: 'tabs.navigate', params: p })
   const tab = S.navigateTab(state, p, Date.now())
-  const identityChanged = identityForTab(tab) !== previousIdentity
-  if ((wasChat || identityChanged) && views.has(tab.id)) destroyView(tab.id)
-  else if (views.has(tab.id) && !tab.needsSpace) loadTab(views.get(tab.id).webContents, tab, tab.url).catch(() => {})
+  if (wasChat && views.has(tab.id)) destroyView(tab.id)
+  else if (views.has(tab.id) && !tab.needsSpace) views.get(tab.id).webContents.loadURL(tab.url).catch(() => {})
   changed()
   if (p.agent === undefined || p.look === false) return tab
   const loaded = await agentBrowser.landing(tab.id)
   return { ...tab, ...(loaded.loadFailed ? loaded : await outlineOf(tab.id)) }
 })
-def('tabs.back', '{id?}', 'Go back in a tab', step(-1))
-def('tabs.forward', '{id?}', 'Go forward in a tab', step(1))
+def('tabs.back', '{id?}', 'Go back in a tab', page((wc) => wc.navigationHistory.goBack()))
+def('tabs.forward', '{id?}', 'Go forward in a tab', page((wc) => wc.navigationHistory.goForward()))
 def('tabs.reload', '{id?, ignoreCache?}', 'Reload a tab; ignoreCache: true bypasses the cache', (p) => page((wc, tab) => {
-  if (wc.getURL().startsWith(errorPagePrefix)) return loadTab(wc, tab, tab.url).catch(() => {})
+  if (wc.getURL().startsWith(errorPagePrefix)) return wc.loadURL(tab.url).catch(() => {})
   return p.ignoreCache === true ? wc.reloadIgnoringCache() : wc.reload()
 })(p))
 def('tabs.zoom', '{id?, delta}', 'Zoom a page in (1), out (-1) or back to 100% (0); returns {factor}, or null when the tab is not loaded', (p) => {
@@ -2145,7 +2096,7 @@ def('tabs.copyUrl', '{id?}', 'Copy the address of a tab to the clipboard and sho
   for (const wc of shellContents()) sendEvent(wc, 'url-copied', { url })
   return { url }
 })
-def('tabs.move', '{id, index?, spaceId?}', "Reorder a tab among its siblings or move it to another space as a root; not into or out of the incognito space. The tab takes the destination space's profile: when that differs, the page reloads at its current address in the new profile's session, and a tab-level browserIdentity is dropped; within one profile the live page is untouched. A link peek needs spaceId (its own is fine) and becomes a tab there, active. A tab that waits for its space (needsSpace, see links.open) gets it with spaceId, and loads its page there", (p) => {
+def('tabs.move', '{id, index?, spaceId?}', "Reorder a tab among its siblings or move it to another space as a root; not into or out of the incognito space. The tab takes the destination space's profile: when that differs, the page reloads at its current address in the new profile's session; within one profile the live page is untouched. A link peek needs spaceId (its own is fine) and becomes a tab there, active. A tab that waits for its space (needsSpace, see links.open) gets it with spaceId, and loads its page there", (p) => {
   const { sessionPartition, needsSpace } = S.getTab(state, p.id)
   const tab = S.moveTab(state, p, Date.now())
   const answered = needsSpace && !tab.needsSpace
@@ -2232,7 +2183,7 @@ const settingsActions = {
   }
 }
 
-def('settings.set', '{autoArchiveHour?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, driver?, browserIdentity?}', 'Change settings; driver {agent?, account?, model?, effort?} merges into the fast browser driver\'s choices (an empty string goes back to Skiff\'s pick: the default agent, a Haiku model, the lowest effort, the agent\'s own account); browserIdentity merges {persistentPartition: "native"|"compatible"} and applies only after restarting Skiff, without changing profile storage; native is the default, and a listed site (web.whatsapp.com) always loads as compatible. shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
+def('settings.set', '{autoArchiveHour?, agentAutoArchive?, searchUrl?, shortcuts?, globalShortcuts?, ai?, driver?}', 'Change settings; driver {agent?, account?, model?, effort?} merges into the fast browser driver\'s choices (an empty string goes back to Skiff\'s pick: the default agent, a Haiku model, the lowest effort, the agent\'s own account). shortcuts replaces the whole map of accelerator to {method, params?}; globalShortcuts does the same for system-wide accelerators that bring Skiff to the front before running their method; autoArchiveHours 0 turns auto-archive off; agentAutoArchive false keeps a finished agent tab as done instead of archiving it; ai {agents?, agent?, model?, effort?, machine?} merges into the agent settings: agents [{name, command}] (at most 10, unique names of at most 40 characters, commands of at most 500 run in the login shell), agent the default one, model, effort and machine (a bb machine id, empty for this one) the last choices; an agent removed or whose command changed is stopped', (p) => {
   for (const map of [p.shortcuts, p.globalShortcuts]) {
     for (const s of Object.values(S.isObject(map) ? map : {})) {
       if (!registry.has(s?.method)) throw S.err('bad_params', `Unknown method in shortcuts: ${s?.method}`)
@@ -3053,7 +3004,7 @@ function syncChanged() {
   try {
     for (const [id, view] of views) {
       const tab = S.findTab(state, id)
-      if (tab && !tab.chat && /^https?:/.test(view.webContents.getURL()) && tab.url !== view.webContents.getURL()) loadTab(view.webContents, tab, tab.url).catch(console.error)
+      if (tab && !tab.chat && /^https?:/.test(view.webContents.getURL()) && tab.url !== view.webContents.getURL()) view.webContents.loadURL(tab.url).catch(console.error)
     }
     changed()
     prefetchIcons()
@@ -3332,7 +3283,8 @@ function getSession(partition) {
   const ses = session.fromPartition(partition)
   if (configuredSessions.has(partition)) return ses
   configuredSessions.add(partition)
-  ses.setUserAgent(browserIdentity[partition] === 'compatible' ? compatibleUserAgent : nativeUserAgent)
+  // The languages navigator.languages lists; Electron's own Accept-Language names only the first.
+  ses.setUserAgent(userAgent, [...new Set([app.getLocale(), ...app.getPreferredSystemLanguages()])].join(','))
   extensions.attach(ses, partition)
   ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-page.js') })
   browserData.attachSession(ses, partition)
@@ -3414,8 +3366,6 @@ function startApi() {
 async function start() {
   fs.mkdirSync(dataDir, { recursive: true })
   state = loadState()
-  // settings.set replaces this map; every session keeps the identity selected at startup.
-  browserIdentity = state.settings.browserIdentity
   {
     const { shortcuts, globalShortcuts, ai: aiSettings, ...rest } = state.settings
     logger.info('state loaded', { settings: { ...rest, shortcuts: Object.keys(shortcuts ?? {}), globalShortcuts: Object.keys(globalShortcuts ?? {}), ai: { agents: aiSettings?.agents?.map((agent) => agent.name), agent: aiSettings?.agent, model: aiSettings?.model, effort: aiSettings?.effort } }, tabs: state.tabs.length, spaces: state.spaces.length, safeMode, previewMode })

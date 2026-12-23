@@ -201,26 +201,6 @@ const navUrl = (s, text) => webUrl(resolveInput(text, s.settings.searchUrl))
 
 const chatOf = (item) => (CHAT.test(item.url) && isObject(item.chat) && typeof item.chat.agent === 'string' && (item.chat.sessionId === null || typeof item.chat.sessionId === 'string') ? { agent: item.chat.agent.slice(0, 40), ...(typeof item.chat.machine === 'string' && item.chat.machine && { machine: item.chat.machine.slice(0, 200) }), sessionId: item.chat.sessionId?.slice(0, 500) ?? null } : null)
 
-const validBrowserIdentity = ([partition, mode]) => /^persist:[a-zA-Z0-9._-]+$/.test(partition) && (mode === 'native' || mode === 'compatible')
-const loadBrowserIdentity = (value) => Object.fromEntries(Object.entries(isObject(value) ? value : {}).filter(validBrowserIdentity))
-const validTabIdentity = (value) => value === 'native' || value === 'compatible'
-// Sites that refuse the native identity, by exact hostname; the page is loaded with the listed one whatever its tab or profile says.
-const SITE_IDENTITY = {
-  'web.whatsapp.com': 'compatible',
-  'account.apple.com': 'compatible',
-  'appleid.apple.com': 'compatible',
-  'idmsa.apple.com': 'compatible',
-  'iforgot.apple.com': 'compatible'
-}
-const siteIdentity = (url) => {
-  try {
-    const parsed = new URL(url)
-    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Object.hasOwn(SITE_IDENTITY, parsed.hostname) ? SITE_IDENTITY[parsed.hostname] : undefined
-  } catch {
-    return undefined
-  }
-}
-
 // The first agent setting was a single {command}; it becomes an agent named after the command's program.
 // The fast driver's choices: which agent, and its account, model and effort; an empty or missing one means Skiff picks (see driver-agent.js).
 const DRIVER_KEYS = ['agent', 'account', 'model', 'effort']
@@ -262,7 +242,7 @@ function load(raw = {}) {
     activeTabBySpace: { ...raw.activeTabBySpace },
     archive: Array.isArray(raw.archive) ? raw.archive : [],
     collapsed: { ...raw.collapsed },
-    settings: { autoArchiveHour: 5, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: false, downloadDirectory: '', agentAutoArchive: true, hideEars: true, buoyPerSpace: false, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, browserIdentity: loadBrowserIdentity(raw.settings?.browserIdentity), ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
+    settings: { autoArchiveHour: 5, searchUrl: GOOGLE, historyRetentionDays: 90, downloadAskWhere: false, downloadDirectory: '', agentAutoArchive: true, hideEars: true, buoyPerSpace: false, memorySaver: false, memorySaverMinutes: 30, transcriptRecovery: false, transcriptRetentionDays: 30, ...raw.settings, ai: loadAi(raw.settings?.ai), driver: (() => { try { return driverSettings(raw.settings?.driver ?? {}) } catch { return {} } })(), shortcuts: { ...SHORTCUTS, ...raw.settings?.shortcuts }, globalShortcuts: { ...GLOBAL_SHORTCUTS, ...raw.settings?.globalShortcuts } },
     window: { width: 1280, height: 800, ...raw.window },
     deskHosts: Object.fromEntries(Object.entries(isObject(raw.deskHosts) ? raw.deskHosts : {}).map(([host, rect]) => [host, deskRect(rect)]).filter(([, rect]) => rect).slice(-HOSTS))
   }
@@ -275,6 +255,7 @@ function load(raw = {}) {
     delete s.settings.autoArchiveHours
   }
   delete s.settings.shell
+  delete s.settings.browserIdentity
   for (const id of ['tabLayout', 'buoyOrientation']) if (!settingsCatalog.get(id).enum.includes(s.settings[id])) s.settings[id] = settingsCatalog.get(id).default
   const j = s.settings.shortcuts['CmdOrCtrl+J']
   if (j?.method === 'ui.emit' && j.params?.name === 'toggle-ai') s.settings.shortcuts['CmdOrCtrl+J'] = SHORTCUTS['CmdOrCtrl+J']
@@ -301,7 +282,7 @@ function load(raw = {}) {
     const chat = chatOf(item)
     if (chat) item.chat = chat
     else delete item.chat
-    if (item.browserIdentity !== null && !validTabIdentity(item.browserIdentity)) delete item.browserIdentity
+    delete item.browserIdentity
   }
   s.tabs = s.tabs.filter((t) => findSpace(s, t.spaceId) && (/^(?:https?|view-source:https?):/.test(t.url) || t.chat))
   s.archive = s.archive.filter((a) => !/^skiff:/.test(a.url) || a.chat)
@@ -389,7 +370,7 @@ function dropTab(s, tab) {
 
 function archiveTab(s, tab, now) {
   dropTab(s, tab)
-  s.archive.unshift({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: tab.favicon, sessionPartition: tab.sessionPartition, ...(tab.profileId && { profileId: tab.profileId }), ...(tab.browserIdentity !== undefined && { browserIdentity: tab.browserIdentity }), arcSourceId: tab.arcSourceId, arcSourceKind: tab.arcSourceKind, chat: tab.chat, ...(tab.needsSpace && { needsSpace: true }), archivedAt: now })
+  s.archive.unshift({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: tab.favicon, sessionPartition: tab.sessionPartition, ...(tab.profileId && { profileId: tab.profileId }), arcSourceId: tab.arcSourceId, arcSourceKind: tab.arcSourceKind, chat: tab.chat, ...(tab.needsSpace && { needsSpace: true }), archivedAt: now })
   // ponytail: flat cap of 500, oldest entries dropped; page or cap per space if the archive becomes a real history
   s.archive.length = Math.min(s.archive.length, 500)
 }
@@ -707,7 +688,7 @@ function createPeek(s, p, now) {
   const url = webUrl(p.url)
   if (!/^https?:/.test(url)) throw bad('Peek requires an http or https URL')
   if (s.userPeek) dismissPeek(s, {})
-  const tab = { id: newId('t'), spaceId: source.spaceId, sourceId: source.id, sessionPartition: source.sessionPartition, ...(source.profileId && { profileId: source.profileId }), userPeek: true, url, title: url, favicon: '', favorite: false, createdAt: now, lastActiveAt: now, ...here(s), ...(source.browserIdentity !== undefined && { browserIdentity: source.browserIdentity }) }
+  const tab = { id: newId('t'), spaceId: source.spaceId, sourceId: source.id, sessionPartition: source.sessionPartition, ...(source.profileId && { profileId: source.profileId }), userPeek: true, url, title: url, favicon: '', favorite: false, createdAt: now, lastActiveAt: now, ...here(s) }
   s.tabs.push(tab)
   s.userPeek = tab.id
   return tab
@@ -1020,21 +1001,18 @@ function closeTab(s, p, now) {
 function navigateTab(s, p, now) {
   const tab = getTab(s, p.id)
   const url = navUrl(s, p.url)
-  if (p.browserIdentity !== undefined && p.browserIdentity !== null && !validTabIdentity(p.browserIdentity)) throw bad('browserIdentity must be native, compatible or null')
   delete tab.chat
   delete tab.intent
-  if (p.browserIdentity !== undefined) tab.browserIdentity = p.browserIdentity
   return Object.assign(tab, { url, title: url, favicon: origin(url) === origin(tab.url) ? tab.favicon : '', lastActiveAt: now })
 }
 
-// A tab takes the session of the space it lands in, so a Dev tab moved to Work has Work's sign-ins; the old tab-level identity belonged to the old profile.
+// A tab takes the session of the space it lands in, so a Dev tab moved to Work has Work's sign-ins.
 function joinSession(s, tab, space) {
   const partition = space.sessionPartition || 'persist:main'
   if ((tab.sessionPartition || 'persist:main') === partition) return false
   tab.sessionPartition = partition
   if (space.profileId) tab.profileId = space.profileId
   else delete tab.profileId
-  delete tab.browserIdentity
   return true
 }
 
@@ -1808,7 +1786,7 @@ function restore(s, p, now) {
   if (!entry) throw err('not_found', p.id === undefined ? 'The archive is empty' : `No archived tab ${p.id}`)
   s.archive.splice(i, 1)
   const spaceId = findSpace(s, entry.spaceId) ? entry.spaceId : normalSpace(s).id
-  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), ...((entry.browserIdentity === null || validTabIdentity(entry.browserIdentity)) && { browserIdentity: entry.browserIdentity }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat || entry.needsSpace ? 'active' : 'progress', ...(entry.needsSpace && { needsSpace: true }), order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
+  const tab = { id: entry.id, spaceId, sessionPartition: entry.sessionPartition || 'persist:main', ...(entry.profileId && { profileId: entry.profileId }), arcSourceId: entry.arcSourceId, arcSourceKind: entry.arcSourceKind, url: entry.url, title: entry.title, favicon: entry.favicon, favorite: false, status: entry.chat || entry.needsSpace ? 'active' : 'progress', ...(entry.needsSpace && { needsSpace: true }), order: nextOrder(s.tabs), lastActiveAt: now, createdAt: now, ...here(s), ...(entry.chat && { chat: entry.chat }) }
   s.tabs.push(tab)
   if (s.deskSize) tab.desk = { ...newDesk(s, tab), z: 0 }
   return activateTab(s, { id: tab.id }, now)
@@ -1989,17 +1967,13 @@ function setSettings(s, p) {
     next[key] = p[key]
   }
   if (p.ai !== undefined) next.ai = aiSettings(p.ai, s.settings.ai)
-  if (p.browserIdentity !== undefined) {
-    if (!isObject(p.browserIdentity) || !Object.entries(p.browserIdentity).every(validBrowserIdentity)) throw bad('browserIdentity must map persistent partition IDs (persist: followed by letters, digits, dots, underscores or hyphens) to native or compatible')
-    next.browserIdentity = { ...s.settings.browserIdentity, ...p.browserIdentity }
-  }
   return Object.assign(s.settings, next)
 }
 
 const hiddenDesk = (s, tab) => (s.deskSize ? { ...defaultDesk(s, tab), z: 0, hidden: true } : undefined)
 
 module.exports = {
-  INCOGNITO_PARTITION, CODES, SITE_IDENTITY, siteIdentity, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
+  INCOGNITO_PARTITION, CODES, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
   background, hiddenDesk,
   createSpace, updateSpace, moveSpace, removeSpace, activateSpace, cycleSpace, openIncognito,
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,

@@ -409,7 +409,6 @@ function apply(journal, s) {
     const next = {
       favicon: existing?.favicon || '', ...value,
       sessionPartition: existing?.sessionPartition || partitionFor(value.profileId),
-      ...(existing?.browserIdentity !== undefined && { browserIdentity: existing.browserIdentity }),
       ...(existing?.arcSourceId !== undefined && { arcSourceId: existing.arcSourceId }),
       ...(existing?.arcSourceKind !== undefined && { arcSourceKind: existing.arcSourceKind }),
       ...(opened?.status === 'progress' && value.status === 'active' && { status: 'progress' }),
