@@ -1,0 +1,12 @@
+#!/bin/bash
+# electron-builder's dmgbuild, unmounting by force: while an iOS simulator runs on a Mac, CoreSimulator refuses every other unmount.
+set -e
+bundle=$(dirname "$(ls -t ~/Library/Caches/electron-builder/dmg-builder@*/dmgbuild-bundle-*/dmgbuild | head -1)")
+export PYTHONPATH="$bundle/python/lib"
+exec "$bundle/python/bin/python3" -c '
+import dmgbuild.core as core
+from dmgbuild.__main__ import main
+plain = core.hdiutil
+core.hdiutil = lambda cmd, *args, **kw: plain(cmd, *(["-force"] if cmd == "detach" and "-force" not in args else []), *args, **kw)
+main()
+' "$@"

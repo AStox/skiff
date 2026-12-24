@@ -55,8 +55,7 @@ jobs:
   build-mac:
     needs: bump
     if: needs.bump.outputs.tag
-    # Not macos-latest: GitHub runs out of those machines far more often.
-    runs-on: macos-15
+    runs-on: macos-latest
     steps: &mac-steps
       - uses: actions/checkout@v4
         with:
@@ -79,6 +78,8 @@ jobs:
     needs: [bump, build-mac]
     if: ${{ always() && needs.bump.outputs.tag && needs.build-mac.result != 'success' }}
     runs-on: [self-hosted, macOS]
+    env:
+      CUSTOM_DMGBUILD_PATH: scripts/dmgbuild-forced
     steps: *mac-steps
   build-win:
     needs: bump
