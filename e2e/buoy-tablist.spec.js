@@ -172,3 +172,14 @@ test('the tab list shows every space\'s open tabs, loaded favorites included, an
   await expect.poll(async () => (await skiff.rpc('ui.inFront')).front).toBe(true)
   await skiff.app.evaluate(() => { global.__away?.destroy(); global.__away = null })
 })
+
+test('the closed card moves nothing, whatever its last list showed', async ({ skiff }) => {
+  const tab = await skiff.rpc('tabs.create', { url: skiff.origin + '/one' })
+  await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === tab.id).bucket).toBe('active')
+  const card = await skiff.card()
+  const moving = () => card.evaluate(() => document.getAnimations().filter((a) => a.effect.target.closest('#list')).map((a) => a.animationName))
+  await card.locator(`#list [data-tab-id="${tab.id}"]`).evaluate((row) => row.classList.add('loading'))
+  expect(await moving()).toEqual(['slide'])
+  await card.keyboard.press('Escape')
+  await expect.poll(moving).toEqual([])
+})

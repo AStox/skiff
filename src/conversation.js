@@ -364,7 +364,7 @@ function createConversations({ bb = 'bb', run = runner(bb), servers = () => ['']
     const was = t.watchers.get(key)
     t.watchers.set(key, Boolean(open))
     if (!t.loaded) await poll(t)
-    else if (open && !was) await poll(t, { meta: true })
+    else if (was === undefined || (open && !was)) await poll(t, { meta: true })
     schedule(t)
     return snapshot(t)
   }

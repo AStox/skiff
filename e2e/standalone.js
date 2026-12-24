@@ -8,8 +8,8 @@ const { expect } = require('./fixtures')
 const { writeArc } = require('./arc-fixture')
 
 // Playwright's debugger connection keeps a hidden page rendering by itself, so a check of background rendering runs a second Skiff with nothing attached
-// and drives it over the command API only. `run(rpc)` gets that Skiff's rpc; the Skiff and its profile are gone when it returns.
-async function withStandaloneSkiff(skiff, run) {
+// and drives it over the command API only. `run(rpc)` gets that Skiff's rpc; the Skiff and its profile are gone when it returns. extraEnv is added to its environment.
+async function withStandaloneSkiff(skiff, run, extraEnv = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-visual-'))
   const home = path.join(root, 'home')
   const data = path.join(root, 'data')
@@ -17,7 +17,7 @@ async function withStandaloneSkiff(skiff, run) {
   fs.writeFileSync(path.join(root, '.skiff-visual-fixture'), 'owned by this test')
   writeArc(home, skiff.origin)
   const port = new URL(skiff.origin).port
-  const env = { ...process.env, HOME: home, USERPROFILE: home, SKIFF_DATA: data, SKIFF_VISUAL_ROOT: root, SKIFF_VISUAL_PORT: port, SKIFF_VISUAL_CONSENT: '0', SKIFF_VISUAL_THEME: 'light', SKIFF_VISUAL_EXTENSIONS: '0', SKIFF_BUILTIN_EXTENSIONS: '[]', XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache') }
+  const env = { ...process.env, HOME: home, USERPROFILE: home, SKIFF_DATA: data, SKIFF_VISUAL_ROOT: root, SKIFF_VISUAL_PORT: port, SKIFF_VISUAL_CONSENT: '0', SKIFF_VISUAL_THEME: 'light', SKIFF_VISUAL_EXTENSIONS: '0', SKIFF_BUILTIN_EXTENSIONS: '[]', XDG_CONFIG_HOME: path.join(home, '.config'), XDG_CACHE_HOME: path.join(home, '.cache'), ...extraEnv }
   delete env.ELECTRON_RUN_AS_NODE
   const child = spawn(require('electron'), [path.join(__dirname, 'electron-entry.js'), '--force-device-scale-factor=1'], { env, detached: true, stdio: 'ignore' })
   const exited = new Promise((resolve) => child.once('exit', resolve))

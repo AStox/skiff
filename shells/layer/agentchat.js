@@ -72,7 +72,7 @@
     $('agent-rail').hidden = open
     $('convo').hidden = !open
     $('convo').style.width = `${side}px`
-    if (t.agentThread && (watching?.thread !== t.agentThread || watching.open !== open)) watch(t.agentThread, open)
+    if (t.agentThread && !document.hidden && (watching?.thread !== t.agentThread || watching.open !== open)) watch(t.agentThread, open)
     else if (!t.agentThread && watching) unwatch()
     drawRail(t)
     if (open) drawPanel(t)
@@ -94,6 +94,14 @@
     convo = null
     call('conversation.get', { id: tabId })
   }
+
+  // Each read starts several bb processes, so a frame out of sight stops them, keeps what it has, and reads again when it shows.
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) return render()
+    if (!watching) return
+    watching = null
+    call('conversation.get', { id: tabId, watch: false })
+  })
 
   function receive(snap) {
     if (!snap || snap.thread !== tab()?.agentThread) return

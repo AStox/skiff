@@ -103,6 +103,21 @@ test('an agent tab is an ordinary tab that loads parked, never takes focus, keep
   expect(await agentWindows(skiff)).toBe(0)
 })
 
+test('an agent tab behind the page in front does not load after a restart until it is shown', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { tabLayout: 'full' })
+  const agents = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/one', agent: 'omp' })
+  await skiff.rpc('tabs.activate', { id: agents.id })
+  const plain = await skiff.rpc('tabs.create', { url: skiff.origin + '/plain' })
+  await skiff.rpc('tabs.create', { url: skiff.origin + '/user' })
+  const lifecycle = async (tab) => (await skiff.state()).tabs.find((t) => t.id === tab.id).lifecycle
+  await skiff.restart()
+  // The background loader takes three tabs at a time, so it has been round once the plain one is loaded.
+  await expect.poll(() => lifecycle(plain)).toBe('live')
+  expect(await lifecycle(agents)).toBeUndefined()
+  await skiff.rpc('tabs.activate', { id: agents.id })
+  await expect.poll(() => lifecycle(agents)).toBe('live')
+})
+
 test('an agent tab starts as a hidden desk window with a badge and dot, picking its row puts it on the desk with its frame and no reload, hiding it parks it where the agent keeps working, and closing it archives it', async ({ skiff }) => {
   const user = (await skiff.rpc('tabs.create', { url: skiff.origin + '/user' })).id
   await skiff.page('/user')

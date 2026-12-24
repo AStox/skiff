@@ -80,7 +80,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     const live = statusOf(ext.path)
     return { id: ext.id, name: ext.name, version: ext.version, description: m.description || '', path: ext.path, icon: iconOf(ext.path, m), popup: action.default_popup || '', options: m.options_ui?.page || m.options_page || '', builtin: Boolean(b), state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b ? b.state : 'ready', error: live === 'failed' ? 'The background page keeps crashing' : b ? b.error : '' }
   }
-  const mainSession = () => [...sessions].find(([, partition]) => partition === 'persist:main')?.[0] || [...sessions.keys()][0]
+  // Every session has the same extensions, so the first one, loaded at start, answers for the list.
+  const mainSession = () => [...sessions.keys()][0]
   const partitionOf = (ses) => sessions.get(ses) || ''
   const find = (id) => { const ext = mainSession()?.extensions.getExtension(id); return ext && !isInternal(ext) ? ext : null }
   const byName = (name) => mainSession()?.extensions.getAllExtensions().find((x) => !isInternal(x) && x.name === name) || null

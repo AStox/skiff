@@ -2,6 +2,7 @@
 const fs = require('node:fs')
 const path = require('node:path')
 const { test, expect } = require('./fixtures')
+const { withStandaloneSkiff } = require('./standalone')
 
 test.use({ fixtureOptions: { bb: true } })
 
@@ -26,7 +27,7 @@ function fakeBb(skiff, { enrolled = false } = {}) {
     fs.mkdirSync(folder, { recursive: true })
     fs.writeFileSync(path.join(folder, 'bb'), `#!/bin/sh\n${script}\n`, { mode: 0o755 })
   }
-  const fake = `exec '${process.execPath}' '${path.join(__dirname, 'fake-bb.js')}' '${dir}' "$@"`
+  const fake = `echo "$2" >> '${path.join(dir, 'runs')}'; exec '${process.execPath}' '${path.join(__dirname, 'fake-bb.js')}' '${dir}' "$@"`
   const fail = (message) => `{ echo 'Error: ${message}' >&2; exit 1; }`
   stub(bin, enrolled ? fail('Cannot connect to BB server.') : fake)
   if (enrolled) {
@@ -39,6 +40,9 @@ function fakeBb(skiff, { enrolled = false } = {}) {
   fs.writeFileSync(path.join(skiff.home, '.profile'), `export PATH='${bin}':"$PATH"\n`)
   const read = () => JSON.parse(fs.readFileSync(file, 'utf8'))
   return {
+    path: path.join(bin, 'bb'),
+    // How many times bb was started, reads included.
+    runs: () => { try { return fs.readFileSync(path.join(dir, 'runs'), 'utf8').split('\n').length - 1 } catch { return 0 } },
     calls: () => read().calls,
     tells: () => read().calls.filter((c) => c.args[1] === 'tell'),
     change: (fn) => { const s = read(); fn(s); fs.writeFileSync(file, JSON.stringify(s)) }
@@ -303,4 +307,21 @@ test('a tab whose agent named no thread keeps the thick frame and rail, with not
   await expect(frame.locator('#rail-label')).toContainText('paused')
   await expect(frame.locator('#rail-take')).toHaveText('Give back')
   await expect(frame.locator('#rail-take')).toHaveClass(/held/)
+})
+
+test('a conversation is read while its tab is on screen, not at all once it is out of sight, and again when it is back', async ({ skiff }) => {
+  const bb = fakeBb(skiff)
+  // A debugger makes every page count as visible, so this one has none.
+  await withStandaloneSkiff(skiff, async (rpc) => {
+    const during = async (ms) => { const n = bb.runs(); await new Promise((resolve) => setTimeout(resolve, ms)); return bb.runs() - n }
+    const tab = await rpc('tabs.create', { url: `${skiff.origin}/agent-form`, agent: 'Claude', thread: THREAD })
+    await rpc('tabs.activate', { id: tab.id })
+    // Xvfb has no window manager, so another window can lie over the desk, and a desk wholly covered counts as out of sight.
+    await rpc('ui.raise')
+    await expect.poll(() => during(3000), { timeout: 20_000 }).toBeGreaterThan(0)
+    await rpc('desk.hide', { id: tab.id })
+    await expect.poll(() => during(4000), { timeout: 20_000 }).toBe(0)
+    await rpc('tabs.activate', { id: tab.id })
+    expect(await during(3000)).toBeGreaterThan(0)
+  }, { SKIFF_BB: `'${bb.path}'` })
 })

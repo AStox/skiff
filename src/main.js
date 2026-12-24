@@ -379,7 +379,7 @@ function destroyFrame(id) {
 }
 
 function shellView(preferences) {
-  const view = new WebContentsView({ webPreferences: { ...shellWebPreferences, transparent: true, ...preferences } })
+  const view = new WebContentsView({ webPreferences: { ...shellWebPreferences(), transparent: true, ...preferences } })
   view.setBackgroundColor('#00000000')
   guardShell(view.webContents)
   return view
@@ -391,7 +391,7 @@ function floatWindow() {
     show: false, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false, fullscreenable: false,
     skipTaskbar: true, hiddenInMissionControl: true, acceptFirstMouse: true, roundedCorners: false, backgroundColor: '#00000000',
     // A tool window on Windows: Chromium stops drawing a window it finds wholly under an ordinary one, and a float is as large as the desk.
-    ...(process.platform === 'darwin' ? { type: 'panel' } : process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: shellWebPreferences
+    ...(process.platform === 'darwin' ? { type: 'panel' } : process.platform === 'win32' ? { type: 'toolbar' } : {}), webPreferences: shellWebPreferences()
   })
   host.setAlwaysOnTop(true, process.platform === 'win32' ? 'pop-up-menu' : 'floating')
   if (process.platform === 'win32') {
@@ -540,7 +540,7 @@ function clickedPage(id, view) {
 
 // A tab that shows a page of Skiff's own, with the shell's bridge: a conversation, whose title and icon the core owns, or the question which space a link opens in.
 function createOwnView(tab) {
-  const view = new WebContentsView({ webPreferences: shellWebPreferences })
+  const view = new WebContentsView({ webPreferences: shellWebPreferences() })
   const wc = view.webContents
   guardShell(wc)
   wc.on('before-mouse-event', (_e, mouse) => {
@@ -1208,12 +1208,12 @@ function endSlide() {
   }
 }
 
-// Every space's windows load in the background a few at a time, so a first switch to a space never waits for a page.
+// Every space's windows load in the background a few at a time, so a first switch to a space never waits for a page. A restored agent tab waits until it is shown or driven.
 function prewarm() {
   clearTimeout(warmTimer)
   warmTimer = null
   if (!win || !deskMode) return
-  const cold = [...new Set(state.spaces.flatMap((space) => S.shownTabs(state, space.id)))].filter((t) => runtime.get(t.id)?.lifecycle !== 'sleeping' && (!views.has(t.id) || (frameSpec && !frames.has(t.id))))
+  const cold = [...new Set(state.spaces.flatMap((space) => S.shownTabs(state, space.id)))].filter((t) => runtime.get(t.id)?.lifecycle !== 'sleeping' && (views.has(t.id) ? frameSpec && !frames.has(t.id) : !t.agent))
   for (const t of cold.slice(0, 3)) {
     if (!views.has(t.id)) createView(t)
     if (frameSpec && !frames.has(t.id)) createFrame(t.id)
@@ -1242,7 +1242,8 @@ const shellContents = () => [win?.webContents, ...[...overlays.values()].map((o)
 // A press on a page, a frame or the desk, or another app taking over, is a click outside whatever floats open (the tab list); the Buoy card keeps its own rules.
 const pressOutside = () => { if (deskMode) for (const wc of shellContents()) sendEvent(wc, 'desk-press', null) }
 const ownContents = () => [...views.values()].filter((view) => ownViews.has(view)).map((view) => view.webContents)
-const shellWebPreferences = { preload: path.join(__dirname, 'preload.js'), get additionalArguments() { return [`--skiff-tools-url=${pathToFileURL(toolsDir + path.sep).href}`, `--skiff-icons-url=${pathToFileURL(faviconDir + path.sep).href}`, `--skiff-shell-url=${pathToFileURL(shellRoot() + path.sep).href}`] }, contextIsolation: true, sandbox: true, nodeIntegration: false }
+// A new object each time: BrowserWindow writes show: true into the one it gets, and a view made from that one counts as on screen, drawing at full rate, until it has been shown and hidden once.
+const shellWebPreferences = () => ({ preload: path.join(__dirname, 'preload.js'), additionalArguments: [`--skiff-tools-url=${pathToFileURL(toolsDir + path.sep).href}`, `--skiff-icons-url=${pathToFileURL(faviconDir + path.sep).href}`, `--skiff-shell-url=${pathToFileURL(shellRoot() + path.sep).href}`], contextIsolation: true, sandbox: true, nodeIntegration: false })
 
 function guardShell(wc) {
   wc.on('before-input-event', (event, input) => {
@@ -1667,8 +1668,8 @@ function createWindow(near = state.window, { quiet = false } = {}) {
   attached = null
   const winOpts = process.platform === 'win32' ? { autoHideMenuBar: true } : {}
   const w = win = new BrowserWindow(deskMode
-    ? { ...deskArea(near), ...winOpts, show: !quiet, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, roundedCorners: false, backgroundColor: '#00000000', webPreferences: shellWebPreferences }
-    : { ...state.window, ...winOpts, minWidth: 560, minHeight: 360, titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', webPreferences: shellWebPreferences })
+    ? { ...deskArea(near), ...winOpts, show: !quiet, frame: false, transparent: true, hasShadow: false, resizable: false, movable: false, roundedCorners: false, backgroundColor: '#00000000', webPreferences: shellWebPreferences() }
+    : { ...state.window, ...winOpts, minWidth: 560, minHeight: 360, titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default', webPreferences: shellWebPreferences() })
   if (deskMode && process.platform === 'win32') w.setMenuBarVisibility(false)
   ignoring = false
   guardShell(win.webContents)
@@ -2791,9 +2792,9 @@ async function pickElement(tab) {
   }
 }
 
-command('conversation.get', "The conversation of the bb thread an agent tab names (tabs.create {thread}), or null for a tab without one: {thread, title, status, running, activity, provider {name, reasoningLevels, serviceTiers, permissionModes, plan}, models, execution (the last turn's model, reasoningLevel, serviceTier and permissionMode), items [{kind: user, agent, tool or error; text, or label and detail}], interactions, queue, commands, error}. While a frame shows it Skiff keeps reading it from bb and sends it as the conversation event; open: true while it is shown open reads it more often", { id: string, open: boolean }, ['id'], async (p) => {
+command('conversation.get', "The conversation of the bb thread an agent tab names (tabs.create {thread}), or null for a tab without one: {thread, title, status, running, activity, provider {name, reasoningLevels, serviceTiers, permissionModes, plan}, models, execution (the last turn's model, reasoningLevel, serviceTier and permissionMode), items [{kind: user, agent, tool or error; text, or label and detail}], interactions, queue, commands, error}. While a frame shows it Skiff keeps reading it from bb and sends it as the conversation event; open: true while it is shown open reads it more often, watch: false stops the reading and answers null", { id: string, open: boolean, watch: boolean }, ['id'], async (p) => {
   const tab = S.getTab(state, p.id)
-  if (!tab.agentThread) {
+  if (!tab.agentThread || p.watch === false) {
     conversations.unwatch(tab.id)
     return null
   }
@@ -3444,7 +3445,7 @@ async function start() {
       return response === 1
     }
   })
-  getSession('persist:main')
+  getSession(state.spaces.find((space) => space.id === state.activeSpaceId)?.sessionPartition || 'persist:main')
   purgeIncognitoFiles()
   wipeIncognito()
   ai = createAi({ dir: path.join(dataDir, 'ai'), version: app.getVersion(), state: () => state, changed, favicon: F.storeIcon(faviconDir, 'https://skiff.invalid/agent.svg', Buffer.from(SPARKLE)), api: agentApi, revokeAccess: (selector) => access.revoke(selector), transcripts, pageText, pageGeneration: (id) => runtime.get(id)?.generation, push: pushAi, watching: looking, skills: createAgentSkill({ source: process.env.SKIFF_AGENT_SKILL_SOURCE || undefined }), machines: createMachines({ bb: process.env.SKIFF_BB || undefined }) })
