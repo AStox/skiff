@@ -55,7 +55,8 @@ jobs:
   build-mac:
     needs: bump
     if: needs.bump.outputs.tag
-    runs-on: macos-latest
+    # Not macos-latest: GitHub runs out of those machines far more often.
+    runs-on: macos-15
     steps: &mac-steps
       - uses: actions/checkout@v4
         with:
