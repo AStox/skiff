@@ -109,6 +109,8 @@ let deskId = null
 const parked = new Map()
 // Sign-in popups a page opened with window.open; plain windows in the page's session.
 const popupWindows = new Set()
+// The web contents of tabs a page opened (window.open, a link to a new tab), which Chromium made and loads itself.
+const openedPages = new WeakSet()
 // Set when the quit cleanup starts, whether by before-quit or an update install; Electron then destroys every page itself, which must not close their tabs.
 let quitting = false
 // Desk windows between their close and closed events; their pages may be destroyed with them, which must not close their tabs.
@@ -576,14 +578,18 @@ const certHandler = createCertHandler({ dialog, getWindow: () => win })
 const devicePicker = createDevicePicker({ dialog, getWindow: () => win })
 const jsPrompt = createJsPrompt({ BrowserWindow, ipcMain, fallbackWindow: () => win })
 
-function createView(tab) {
+const pagePreferences = { sandbox: true, contextIsolation: true, nodeIntegration: false }
+
+// opened: the web contents of a window a page opened, which this tab takes over with whatever Chromium loads in it.
+function createView(tab, opened) {
   if (tab.chat || tab.needsSpace) return createOwnView(tab)
   const { id } = tab
   const partition = tab.sessionPartition || 'persist:main'
   const ses = getSession(partition)
-  const view = new WebContentsView({ webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, partition, ...(tab.agent && { backgroundThrottling: false }) } })
+  const view = new WebContentsView(opened ? { webContents: opened } : { webPreferences: { ...pagePreferences, partition, ...(tab.agent && { backgroundThrottling: false }) } })
   if (tab.agent) adoptAgentView(view)
   const wc = view.webContents
+  if (opened) openedPages.add(wc)
   browserData?.applyZoom(wc, tab)
   views.set(id, view)
   pageFeatures?.attach(tab, view)
@@ -598,7 +604,10 @@ function createView(tab) {
   }
   const navigated = (fields) => {
     const history = { canGoBack: wc.navigationHistory.canGoBack(), canGoForward: wc.navigationHistory.canGoForward() }
-    update(/^https?:/.test(wc.getURL()) ? { url: wc.getURL(), ...fields } : {}, history)
+    const url = wc.getURL()
+    // A tab with a web address keeps it while it shows a blob: document, so a restart still has something to load.
+    const known = S.lasting(S.findTab(state, id)?.url || '')
+    update(/^https?:/.test(url) || (S.isPage(url) && !known) ? { url, ...fields } : {}, history)
     wc.send('skiff:swipe-page', { back: history.canGoBack, forward: history.canGoForward })
   }
   wc.on('page-title-updated', (_e, title) => update({ title: title.slice(0, 300) }))
@@ -690,6 +699,8 @@ function createView(tab) {
       failTimer = null
       if (wc.isDestroyed() || views.get(id) !== view) return
       if (lastMainNav && lastMainNav !== validatedURL) return
+      // A blank window takes the address that failed, so Reload tries it again.
+      if (!S.lasting(current.url)) update({ url: validatedURL })
       wc.loadURL(errorPageUrl(errorPageFile, { url: validatedURL, code, description })).catch(() => {})
     }
     if (failTimer) { clearTimeout(failTimer); failTimer = null }
@@ -778,28 +789,30 @@ function createView(tab) {
     Menu.buildFromTemplate(menu).popup({ window: win })
   })
   wc.on('will-navigate', (e) => {
-    if (/^(?:https?|chrome-extension|view-source:https?):/.test(e.url)) return
+    if (S.isPage(e.url) || /^(?:chrome-extension|view-source:https?):/.test(e.url)) return
     e.preventDefault()
     // bb in a Skiff tab opens an app link by navigating to it.
     if (tabLink(e.url)) return void openExternalUrls([e.url]).catch(console.error)
     openExternalApp(e.url, { partition, pageUrl: wc.getURL() }).catch(console.error)
   })
+  // The page keeps a handle on the window it opens and the new page its opener, whatever address it is given or gets later. A sign-in popup (window.open with a size) is a window of its own; any other is a tab.
   const openWindow = ({ url, disposition }) => {
-    // A sign-in popup (window.open with features) is a real child window, so the page keeps its handle and opener; any other new window is a tab.
-    if (disposition === 'new-window' && (/^https?:/i.test(url) || url === 'about:blank')) {
-      return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } }
-    }
     const opener = S.findTab(state, id)
-    if (opener?.agent && /^https?:/i.test(url)) {
-      S.createTab(state, { url, spaceId: opener.spaceId, agent: opener.agent }, Date.now())
-      changed()
-    } else if (opener && /^https?:/i.test(url)) {
-      const created = S.createTab(state, { url, spaceId: opener.spaceId, parentId: opener.id, activate: false }, Date.now())
-      created.sessionPartition = opener.sessionPartition || 'persist:main'
-      if (disposition !== 'background-tab' && S.activeTab(state) === opener) S.activateTab(state, { id: created.id }, Date.now())
-      changed()
-    } else if (url && !/^https?:/i.test(url)) {
-      openExternalApp(url, { partition, pageUrl: wc.getURL() }).catch(console.error)
+    if (!S.isPage(url)) openExternalApp(url, { partition, pageUrl: wc.getURL() }).catch(console.error)
+    else if (disposition === 'new-window') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: pagePreferences } }
+    else if (opener) {
+      return { action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: pagePreferences }, createWindow: ({ webContents }) => {
+        const { spaceId, agent, agentThread } = opener
+        // Only an agent can have opened it from a page that is locked for the user.
+        const driven = controlMode(opener) === 'lock'
+        const created = S.createTab(state, { url, opened: true, spaceId, ...(driven ? { agent, thread: agentThread } : { parentId: id, activate: false }) }, Date.now())
+        created.sessionPartition = partition
+        createView(created, webContents)
+        if (driven) tabNotes.set(id, [tabNotes.get(id), `This page opened a new tab for you: ${created.id}.`].filter(Boolean).join(' '))
+        else if (disposition !== 'background-tab' && S.activeTab(state) === opener) S.activateTab(state, { id: created.id }, Date.now())
+        changed()
+        return webContents
+      } }
     }
     return { action: 'deny' }
   }
@@ -817,7 +830,7 @@ function createView(tab) {
     changed()
   })
   // The first page of a session waits for its extensions (the built-in blocker has to be filtering), and the incognito space's for its wipe.
-  Promise.all([extensions.ready(ses), partition === S.INCOGNITO_PARTITION && incognitoWipe]).then(() => { if (!wc.isDestroyed()) wc.loadURL(tab.url).catch(() => {}) })
+  if (!opened) Promise.all([extensions.ready(ses), partition === S.INCOGNITO_PARTITION && incognitoWipe]).then(() => { if (!wc.isDestroyed()) wc.loadURL(tab.url).catch(() => {}) })
   return view
 }
 
@@ -2068,16 +2081,24 @@ def('tabs.duplicate', '{id?}', 'Open a copy of a tab in the same space and profi
   changed()
   return created
 })
-def('tabs.savePage', '{id?}', 'Save a web page to disk as HTML', async (p) => {
-  const tab = S.getTab(state, p.id)
+def('tabs.savePage', '{id?, agent?}', "Save a tab's page to disk: the document itself when it shows a PDF, else the page as HTML. It asks where; with agent (a tab that agent holds) the file goes to the download folder at once. Returns {saved, path}", async (p, context) => {
+  const tab = p.agent === undefined ? S.getTab(state, p.id) : agentGuard(p, context)
   const wc = views.get(tab.id)?.webContents
-  if (!wc || wc.isDestroyed() || !/^https?:\/\//i.test(wc.getURL())) throw S.err('bad_params', 'This tab has no web page to save')
-  const base = (wc.getTitle() || tab.title || 'page').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'page'
-  const opts = { title: 'Save Page As', defaultPath: path.join(app.getPath('downloads'), `${base}.html`), filters: [{ name: 'Webpage, Complete', extensions: ['html', 'htm'] }] }
-  const { canceled, filePath } = await (win && !win.isDestroyed() ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
-  if (canceled || !filePath) return { saved: false }
-  await wc.savePage(filePath, 'HTMLComplete')
-  return { saved: true, path: filePath }
+  if (!wc || wc.isDestroyed() || !S.isPage(wc.getURL())) throw S.err('bad_params', 'This tab has no web page to save')
+  const pdf = await pageFeatures.pdf(tab)
+  // A blob: has no name but its id, so its PDF goes by its title.
+  const title = pdf && !/^blob:/i.test(wc.getURL()) ? pdf.fileName : wc.getTitle() || tab.title
+  const name = `${title.replace(/\.pdf$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 80) || 'page'}${pdf ? '.pdf' : '.html'}`
+  let file
+  if (p.agent === undefined) {
+    const opts = { title: 'Save Page As', defaultPath: path.join(app.getPath('downloads'), name), filters: [pdf ? { name: 'PDF', extensions: ['pdf'] } : { name: 'Webpage, Complete', extensions: ['html', 'htm'] }] }
+    const { canceled, filePath } = await (win && !win.isDestroyed() ? dialog.showSaveDialog(win, opts) : dialog.showSaveDialog(opts))
+    if (canceled || !filePath) return { saved: false }
+    file = filePath
+  } else file = browserData.downloadPath(name)
+  if (pdf) await fs.promises.writeFile(file, pdf.data)
+  else await wc.savePage(file, 'HTMLComplete')
+  return { saved: true, path: file }
 })
 def('tabs.viewSource', '{id?}', 'Open the HTML source of a web tab in a new tab', (p) => {
   const tab = S.getTab(state, p.id)
@@ -3288,6 +3309,14 @@ function getSession(partition) {
   extensions.attach(ses, partition)
   ses.registerPreloadScript({ type: 'frame', filePath: path.join(__dirname, 'preload-page.js') })
   browserData.attachSession(ses, partition)
+  // A tab a page opened only to fetch a file has nothing to show, so it goes again, as in Chrome. The download carries on without it.
+  ses.on('will-download', async (_e, _item, wc) => {
+    const url = openedPages.has(wc) && wc.getURL()
+    if (url !== '' && url !== 'about:blank') return
+    const id = tabOfContents(wc.id)
+    if (url && !await wc.executeJavaScript('!document.body?.hasChildNodes()').catch(() => false)) return
+    setImmediate(() => { if (S.findTab(state, id) && closeTabNow({ id }).archived) mutate(S.removeArchived)({ id }) })
+  })
   devicePicker.attachSession(ses, partition)
   return ses
 }

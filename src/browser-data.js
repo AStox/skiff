@@ -182,6 +182,13 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     for (let n = 1; fs.existsSync(destination) || data.downloads.some((r) => liveDownloads.has(r.id) && r.path === destination); n++) destination = path.join(directory, `${base} (${n})${ext}`)
     return destination
   }
+  // Where a file of this name goes in the download folder, never onto one already there.
+  function downloadPath(filename) {
+    const directory = settings().downloadDirectory || getDownloadDirectory()
+    if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
+    fs.mkdirSync(directory, { recursive: true })
+    return uniquePath(directory, filename)
+  }
   function notifyDownload(immediate = true) {
     if (stopped) return
     if (immediate) {
@@ -321,9 +328,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
           item.setSaveDialogOptions({ title: source.private ? 'Save private download — saved files remain after closing private browsing' : 'Save download', ...(directory && { defaultPath: path.join(directory, row.filename) }) })
         }
       } else {
-        if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
-        fs.mkdirSync(directory, { recursive: true })
-        const destination = uniquePath(directory, row.filename)
+        const destination = downloadPath(row.filename)
         item.setSavePath(destination)
         row.path = destination
         row.filename = path.basename(destination)
@@ -775,7 +780,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     data.permissions = data.permissions.filter((r) => r.lifetime === 'remember' && !privatePartition(r.partition))
     data.zoom = data.zoom.filter((r) => !privatePartition(r.partition))
   }
-  return { register, recordVisit, attachSession, permissionState, applyZoom, rememberZoom, forgetPartition, snapshot, stop }
+  return { register, recordVisit, attachSession, permissionState, applyZoom, rememberZoom, forgetPartition, downloadPath, snapshot, stop }
 }
 
 module.exports = { createBrowserData }

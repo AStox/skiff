@@ -62,6 +62,26 @@ test('close then restore returns the tab to its space and activates it', () => {
   assert.equal(s.archive.length, 0)
 })
 
+test('a page no address leads back to is never archived, swept, saved or moved to another session', () => {
+  const s = S.load()
+  const work = S.createSpace(s, { name: 'Work' })
+  work.sessionPartition = 'persist:work'
+  const home = s.spaces[0].id
+  const kept = S.createTab(s, { url: 'kept.example', spaceId: home }, at(1, 20))
+  const [blank, made] = ['about:blank', 'blob:https://bank.example/1b2c'].map((url) => S.createTab(s, { url, opened: true, spaceId: home }, at(1, 20)))
+  assert.deepEqual([blank.url, made.url], ['about:blank', 'blob:https://bank.example/1b2c'])
+  assert.throws(() => S.createTab(s, { url: 'about:blank' }, 0), { code: 'bad_params' })
+  assert.deepEqual(ids(S.persistable(s).tabs), [kept.id])
+
+  S.activateTab(s, { id: kept.id }, at(1, 21))
+  for (const tab of [blank, made]) Object.assign(tab, { lastActiveAt: at(1, 20), status: 'active' })
+  assert.deepEqual(sweep(s, at(3, 9)), [])
+  S.moveTab(s, { id: made.id, spaceId: work.id }, at(3, 9))
+  assert.deepEqual([made.spaceId, made.sessionPartition], [work.id, 'persist:main'])
+  assert.deepEqual(S.closeTab(s, { id: blank.id }, at(3, 9)), { closed: blank.id })
+  assert.deepEqual([ids(s.tabs).sort(), s.archive], [[kept.id, made.id].sort(), []])
+})
+
 test('restore falls back to the active space when the original space is gone', () => {
   const s = S.load()
   const home = s.activeSpaceId

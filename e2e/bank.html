@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<title>Bank documents</title>
+<link rel="icon" href="data:,">
+<h1>Documents</h1>
+<button id="web">Web statement</button>
+<button id="made">Made statement</button>
+<button id="letter">Letter</button>
+<button id="export">Export</button>
+<form method="post" target="_blank" action="/pdf/posted"><button id="posted">Posted statement</button></form>
+<script>
+  // As banks do: the window opens with the click, and its address comes from a request that takes a moment.
+  const later = (address) => async () => {
+    window.opened = window.open('')
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    opened.location = await address()
+  }
+  const on = (id, run) => { document.getElementById(id).onclick = run }
+  on('web', later(() => '/pdf/once'))
+  on('made', later(async () => {
+    const url = URL.createObjectURL(await (await fetch('/pdf/made')).blob())
+    setTimeout(() => { URL.revokeObjectURL(url); document.title = 'Bank let go' }, 700)
+    return url
+  }))
+  on('export', later(() => '/download'))
+  on('letter', () => {
+    window.opened = window.open('')
+    opened.document.write('<title>Letter</title><h1>Dear Ada</h1><button onclick="document.title = \'Signed\'">Sign</button>')
+    opened.document.close()
+  })
+</script>
+</html>

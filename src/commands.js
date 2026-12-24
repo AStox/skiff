@@ -244,7 +244,7 @@ const schemas = {
   'tabs.print': shape({ id }),
   'tabs.mute': shape({ id, muted: boolean }),
   'tabs.duplicate': shape({ id }),
-  'tabs.savePage': shape({ id }),
+  'tabs.savePage': shape({ id, agent: { type: 'string', minLength: 1, maxLength: 40 } }),
   'tabs.viewSource': shape({ id }),
   'tabs.copyUrl': shape({ id }),
   'tabs.move': shape({ id, index: { type: 'integer', minimum: 0 }, spaceId: id }, ['id']),

@@ -17,6 +17,31 @@ const webURL = (value) => {
   if (typeof value !== 'string' || value.length > URL_LIMIT) return ''
   try { const url = new URL(value); return /^https?:$/.test(url.protocol) ? url.href : '' } catch { return '' }
 }
+// Chromium's PDF viewer is an extension page in a frame of the tab. This reads the document out of it as its own Save does, under Chromium's names for things, so an Electron upgrade can break it (e2e/page-windows.spec.js would fail).
+const PDF_VIEWER = 'chrome-extension://mhjfbmdgcfjbbpaeojofohoefgiehjai/'
+const PDF_JS = `(async () => {
+  const viewer = () => document.querySelector('pdf-viewer')
+  const settled = () => ['success', 'failed'].includes(viewer()?.loadState_) || viewer()?.showPasswordDialog_
+  for (let n = 0; n < 500 && !settled(); n++) await new Promise((resolve) => setTimeout(resolve, 50))
+  if (viewer()?.loadState_ !== 'success') return null
+  const plugin = viewer().pluginController_
+  // What was typed into a form field counts once the field is left, which entering presentation mode does; the answer to the next message comes after that.
+  plugin.setPresentationMode(true)
+  plugin.setPresentationMode(false)
+  const { fileName } = await plugin.getSuggestedFileName('ORIGINAL')
+  const kind = viewer().hasCommittedEdits_() ? 'EDITED' : 'ORIGINAL'
+  const blocks = []
+  let at = 0
+  let size = 0
+  // The first request must ask for 0 bytes; its answer has the size and a first block.
+  do {
+    const { dataToSave, totalFileSize } = await plugin.getSaveDataBlock(kind, at, Math.min(size - at, 16e6))
+    size = totalFileSize
+    at += dataToSave.byteLength
+    blocks.push(dataToSave)
+  } while (at < size)
+  return { fileName, blocks }
+})()`
 const PAGE_JS = `(() => ({ title: document.title.slice(0, 1000), url: location.href.slice(0, ${URL_LIMIT}), selection: String(getSelection() || '').slice(0, ${TEXT_LIMIT}), text: document.body ? document.body.innerText.slice(0, ${TEXT_LIMIT}) : '' }))()`
 let readerSource
 
@@ -205,7 +230,7 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
         if (settled || started) return
         if (!liveRecord(rec)) return operation.finish(error('page_closed', 'The page was closed'))
         if (rec.wc.isLoading() || rec.firstNavigation) return
-        if (!webURL(rec.wc.getURL())) return operation.finish(error('bad_params', 'This operation requires an HTTP or HTTPS page'))
+        if (!S.isPage(rec.wc.getURL())) return operation.finish(error('bad_params', 'This operation requires a web page'))
         started = true
         operation.initial = false
         Promise.resolve().then(() => {
@@ -225,7 +250,19 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
 
   async function read(tab, options) {
     const raw = await perform(tab, options, (rec) => rec.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: PAGE_JS }]))
-    return { title: text(raw?.title, 1000), url: webURL(raw?.url), selection: text(raw?.selection, TEXT_LIMIT), text: text(raw?.text, TEXT_LIMIT) }
+    return { title: text(raw?.title, 1000), url: S.isPage(raw?.url) ? text(raw.url, URL_LIMIT) : '', selection: text(raw?.selection, TEXT_LIMIT), text: text(raw?.text, TEXT_LIMIT) }
+  }
+
+  // The document of a tab that shows a PDF as {fileName, data}, else null. It is what the viewer holds, filled in fields included, not a second request: the address may answer only once, have been a posted form, or be a blob: its page has let go of.
+  function pdf(tab) {
+    return perform(tab, { timeout: MAX_TIMEOUT }, async (rec) => {
+      if (await rec.wc.executeJavaScriptInIsolatedWorld(WORLD, [{ code: 'document.contentType' }]) !== 'application/pdf') return null
+      let viewer
+      for (let n = 0; n < 100 && liveRecord(rec) && !(viewer = rec.wc.mainFrame.frames.find((frame) => frame.url.startsWith(PDF_VIEWER))); n++) await new Promise((resolve) => setTimeout(resolve, 50))
+      const found = await viewer?.executeJavaScript(PDF_JS)
+      if (!found) throw error('not_readable', 'The PDF on this page did not load, or asks for its password first')
+      return { fileName: found.fileName, data: Buffer.concat(found.blocks.map((block) => Buffer.from(block))) }
+    })
   }
 
   function capture(tab, options) {
@@ -423,7 +460,7 @@ function createPageFeatures({ state, views, runtime, changed = () => {}, emit = 
     for (const dispose of registrations.splice(0)) dispose()
     generations.clear()
   }
-  return { attach, read, capture, register, beforeDestroy, stop, report, protect, sweep }
+  return { attach, read, pdf, capture, register, beforeDestroy, stop, report, protect, sweep }
 }
 
 module.exports = { createPageFeatures }

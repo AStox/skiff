@@ -172,6 +172,10 @@ function getTab(s, id) {
   return tab
 }
 
+// What a tab can show that is a page: a web address, a document a page made itself (blob:), or a blank window its opener fills in later.
+const isPage = (url) => /^(?:https?:|blob:|about:blank)/i.test(url)
+// The last two live only in that window: nothing can load them again, so such a tab is never archived, saved or moved to another session.
+const lasting = (url) => !/^(?:blob|about):/i.test(url)
 const isViewSource = (u) => u.protocol === 'view-source:' && /^view-source:https?:\/\//i.test(u.href)
 function webUrl(url) {
   if (!URL.canParse(url)) throw bad(`Not a URL: ${url}`)
@@ -368,11 +372,14 @@ function dropTab(s, tab) {
   s.tabs.splice(s.tabs.indexOf(tab), 1)
 }
 
+// Returns whether the archive has it.
 function archiveTab(s, tab, now) {
   dropTab(s, tab)
+  if (!lasting(tab.url)) return false
   s.archive.unshift({ id: tab.id, spaceId: tab.spaceId, url: tab.url, title: tab.title, favicon: tab.favicon, sessionPartition: tab.sessionPartition, ...(tab.profileId && { profileId: tab.profileId }), arcSourceId: tab.arcSourceId, arcSourceKind: tab.arcSourceKind, chat: tab.chat, ...(tab.needsSpace && { needsSpace: true }), archivedAt: now })
   // ponytail: flat cap of 500, oldest entries dropped; page or cap per space if the archive becomes a real history
   s.archive.length = Math.min(s.archive.length, 500)
+  return true
 }
 
 function color(value) {
@@ -892,10 +899,10 @@ function openIncognito(s) {
   return space
 }
 
-// The live tab objects that are saved: not a link peek or a tab of the incognito space.
+// The live tab objects that are saved: not a link peek, a tab of the incognito space or a page no address leads back to.
 function storedTabs(s) {
   const gone = new Set(s.spaces.filter((x) => x.incognito).map((x) => x.id))
-  return s.tabs.filter((t) => !gone.has(t.spaceId) && !t.userPeek)
+  return s.tabs.filter((t) => !gone.has(t.spaceId) && !t.userPeek && lasting(t.url))
 }
 
 function persistable(s) {
@@ -944,8 +951,9 @@ function activateTab(s, p, now) {
 // chat {id, agent, title, favicon} makes a conversation tab; only the agent core passes it.
 // agent makes a tab the agent may drive: an ordinary tab of the space, never activated (on the desk it starts hidden).
 // needsSpace makes a link from another app wait until the user picks its space (moveTab): nothing of it loads, and its spaceId only stands in, so it never selects that space.
+// opened marks a window a page opened itself, whose address may also be about:blank or blob:; only the window core passes it.
 function createTab(s, p, now, chat) {
-  const url = chat ? `skiff://chat/${chat.id}` : navUrl(s, p.url)
+  const url = chat ? `skiff://chat/${chat.id}` : p.opened ? p.url : navUrl(s, p.url)
   const agent = p.agent === undefined ? '' : agentName(p.agent)
   const spaceId = p.spaceId === undefined ? (agent ? normalSpace(s).id : s.activeSpaceId) : getSpace(s, p.spaceId).id
   const parent = agent ? null : s.tabs.find((t) => t.id === p.parentId)
@@ -979,10 +987,7 @@ function closeTab(s, p, now) {
     dropTab(s, tab)
     return { closed: tab.id }
   }
-  if (!tab.favorite && !tab.pinned) {
-    archiveTab(s, tab, now)
-    return { archived: tab.id }
-  }
+  if (!tab.favorite && !tab.pinned) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
   cleanupSplit(s, tab.id)
   if (tab.desk) tab.desk.hidden = true
   if (s.activeTabBySpace[tab.spaceId] === tab.id) delete s.activeTabBySpace[tab.spaceId]
@@ -1009,7 +1014,7 @@ function navigateTab(s, p, now) {
 // A tab takes the session of the space it lands in, so a Dev tab moved to Work has Work's sign-ins.
 function joinSession(s, tab, space) {
   const partition = space.sessionPartition || 'persist:main'
-  if ((tab.sessionPartition || 'persist:main') === partition) return false
+  if ((tab.sessionPartition || 'persist:main') === partition || !lasting(tab.url)) return false
   tab.sessionPartition = partition
   if (space.profileId) tab.profileId = space.profileId
   else delete tab.profileId
@@ -1806,7 +1811,7 @@ function clearArchive(s) {
 
 // Each day at autoArchiveHour o'clock, local time, the ordinary tabs go to the archive: every active, unread or done tab not shown
 // (or driven by its agent) since the latest such hour, so a Skiff that was closed or asleep then catches up at the next sweep.
-// Progress tabs, favorites, pinned tabs and the tabs on show stay. A negative hour turns it off.
+// Progress tabs, favorites, pinned tabs, the tabs on show and pages the archive could not bring back stay. A negative hour turns it off.
 // loading lists the ids of pages still loading; a progress page that is not one of them (never loaded) is unread.
 function sweep(s, p, now) {
   const hour = s.settings.autoArchiveHour
@@ -1818,7 +1823,7 @@ function sweep(s, p, now) {
   for (const tab of settled) mark(tab, 'unread')
   const activeOnOtherDesktop = new Set(Object.values(s.activeTabByDesktop || {}))
   const idle = (t) => !t.userPeek && t.agentState !== 'working' && !s.splitBySpace[t.spaceId]?.ids.includes(t.id) && s.activeTabId !== t.id && !activeOnOtherDesktop.has(t.id)
-  const old = hour >= 0 ? s.tabs.filter((t) => idle(t) && ['active', 'unread', 'done'].includes(bucketOf(t)) && !isIncognito(s, t.spaceId) && Math.max(t.lastActiveAt, t.agentAt || 0) < since) : []
+  const old = hour >= 0 ? s.tabs.filter((t) => idle(t) && lasting(t.url) && ['active', 'unread', 'done'].includes(bucketOf(t)) && !isIncognito(s, t.spaceId) && Math.max(t.lastActiveAt, t.agentAt || 0) < since) : []
   for (const tab of old) archiveTab(s, tab, now)
   return { archived: old.map((t) => t.id), settled: settled.map((t) => t.id) }
 }
@@ -1973,7 +1978,7 @@ function setSettings(s, p) {
 const hiddenDesk = (s, tab) => (s.deskSize ? { ...defaultDesk(s, tab), z: 0, hidden: true } : undefined)
 
 module.exports = {
-  INCOGNITO_PARTITION, CODES, err, isObject, load, resolveInput, webUrl, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
+  INCOGNITO_PARTITION, CODES, err, isObject, load, resolveInput, webUrl, isPage, lasting, findTab, activeTab, getTab, visibleTabs, isIncognito, persistable, storedTabs, deskTabs, shownTabs, onDesktop, desktopNumber, setDesktops,
   background, hiddenDesk,
   createSpace, updateSpace, moveSpace, removeSpace, activateSpace, cycleSpace, openIncognito,
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,

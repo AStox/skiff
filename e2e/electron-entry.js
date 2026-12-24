@@ -77,7 +77,7 @@ app.on('session-created', (created) => {
   created.webRequest.onBeforeRequest((details, callback) => {
     const url = new URL(details.url)
     // Only /passkey is let through on localhost: the Arc import spec relies on every other localhost request being blocked.
-    const allowed = ['file:', 'data:', 'devtools:', 'about:', 'chrome:'].includes(url.protocol) ||
+    const allowed = ['file:', 'data:', 'blob:', 'devtools:', 'about:', 'chrome:', 'chrome-extension:'].includes(url.protocol) ||
       (url.protocol === 'http:' && url.port === process.env.SKIFF_VISUAL_PORT && (['127.0.0.1', 'listed.test'].includes(url.hostname) || (url.hostname === 'localhost' && url.pathname === '/passkey')))
     if (!allowed) audit.blockedRequests.push(details.url)
     callback({ cancel: !allowed })

@@ -59,7 +59,9 @@ Opening a tab and navigating (with `agent`) wait for the page to load and answer
 
 A ref stays valid for as long as its element is on the page, also after later actions and when the element has scrolled out of the outline. There is no need to take another snapshot, or to read the page again after an action, unless the answer leaves you unsure. A ref whose element is gone fails as stale; refs of a page you left (a new page in the tab) start again from `e1`. After typing into an autocomplete or search-as-you-type field, look at the answer: the suggestions appear in it, with refs.
 
-You can drive only tabs you opened or were handed; any other tab fails with `forbidden`.
+You can drive only tabs you opened or were handed; any other tab fails with `forbidden`. A tab the page opens from yours is yours too: it opens in the background, and the answer to your click has a `notice` with its id. One that was opened only to download a file closes by itself; `skiff downloads.list` has the file.
+
+To keep a PDF a tab shows, call `skiff tabs.savePage '{"id":"<id>","agent":"<you>"}'`. It saves the document to the user's download folder and answers with its `path`; on any other page it saves the page as HTML.
 
 To attach a file, use `tabs.upload` with the ref of the file input or of the button that opens the page's chooser (a hidden input is not in the outline, its button is) and absolute paths on the machine Skiff runs on. Never click through a native file dialog or load an extension for it: no native dialog opens, and several files need an input with `multiple`.
 

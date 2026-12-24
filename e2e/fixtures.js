@@ -59,13 +59,19 @@ const test = base.extend({
         return
       }
       const route = request.url.split('?')[0]
-      if (['/pointer-fixture', '/drag-region-fixture', '/scroll-fixture', '/agent-form', '/agent-frames', '/agent-frame-same', '/agent-frame-cross', '/agent-frame-leaf', '/agent-upload', '/tone-fixture', '/fullscreen-fixture'].includes(route)) {
+      if (['/pointer-fixture', '/drag-region-fixture', '/scroll-fixture', '/agent-form', '/agent-frames', '/agent-frame-same', '/agent-frame-cross', '/agent-frame-leaf', '/agent-upload', '/tone-fixture', '/fullscreen-fixture', '/bank'].includes(route)) {
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         return response.end(fs.readFileSync(path.join(__dirname, route.slice(1) + '.html')))
       }
       // The form, after its first byte comes late: an agent that opens it must wait for it, not answer with a blank tab.
       if (route === '/agent-slow') {
         return setTimeout(() => { response.setHeader('Content-Type', 'text/html; charset=utf-8'); response.end(fs.readFileSync(path.join(__dirname, 'agent-form.html'))) }, 1200)
+      }
+      // A statement: /pdf/once answers its first request only and /pdf/posted only a posted form, as banks' addresses do.
+      if (route.startsWith('/pdf/')) {
+        const refused = route === '/pdf/posted' ? request.method !== 'POST' : route === '/pdf/once' && requests.filter((url) => url === request.url).length > 1
+        response.writeHead(refused ? 410 : 200, { 'Content-Type': refused ? 'text/plain' : 'application/pdf', 'Cache-Control': 'no-store', ...(route === '/pdf/once' && { 'Content-Disposition': 'inline; filename="December.pdf"' }) })
+        return response.end(refused ? 'Gone' : fs.readFileSync(path.join(__dirname, route === '/pdf/form' ? 'form.pdf' : 'statement.pdf')))
       }
       if (route === '/download') {
         response.setHeader('Content-Type', 'text/plain')
