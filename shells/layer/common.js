@@ -279,7 +279,8 @@ function defaultRect(state, tab) {
   return { x: Math.round((W - w) / 2) + 28 * n, y: Math.round((H - h) / 2) + 28 * n, width: w, height: h }
 }
 const rectOf = (state, tab) => (tab.desk ? { x: tab.desk.x, y: tab.desk.y, width: tab.desk.width, height: tab.desk.height } : defaultRect(state, tab))
-const activeTabOf = (state) => state.tabs.find((t) => t.id === (state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]))
+const activeTabIdOf = (state) => (state.activeTabId !== undefined ? state.activeTabId : state.activeTabBySpace?.[state.activeSpaceId])
+const activeTabOf = (state) => state.tabs.find((t) => t.id === activeTabIdOf(state))
 // Visibility is per-tab, independent of which space was last picked for creating new tabs; the core's isShown says the same.
 const isShown = (state, tab) => (tab.desk ? !tab.desk.hidden : (activeTabOf(state)?.id === tab.id || (isPlain(tab) && !tab.agent)))
 const isPrivateSpace = (state, spaceId) => Boolean(state.spaces.find((s) => s.id === spaceId)?.incognito)
@@ -290,10 +291,12 @@ const desktopOf = (state, tab) => (state.desktops?.list.length > 1 ? state.deskt
 // Back to front, as the core stacks them: unplaced windows, placed ones by z, then the active tab; only the foreground set while there is one.
 // Every ordinary space shares the desk; while incognito is active it is the desk's only space.
 function deskWindows(state) {
-  const active = activeTabOf(state)
+  const activeId = activeTabIdOf(state)
   const only = state.deskOnly
   const priv = isPrivateSpace(state, state.activeSpaceId)
-  const shown = state.tabs.filter((t) => t !== active && !t.userPeek && isPrivateSpace(state, t.spaceId) === priv && onDesktop(state, t) && isShown(state, t) && (!only || only.includes(t.id)))
+  const tabs = state.tabs.filter((t) => !t.userPeek && isPrivateSpace(state, t.spaceId) === priv && onDesktop(state, t) && isShown(state, t) && (!only || only.includes(t.id)))
+  const active = tabs.find((t) => t.id === activeId)
+  const shown = tabs.filter((t) => t !== active)
   const list = [...shown.filter((t) => !t.desk), ...shown.filter((t) => t.desk).sort((a, b) => a.desk.z - b.desk.z || a.lastActiveAt - b.lastActiveAt)]
   if (active) list.push(active)
   return list.map((tab) => ({ tab, active: tab === active, rect: rectOf(state, tab) }))

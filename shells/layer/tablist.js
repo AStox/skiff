@@ -52,7 +52,7 @@ function renderFolder(folder, active) {
 function render() {
   if (!state) return
   paintSpace(state)
-  const active = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
+  const active = activeTabIdOf(state)
   if (listFolder) {
     const folder = state.folders?.find((f) => f.id === listFolder)
     if (!folder) return close()
@@ -145,9 +145,9 @@ skiff.on('tablist-open', (data) => {
 })
 skiff.on('buoy-moved', fit)
 skiff.on('state', (next) => {
-  const was = state && (state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId])
+  const was = state && activeTabIdOf(state)
   state = next
-  const now = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
+  const now = activeTabIdOf(state)
   // Another window brought forward, by a click on it or a favorite, is a click outside the list.
   if (was && was !== now) close()
   render()

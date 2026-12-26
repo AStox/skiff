@@ -219,7 +219,7 @@ const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?
 const dockKeys = new WeakMap()
 function renderDock(box, spaces, extra) {
   const row = box.parentElement
-  const active = state.activeTabId ?? state.activeTabBySpace?.[state.activeSpaceId]
+  const active = activeTabIdOf(state)
   const vertical = buoyVertical(state)
   const segmented = !buoyPerSpace(state) && buoySpaces(state).length > 1
   const limit = pillLimit(row.parentElement.dataset.key)

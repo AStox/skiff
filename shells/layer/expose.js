@@ -494,7 +494,7 @@ skiff.on('state', (next) => {
   state = next
   if (!shown?.space || closing) return
   if (next.desktops?.current !== shown.desktop) return closeExpose()
-  const id = next.activeTabId ?? next.activeTabBySpace?.[next.activeSpaceId]
+  const id = activeTabIdOf(next)
   const priv = isPrivateSpace(next, next.activeSpaceId)
   if (id !== shown.active || priv !== shown.private) closeExpose(shown.cards.find((c) => c.tab.id === id))
 })

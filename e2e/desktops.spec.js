@@ -179,3 +179,23 @@ test('a desktop that no longer exists loses its window, and a desktop that comes
   await switchTo(skiff, 3)
   await expect.poll(async () => (await deskWindows(skiff)).map((w) => w.desktop)).toEqual([1, 3])
 })
+
+test('an empty desktop in an arranged layout draws no space border and marks no tab active', async ({ skiff }) => {
+  await skiff.rpc('settings.set', { tabLayout: 'nest' })
+  const one = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })).id
+  await expect.poll(() => pages(skiff)).toEqual(['/one'])
+  const basePages = () => skiff.app.context().pages().filter((p) => p.url().endsWith('/index.html') && !p.isClosed())
+  const desk1 = basePages()[0]
+  await expect(desk1.locator('html')).toHaveClass(/\bedged\b/)
+  const buoy = await shellPage(skiff, '/buoy.html')
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${one}"]`)).toHaveClass(/\bcurrent\b/)
+
+  await switchTo(skiff, 1)
+  await expect.poll(() => basePages().length).toBe(2)
+  const desk2 = basePages().find((p) => p !== desk1)
+  const state = await skiff.state()
+  expect(state.activeTabId).toBeNull()
+  expect(state.activeTabBySpace[state.activeSpaceId]).toBe(one)
+  await expect(desk2.locator('html')).not.toHaveClass(/\bedged\b/)
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${one}"]`)).not.toHaveClass(/\bcurrent\b/)
+})
