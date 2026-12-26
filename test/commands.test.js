@@ -336,3 +336,14 @@ test('component scalar schema declarations reject malformed constraints', () => 
     { type: 'string', pattern: '[' }, { type: 'string', maxLength: -1 }
   ]) assert.throws(() => settings.schemaForEntry({ ...entry, ...invalid }), { code: 'bad_params' })
 })
+
+test('ui.menu accepts submenu items and rejects empty submenus', () => {
+  validateSchema(schemaFor('ui.menu'), {
+    items: [
+      { id: 'reload', label: 'Reload' },
+      { type: 'separator' },
+      { label: 'Move to Space', submenu: [{ id: 'space:s1', label: 'Work' }] }
+    ]
+  })
+  assert.throws(() => validateSchema(schemaFor('ui.menu'), { items: [{ label: 'Empty', submenu: [] }] }), { code: 'bad_params' })
+})

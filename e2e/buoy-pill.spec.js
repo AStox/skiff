@@ -43,16 +43,18 @@ test('a favorite is grey until its page is open and in colour after; an ordinary
   expect((await skiff.state()).activeSpaceId).toBe(space)
 })
 
-// The menu is native, so the spec plays the person: the next ui.menu records its labels and picks one.
-const pickFromMenu = (skiff, label) => skiff.app.evaluate(({ Menu }, label) => {
+// The menu is native, so the spec plays the person: the next ui.menu records its labels and picks one (optionally inside a submenu).
+const pickFromMenu = (skiff, label, sublabel = null) => skiff.app.evaluate(({ Menu }, { label, sublabel }) => {
   const popup = Menu.prototype.popup
   Menu.prototype.popup = function (options) {
     Menu.prototype.popup = popup
     global.__menuLabels = this.items.filter((item) => item.type !== 'separator').map((item) => item.label)
-    this.items.find((item) => item.label === label).click()
+    const entry = this.items.find((item) => item.label === label)
+    const target = sublabel ? entry.submenu.items.find((item) => item.label === sublabel) : entry
+    target.click()
     options.callback()
   }
-}, label)
+}, { label, sublabel })
 
 test('a right click on a favorite opens its menu; Remove from Favorites keeps an open one as a tab and archives a closed one', async ({ skiff }) => {
   const open = await createTab(skiff, '/one?open')
@@ -67,25 +69,58 @@ test('a right click on a favorite opens its menu; Remove from Favorites keeps an
   await pickFromMenu(skiff, 'Remove from Favorites')
   await icon(buoy, open).click({ button: 'right' })
   await expect.poll(async () => (await tabOf(skiff, open)).favorite).toBe(false)
-  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Close', 'Remove from Favorites'])
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual([
+    'Reload', 'Mute Tab', 'Copy Link', 'Rename Tab', 'Remove from Favorites', 'Save Page…', 'Print…', 'View Page Source', 'Unload Tab', 'Close Tab'
+  ])
   await expect(icon(buoy, open)).not.toHaveClass(/buoy-fav/)
 
   await pickFromMenu(skiff, 'Remove from Favorites')
   await icon(buoy, shut).click({ button: 'right' })
   await expect.poll(() => tabOf(skiff, shut)).toBeUndefined()
-  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Remove from Favorites'])
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual([
+    'Reload', 'Mute Tab', 'Copy Link', 'Rename Tab', 'Remove from Favorites', 'Save Page…', 'Print…', 'View Page Source', 'Unload Tab'
+  ])
   expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/two?shut'))).toBe(true)
 })
 
-test('a right click on a plain tab opens Copy Link and Close; Close archives it and drops its icon', async ({ skiff }) => {
+test('a right click on a plain tab exposes the tab actions: Close, Unload, Rename, Mute, Move to Folder and Move to Space', async ({ skiff }) => {
+  const work = (await skiff.rpc('spaces.create', { name: 'Work' })).id
+  const folder = await skiff.rpc('folders.create', { name: 'Docs' })
   const id = await createTab(skiff, '/one?plain')
   const buoy = await skiff.bar()
-  await pickFromMenu(skiff, 'Close')
+
+  await pickFromMenu(skiff, 'Mute Tab')
   await icon(buoy, id).click({ button: 'right' })
-  await expect.poll(() => tabOf(skiff, id)).toBeUndefined()
-  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual(['Copy Link', 'Close'])
-  expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/one?plain'))).toBe(true)
-  await expect(icon(buoy, id)).toHaveCount(0)
+  await expect.poll(async () => (await tabOf(skiff, id)).muted).toBe(true)
+  expect(await skiff.app.evaluate(() => global.__menuLabels)).toEqual([
+    'Reload', 'Mute Tab', 'Copy Link', 'Rename Tab', 'Add to Favorites', 'Move to Folder', 'Move to Space', 'Save Page…', 'Print…', 'View Page Source', 'Unload Tab', 'Close Tab'
+  ])
+
+  await pickFromMenu(skiff, 'Rename Tab')
+  await icon(buoy, id).click({ button: 'right' })
+  await expect(buoy.locator('#rename-tab')).toBeVisible()
+  await buoy.locator('#rename-tab-input').fill('Custom Label')
+  await buoy.locator('#rename-tab-save').click()
+  await expect.poll(async () => (await tabOf(skiff, id)).title).toBe('Custom Label')
+
+  await pickFromMenu(skiff, 'Move to Folder', 'Docs')
+  await icon(buoy, id).click({ button: 'right' })
+  await expect.poll(async () => (await tabOf(skiff, id)).folderId).toBe(folder.id)
+
+  await pickFromMenu(skiff, 'Move to Space', 'Work')
+  await icon(buoy, id).click({ button: 'right' })
+  await expect.poll(async () => (await tabOf(skiff, id)).spaceId).toBe(work)
+
+  const other = await createTab(skiff, '/two?unload')
+  await pickFromMenu(skiff, 'Unload Tab')
+  await icon(buoy, other).click({ button: 'right' })
+  await expect.poll(async () => (await tabOf(skiff, other)).lifecycle).toBe('sleeping')
+
+  await pickFromMenu(skiff, 'Close Tab')
+  await icon(buoy, other).click({ button: 'right' })
+  await expect.poll(() => tabOf(skiff, other)).toBeUndefined()
+  expect((await skiff.state()).archive.some((entry) => entry.url.endsWith('/two?unload'))).toBe(true)
+  await expect(icon(buoy, other)).toHaveCount(0)
 })
 
 test('an agent tab\'s icon is marked while its layer shows: working (pulsing), idle or taken over (steady), or asked for; done looks ordinary', async ({ skiff }) => {

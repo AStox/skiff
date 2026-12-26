@@ -678,7 +678,13 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #downloads-clear:hover { color: var(--ink); }
 
 #arc-import { width: min(560px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 16px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); user-select: text; white-space: normal; }
-#arc-import::backdrop { background: #0000004d; }
+#arc-import::backdrop, #rename-tab::backdrop { background: #0000004d; }
+#rename-tab { width: min(360px, calc(100vw - 24px)); margin: auto; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); color: var(--ink); box-shadow: var(--shadow); user-select: text; white-space: normal; }
+#rename-tab-form { display: flex; flex-direction: column; gap: 10px; }
+#rename-tab-title { margin: 0; font-size: 14px; font-weight: 600; }
+#rename-tab-input { width: 100%; height: 32px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--canvas); color: var(--ink); font: inherit; }
+#rename-tab-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.rename-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 2px; }
 #arc-form { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; max-height: calc(100dvh - 26px); min-width: 0; }
 .import-header { padding: 22px 24px 14px; border-bottom: 1px solid var(--line); }
 .import-header h2 { margin-bottom: 6px; font: 400 30px/1.15 var(--display); font-variation-settings: var(--fv-display); font-feature-settings: var(--ff-ui); }

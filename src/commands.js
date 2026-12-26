@@ -234,6 +234,8 @@ const schemas = {
   'tabs.create': shape({ url: string, spaceId: id, parentId: id, activate: boolean, agent: { type: 'string', minLength: 1, maxLength: 40 }, thread: { type: 'string', pattern: '^thr_[A-Za-z0-9_-]{1,64}$' }, intent: boolean }, ['url']),
   'tabs.reroute': shape({ id }, ['id']),
   'tabs.close': shape({ id }),
+  'tabs.unload': shape({ id }),
+  'tabs.rename': shape({ id, title: string }, ['title']),
   'tabs.activate': shape({ id }, ['id']),
   'tabs.read': shape({ id }),
   'tabs.navigate': shape({ id, url: string, agent: { type: 'string', minLength: 1, maxLength: 40 }, look: boolean }, ['url']),
@@ -291,7 +293,11 @@ const schemas = {
   'ui.setFrame': shape({ id, hit: array(rectSchema) }, ['id', 'hit']),
   'ui.showOverlay': shape({ file: id, bounds: rectSchema, name: id, focus: boolean, float: boolean, hit: array(rectSchema), under: id }, ['file']),
   'ui.setWindowButtons': shape({ visible: boolean }, ['visible']),
-  'ui.menu': shape({ items: array({ anyOf: [shape({ type: { const: 'separator' } }, ['type']), shape({ id, label: id, enabled: boolean }, ['id', 'label'])] }, { minItems: 1, maxItems: 40 }) }, ['items']),
+  'ui.menu': shape({ items: array({ anyOf: [
+    shape({ type: { const: 'separator' } }, ['type']),
+    shape({ id, label: id, enabled: boolean }, ['id', 'label']),
+    shape({ label: id, enabled: boolean, submenu: array({ anyOf: [shape({ type: { const: 'separator' } }, ['type']), shape({ id, label: id, enabled: boolean }, ['id', 'label'])] }, { minItems: 1, maxItems: 40 }) }, ['label', 'submenu'])
+  ] }, { minItems: 1, maxItems: 40 }) }, ['items']),
   'ui.hideOverlay': shape({ name: id }),
   'extensions.list': shape(),
   'extensions.add': shape({ path: id }, ['path']),

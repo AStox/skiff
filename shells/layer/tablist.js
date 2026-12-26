@@ -22,7 +22,11 @@ const close = () => {
 
 function row(tab, current, dim = true) {
   const children = state.tabs.some((t) => t.parentId === tab.id)
-  const item = h('li', { class: `row${current ? ' current' : ''}${!dim || isShown(state, tab) ? '' : ' hidden-win'}`, 'data-tab-id': tab.id },
+  const item = h('li', {
+    class: `row${current ? ' current' : ''}${!dim || isShown(state, tab) ? '' : ' hidden-win'}`,
+    'data-tab-id': tab.id,
+    oncontextmenu: (event) => tabContextMenu(event, tab, state, { onRename: (t) => { close(); skiff.call('ui.emit', { name: 'rename-tab', data: { id: t.id }, focus: false }).catch(() => {}) } })
+  },
     h('button', { class: 'row-main', type: 'button', title: tab.url, 'aria-current': current ? 'true' : null, onclick: () => pick(tab) },
       favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), speaker(tab), agentBadge(tab), agentDot(tab)),
     children && h('button', { id: `trail-toggle-${tab.id}`, class: 'skiff-trail', type: 'button', 'aria-expanded': String(!tab.trailCollapsed), 'aria-label': `${tab.trailCollapsed ? 'Expand' : 'Collapse'} trail for ${tab.title || tab.url}`, onclick: () => skiff.call('tabs.setTrailCollapsed', { id: tab.id, collapsed: !tab.trailCollapsed }).catch((error) => rows.prepend(h('li', { role: 'alert', class: 'empty' }, error.message))) }))

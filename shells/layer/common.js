@@ -674,3 +674,60 @@ function renderBackground(space, painted) {
   root.style.setProperty('--canvas', solid)
   for (const property of ['--ink', '--soft', '--ring', '--danger']) root.style.setProperty(property, ink ? '#ffffff' : '#000000')
 }
+
+async function tabContextMenu(event, tab, state, { onRename, onError } = {}) {
+  event.preventDefault()
+  if (!state || !tab) return
+  const open = isOpen(tab)
+  const space = state.spaces.find((s) => s.id === tab.spaceId)
+  const incognito = Boolean(space?.incognito)
+  const isWeb = /^https?:\/\//i.test(tab.url || '')
+  const canOrganize = !incognito && !tab.userPeek && !tab.needsSpace
+  const folders = canOrganize ? (state.folders || []).filter((f) => f.spaceId === tab.spaceId) : []
+  const otherSpaces = !incognito ? state.spaces.filter((s) => !s.incognito && s.id !== tab.spaceId) : []
+  const folderSubmenu = [
+    ...folders.map((f) => ({ id: `folder:${f.id}`, label: folderPath(state, f), enabled: f.id !== tab.folderId })),
+    ...(tab.folderId ? [...(folders.length ? [{ type: 'separator' }] : []), { id: 'folder:none', label: 'Remove from Folder' }] : [])
+  ]
+  const organize = [
+    ...(canOrganize ? [{ id: 'favorite', label: tab.favorite ? 'Remove from Favorites' : 'Add to Favorites' }] : []),
+    ...(folderSubmenu.length ? [{ label: 'Move to Folder', submenu: folderSubmenu }] : []),
+    ...(otherSpaces.length ? [{ label: 'Move to Space', submenu: otherSpaces.map((s) => ({ id: `space:${s.id}`, label: s.name })) }] : [])
+  ]
+  const items = [
+    { id: 'reload', label: 'Reload', enabled: !tab.chat && !tab.needsSpace },
+    { id: 'mute', label: tab.muted ? 'Unmute Tab' : 'Mute Tab', enabled: open && !tab.chat && !tab.needsSpace },
+    { id: 'copy', label: 'Copy Link', enabled: !tab.chat },
+    { id: 'rename', label: 'Rename Tab' },
+    ...(organize.length ? [{ type: 'separator' }, ...organize] : []),
+    { type: 'separator' },
+    { id: 'save', label: 'Save Page…', enabled: open && isWeb },
+    { id: 'print', label: 'Print…', enabled: open && isWeb },
+    { id: 'source', label: 'View Page Source', enabled: isWeb },
+    { type: 'separator' },
+    { id: 'unload', label: 'Unload Tab', enabled: open && !tab.userPeek && !tab.needsSpace },
+    ...(!tab.favorite || open ? [{ id: 'close', label: 'Close Tab' }] : [])
+  ]
+  const pick = await skiff.call('ui.menu', { items }).catch(() => null)
+  if (!pick) return
+  const run = (method, params) => skiff.call(method, params).catch((error) => {
+    if (onError) onError(`${error.message || 'That action could not finish.'} Try again.`)
+  })
+  if (pick === 'reload') return run(open ? 'tabs.reload' : 'tabs.recover', { id: tab.id })
+  if (pick === 'mute') return run('tabs.mute', { id: tab.id })
+  if (pick === 'copy') return run('tabs.copyUrl', { id: tab.id })
+  if (pick === 'rename') return onRename?.(tab)
+  if (pick === 'favorite') {
+    await run('tabs.setFavorite', { id: tab.id, favorite: !tab.favorite })
+    if (tab.favorite && !open) return run('tabs.close', { id: tab.id })
+    return
+  }
+  if (pick === 'folder:none') return run('tabs.setPinned', { id: tab.id, pinned: false })
+  if (pick.startsWith('folder:')) return run('tabs.setPinned', { id: tab.id, pinned: true, folderId: pick.slice(7) })
+  if (pick.startsWith('space:')) return run('tabs.move', { id: tab.id, spaceId: pick.slice(6) })
+  if (pick === 'save') return run('tabs.savePage', { id: tab.id })
+  if (pick === 'print') return run('tabs.print', { id: tab.id })
+  if (pick === 'source') return run('tabs.viewSource', { id: tab.id })
+  if (pick === 'unload') return run('tabs.unload', { id: tab.id })
+  if (pick === 'close') return run('tabs.close', { id: tab.id })
+}

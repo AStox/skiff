@@ -260,7 +260,7 @@ function renderDock(box, spaces, extra) {
     return h('button', {
       class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
-      oncontextmenu: (event) => (group === 0 ? favoriteMenu : tabMenu)(event, tab)
+      oncontextmenu: (event) => tabMenu(event, tab)
     }, favicon(tab), dockMark(rider || tab))
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
@@ -443,15 +443,16 @@ function syncAvoid() {
   avoided = key
   skiff.call('ui.setDesk', { avoid }).catch(() => {})
 }
+let renamingTab = null
 function sync(rects = buoyRects(state, places)) {
   const { width, height } = deskSize(state)
   syncAvoid()
-  // The import dialog is modal over the whole desk.
-  const hit = open ? [importer ? { x: 0, y: 0, width, height } : cardRect()] : rects.map(({ x, y, width, height }) => ({ x, y, width, height }))
+  // The import and rename dialogs are modal over the whole desk.
+  const hit = (importer || renamingTab) ? [{ x: 0, y: 0, width, height }] : open ? [cardRect()] : rects.map(({ x, y, width, height }) => ({ x, y, width, height }))
   const key = JSON.stringify([width, height, hit])
   if (key !== shownAt) {
     shownAt = key
-    skiff.call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, width, height }, hit, float: true, focus: false }).catch(() => {})
+    skiff.call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, width, height }, hit, float: true, focus: Boolean(renamingTab) }).catch(() => {})
   }
   const moved = JSON.stringify(rects)
   if (moved === movedAt) return
@@ -639,7 +640,7 @@ async function grab() {
   try {
     const { front } = await skiff.call('ui.inFront')
     if (!front) await skiff.call('ui.raise')
-    if (open) await skiff.call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, ...deskSize(state) }, hit: [importer ? { x: 0, y: 0, ...deskSize(state) } : cardRect()], float: true, focus: true })
+    if (open) await skiff.call('ui.showOverlay', { name: 'buoy', file: 'buoy.html', bounds: { x: 0, y: 0, ...deskSize(state) }, hit: [(importer || renamingTab) ? { x: 0, y: 0, ...deskSize(state) } : cardRect()], float: true, focus: true })
   } catch {}
 }
 
@@ -901,7 +902,7 @@ skiff.on('expose', (data) => {
 })
 // Anywhere else a press or the keyboard going elsewhere closes it; the keyboard coming back within a moment is not leaving.
 document.addEventListener('pointerdown', (e) => {
-  if (open && !extPanel && !e.target.closest('#buoy')) closeCard()
+  if (open && !extPanel && !renamingTab && !e.target.closest('#buoy')) closeCard()
 })
 addEventListener('focus', () => { focusedAt = performance.now() })
 addEventListener('blur', () => {

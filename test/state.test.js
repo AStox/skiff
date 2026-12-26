@@ -2009,3 +2009,31 @@ test('moving a tab across the incognito boundary is still refused after sessions
   assert.throws(() => S.moveTab(s, { id: hidden.id, spaceId: home.id }, 3), { code: 'bad_params' })
   assert.equal(tab.sessionPartition, home.sessionPartition)
 })
+
+test('unloadTab hides a plain tab and picks the next shown tab without archiving it', () => {
+  const s = S.load()
+  s.deskSize = { width: 1200, height: 800 }
+  const first = S.createTab(s, { url: 'https://a.example/' }, 1)
+  const second = S.createTab(s, { url: 'https://b.example/' }, 2)
+  assert.equal(s.activeTabId, second.id)
+  assert.deepEqual(S.unloadTab(s, { id: second.id }), { unloaded: second.id })
+  assert.equal(second.desk.hidden, true)
+  assert.equal(s.activeTabId, first.id)
+  assert.ok(S.findTab(s, second.id))
+  assert.equal(s.archive.length, 0)
+})
+
+test('renameTab sets a persistent customTitle that survives navigation and clears on empty string', () => {
+  const s = S.load()
+  const tab = S.createTab(s, { url: 'https://a.example/' }, 1)
+  S.renameTab(s, { id: tab.id, title: '  My Docs  ' }, 2)
+  assert.equal(tab.customTitle, 'My Docs')
+  assert.equal(tab.title, 'My Docs')
+  S.navigateTab(s, { id: tab.id, url: 'https://a.example/page' }, 3)
+  assert.equal(tab.title, 'My Docs')
+  const reloaded = S.load(S.persistable(s))
+  assert.equal(reloaded.tabs[0].customTitle, 'My Docs')
+  S.renameTab(s, { id: tab.id, title: '   ' }, 4)
+  assert.equal(tab.customTitle, undefined)
+  assert.equal(tab.title, 'https://a.example/page')
+})

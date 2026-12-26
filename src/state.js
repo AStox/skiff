@@ -278,6 +278,8 @@ function load(raw = {}) {
     const agent = typeof tab.agent === 'string' ? tab.agent.trim().slice(0, 40) : ''
     if (agent && !tab.chat && /^https?:/.test(tab.url)) Object.assign(tab, { agent, agentState: 'idle', agentControl: control, agentAt: 0 })
     else { delete tab.agent; delete tab.agentHanded }
+    if (typeof tab.customTitle === 'string' && tab.customTitle.trim()) tab.customTitle = tab.customTitle.trim().slice(0, 300)
+    else delete tab.customTitle
     if (!tab.agent || !THREAD.test(tab.agentThread)) delete tab.agentThread
     // The conversation is open unless folded (agentPanel false).
     if (!tab.agentThread || tab.agentPanel !== false) delete tab.agentPanel
@@ -980,14 +982,9 @@ const userTab = (s, id) => {
   return tab
 }
 
-function closeTab(s, p, now) {
+function unloadTab(s, p) {
   const tab = getTab(s, p.id)
-  if (tab.userPeek) return dismissPeek(s, { id: tab.id })
-  if (isIncognito(s, tab.spaceId)) {
-    dropTab(s, tab)
-    return { closed: tab.id }
-  }
-  if (!tab.favorite && !tab.pinned) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
+  if (tab.userPeek) throw bad('Unpromoted peeks cannot be unloaded')
   cleanupSplit(s, tab.id)
   if (tab.desk) tab.desk.hidden = true
   if (s.activeTabBySpace[tab.spaceId] === tab.id) delete s.activeTabBySpace[tab.spaceId]
@@ -1003,12 +1000,32 @@ function closeTab(s, p, now) {
   return { unloaded: tab.id }
 }
 
+function closeTab(s, p, now) {
+  const tab = getTab(s, p.id)
+  if (tab.userPeek) return dismissPeek(s, { id: tab.id })
+  if (isIncognito(s, tab.spaceId)) {
+    dropTab(s, tab)
+    return { closed: tab.id }
+  }
+  if (!tab.favorite && !tab.pinned) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
+  return unloadTab(s, p)
+}
+
+function renameTab(s, p, now) {
+  const tab = getTab(s, p.id)
+  const title = typeof p.title === 'string' ? p.title.trim().slice(0, 300) : ''
+  if (title) { tab.customTitle = title; tab.title = title }
+  else { delete tab.customTitle; tab.title = tab.url }
+  tab.lastActiveAt = now
+  return tab
+}
+
 function navigateTab(s, p, now) {
   const tab = getTab(s, p.id)
   const url = navUrl(s, p.url)
   delete tab.chat
   delete tab.intent
-  return Object.assign(tab, { url, title: url, favicon: origin(url) === origin(tab.url) ? tab.favicon : '', lastActiveAt: now })
+  return Object.assign(tab, { url, title: tab.customTitle || url, favicon: origin(url) === origin(tab.url) ? tab.favicon : '', lastActiveAt: now })
 }
 
 // A tab takes the session of the space it lands in, so a Dev tab moved to Work has Work's sign-ins.
@@ -1984,7 +2001,7 @@ module.exports = {
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
-  createTab, closeTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
+  createTab, closeTab, unloadTab, renameTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
   placeDesk, tileDesk, deskLayouts, arrange, arrangedArea, cullPlaced, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
   agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep, setAgentPanel, agentInsets
 }

@@ -610,7 +610,7 @@ function createView(tab, opened) {
     update(/^https?:/.test(url) || (S.isPage(url) && !known) ? { url, ...fields } : {}, history)
     wc.send('skiff:swipe-page', { back: history.canGoBack, forward: history.canGoForward })
   }
-  wc.on('page-title-updated', (_e, title) => update({ title: title.slice(0, 300) }))
+  wc.on('page-title-updated', (_e, title) => { if (!S.findTab(state, id)?.customTitle) update({ title: title.slice(0, 300) }) })
   let origin = F.originOf(tab.url)
   wc.on('page-favicon-updated', async (_e, urls) => {
     const url = urls.find((u) => /^https?:/.test(u))
@@ -2043,6 +2043,23 @@ function closeTabNow(p) {
   return result
 }
 def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and pinned tabs are unloaded and kept; incognito tabs are dropped, and the last one closes incognito. An archived agent tab restores as a plain tab', closeTabNow)
+def('tabs.unload', '{id?}', 'Unload a tab to free memory while keeping it in its space', (p) => {
+  const result = S.unloadTab(state, p)
+  if (views.has(result.unloaded)) destroyView(result.unloaded)
+  runtime.set(result.unloaded, { lifecycle: 'sleeping', loading: false })
+  changed()
+  return result
+})
+def('tabs.rename', '{id?, title}', 'Give a tab a custom title, or clear it with an empty string', (p) => {
+  const tab = S.renameTab(state, p, Date.now())
+  if (!tab.customTitle) {
+    const wc = views.get(tab.id)?.webContents
+    const live = wc && !wc.isDestroyed() ? wc.getTitle() : ''
+    if (live) tab.title = live.slice(0, 300)
+  }
+  changed()
+  return tab
+})
 def('tabs.activate', '{id}', 'Show a tab, switching to its space; a tab on another macOS desktop moves to the current one; a finished agent tab counts as seen once shown', mutate(S.activateTab))
 def('tabs.read', '{id?}', "A tab's page as {title, url, selection, text}", (p, context) => {
   const tab = S.getTab(state, p.id)
@@ -2349,13 +2366,17 @@ def('ui.setWindowButtons', '{visible}', 'Shell only: show or hide the macOS wind
   setWindowButtons(p.visible)
   return null
 })
-def('ui.menu', '{items}', "Shell only: show a native menu at the pointer, over the caller's window; items are {id, label, enabled?} or {type: 'separator'}; answers the picked id, or null when it closes without a pick", (p) => new Promise((resolve) => {
+def('ui.menu', '{items}', "Shell only: show a native menu at the pointer, over the caller's window; items are {id, label, enabled?}, {label, enabled?, submenu}, or {type: 'separator'}; answers the picked id, or null when it closes without a pick", (p) => new Promise((resolve) => {
   const caller = shellCaller.getStore()
   const window = (caller && !caller.isDestroyed() && BrowserWindow.fromWebContents(caller)) || win
   if (!window || window.isDestroyed()) throw S.err('not_found', 'No window is open')
-  const template = p.items.map((item) => (item.type === 'separator' ? { type: 'separator' } : { label: item.label, enabled: item.enabled !== false, click: () => resolve(item.id) }))
+  const build = (item) => (item.type === 'separator'
+    ? { type: 'separator' }
+    : item.submenu
+      ? { label: item.label, enabled: item.enabled !== false, submenu: item.submenu.map(build) }
+      : { label: item.label, enabled: item.enabled !== false, click: () => resolve(item.id) })
   // Some platforms report the close before the click.
-  Menu.buildFromTemplate(template).popup({ window, callback: () => setTimeout(() => resolve(null)) })
+  Menu.buildFromTemplate(p.items.map(build)).popup({ window, callback: () => setTimeout(() => resolve(null)) })
 }))
 def('ui.hideOverlay', '{name?}', "Remove an overlay page, 'main' by default, closing a float overlay's window; hiding 'main', or one that has keyboard focus, returns focus to the page or the shell", (p) => {
   if (p.name !== undefined && (typeof p.name !== 'string' || !p.name)) throw S.err('bad_params', 'name must be a non-empty string')

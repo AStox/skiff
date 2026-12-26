@@ -6,6 +6,7 @@ const relative = new Intl.RelativeTimeFormat(undefined, { style: 'narrow' })
 const ui = { archive: false, downloads: false, settings: false, page: 'space', expanded: '', folder: '', renaming: false, filter: 'all', downloadFilter: 'all', downloadItems: [], downloadRequest: 0, downloadSpaceId: '', imported: '', filling: false, quick: [], quickKey: '', quickRequest: 0, extensions: [], extensionsRev: 0, agents: [], agentForm: null, agentError: '', warmed: '' }
 const drawn = {}
 const importDialog = $('arc-import')
+const renameDialog = $('rename-tab')
 let importer = null
 
 function showError(message) {
@@ -120,7 +121,7 @@ const rowEnd = (tab) => [speaker(tab), agentEnd(tab)]
 
 // A row of another space: a click goes there, and it can be closed. Moves belong to the open space's rows, so it has no drag, keys or eye.
 function otherRow(tab, depth) {
-  const row = h('li', { class: `row${tab.loading ? ' loading' : ''}`, 'data-tab-id': tab.id, 'data-static': true },
+  const row = h('li', { class: `row${tab.loading ? ' loading' : ''}`, 'data-tab-id': tab.id, 'data-static': true, oncontextmenu: (event) => tabMenu(event, tab) },
     h('button', { class: 'row-main', title: `${tab.url}${archiveNote(tab)}`, onclick: () => show(tab) },
       favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), rowEnd(tab)),
     closeButton(tab))
@@ -135,7 +136,8 @@ function tabRow(tab, current, depth) {
     'data-tab-id': tab.id, 'data-section': tab.bucket, 'data-folder': tab.pinned ? tab.folder || '' : null,
     'data-depth': depth, 'data-parent': tab.parentId || '', 'aria-level': depth == null ? null : depth + 1, draggable: 'true',
     ondragstart: (event) => startDrag(event, 'tab', tab.id),
-    onkeydown: (event) => moveTabWithKeyboard(event, tab)
+    onkeydown: (event) => moveTabWithKeyboard(event, tab),
+    oncontextmenu: (event) => tabMenu(event, tab)
   },
     h('button', { class: 'row-main', title: `${tab.url}\n${MOVE_HINT}${archiveNote(tab)}`, 'aria-keyshortcuts': MOVE_KEYS, 'aria-current': current ? 'true' : null, onclick: () => show(tab) },
       !tab.pinned && statusMark(tab.bucket), favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), h('span', { class: 'sr-only' }, `, ${CHIPS.find(([key]) => key === tab.bucket)?.[1].toLowerCase() || tab.bucket}`), rowEnd(tab)),
@@ -227,25 +229,26 @@ function favoriteTile(tab, current) {
     class: `tile${current ? ' current' : ''}${tab.loading ? ' loading' : ''}`, 'data-tab-id': tab.id, draggable: 'true',
     ondragstart: (event) => startDrag(event, 'tab', tab.id),
     onkeydown: (event) => moveTabWithKeyboard(event, tab),
-    oncontextmenu: (event) => favoriteMenu(event, tab)
+    oncontextmenu: (event) => tabMenu(event, tab)
   }, h('button', { class: 'tile-main', title: `${tab.title || tab.url}\n${MOVE_HINT}`, 'aria-label': tab.title || tab.url, 'aria-keyshortcuts': MOVE_KEYS, 'aria-current': current ? 'true' : null, onclick: () => show(tab) }, favicon(tab, icon('globe')), speaker(tab), agentDot(tab)))
 }
 
-// A native menu, since the Buoy's window takes clicks only on the pill. Removing a closed favorite archives it; an open one stays as a plain tab.
-async function favoriteMenu(event, tab) {
-  event.preventDefault()
-  const open = isOpen(tab)
-  const pick = await skiff.call('ui.menu', { items: [
-    { id: 'copy', label: 'Copy Link' },
-    ...(open ? [{ id: 'close', label: 'Close' }] : []),
-    { type: 'separator' },
-    { id: 'remove', label: 'Remove from Favorites' }
-  ] }).catch(() => null)
-  if (pick === 'copy') call('tabs.copyUrl', { id: tab.id })
-  if (pick === 'close') call('tabs.close', { id: tab.id })
-  if (pick !== 'remove') return
-  await call('tabs.setFavorite', { id: tab.id, favorite: false })
-  if (!open) call('tabs.close', { id: tab.id })
+function openRenameTab(tab) {
+  if (!tab) return
+  renamingTab = tab.id
+  const input = $('rename-tab-input')
+  input.value = tab.customTitle || tab.title || ''
+  if (!renameDialog.open) renameDialog.showModal()
+  sync()
+  input.focus()
+  input.select()
+}
+
+function closeRenameTab() {
+  if (!renamingTab && !renameDialog.open) return
+  renamingTab = null
+  if (renameDialog.open) renameDialog.close()
+  sync()
 }
 
 async function folderMenu(event, folder) {
@@ -261,12 +264,7 @@ function folderTile(folder) {
       icon('folder'), h('span', { class: 'fname' }, folder.name)))
 }
 
-async function tabMenu(event, tab) {
-  event.preventDefault()
-  const pick = await skiff.call('ui.menu', { items: [{ id: 'copy', label: 'Copy Link' }, { id: 'close', label: 'Close' }] }).catch(() => null)
-  if (pick === 'copy') call('tabs.copyUrl', { id: tab.id })
-  if (pick === 'close') call('tabs.close', { id: tab.id })
-}
+const tabMenu = (event, tab) => tabContextMenu(event, tab, state, { onRename: openRenameTab, onError: showError })
 
 function archiveRows() {
   if (!state.archive.length) return h('li', { class: 'hint archive-empty' }, h('strong', {}, 'Nothing archived yet'), h('p', {}, 'Closed and auto-archived tabs appear here. Favorites and pinned tabs stay put.'))
@@ -1925,6 +1923,25 @@ $('arc-back').addEventListener('click', () => {
 importDialog.addEventListener('cancel', (event) => {
   event.preventDefault()
   closeImport()
+})
+$('rename-tab-form').addEventListener('submit', (event) => {
+  event.preventDefault()
+  const id = renamingTab
+  const title = $('rename-tab-input').value
+  closeRenameTab()
+  if (id) call('tabs.rename', { id, title })
+})
+$('rename-tab-cancel').addEventListener('click', closeRenameTab)
+renameDialog.addEventListener('cancel', (event) => {
+  event.preventDefault()
+  closeRenameTab()
+})
+renameDialog.addEventListener('click', (event) => {
+  if (event.target === renameDialog) closeRenameTab()
+})
+skiff.on('rename-tab', (data) => {
+  const tab = state?.tabs.find((t) => t.id === data?.id)
+  if (tab) openRenameTab(tab)
 })
 skiff.on('extensions-changed', refreshExtensions)
 refreshExtensions()

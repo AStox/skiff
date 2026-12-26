@@ -139,6 +139,17 @@
 </div>
 <div id="buoy-tip" aria-hidden="true"><span></span></div>
 
+<dialog id="rename-tab" aria-labelledby="rename-tab-title">
+  <form id="rename-tab-form">
+    <h2 id="rename-tab-title">Rename tab</h2>
+    <input id="rename-tab-input" type="text" maxlength="300" placeholder="Leave blank to use page title" aria-label="Tab name">
+    <div class="rename-actions">
+      <button id="rename-tab-cancel" type="button" class="text-btn">Cancel</button>
+      <button id="rename-tab-save" type="submit" class="text-btn import-primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
 <script src="common.js"></script>
 <script src="buoy.js"></script>
 <script src="palette.js"></script>
