@@ -183,3 +183,35 @@ test('the closed card moves nothing, whatever its last list showed', async ({ sk
   await card.keyboard.press('Escape')
   await expect.poll(moving).toEqual([])
 })
+
+test('the Buoy only highlights the active tab while Skiff is in front', async ({ skiff }) => {
+  const tab = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })).id
+  const buoy = await shellPage(skiff, '/buoy.html')
+  const icon = buoy.locator(`.buoy-tab[data-tab-id="${tab}"]`)
+  await expect(icon).toHaveClass(/\bcurrent\b/)
+  await expect(icon).toHaveAttribute('aria-current', 'true')
+
+  await skiff.app.evaluate(({ BrowserWindow }) => {
+    global.__away = new BrowserWindow({ x: 1200, y: 600, width: 200, height: 200 })
+    global.__away.focus()
+  })
+  try {
+    await expect.poll(async () => (await skiff.rpc('ui.inFront')).front).toBe(false)
+    await expect(icon).not.toHaveClass(/\bcurrent\b/)
+    await expect(icon).not.toHaveAttribute('aria-current', 'true')
+
+    await tabsAction(skiff)
+    const list = await shellPage(skiff, '/tablist.html')
+    await expect(list.locator(`#tablist .row[data-tab-id="${tab}"]`)).toBeVisible()
+    await expect(list.locator('#tablist .row.current')).toHaveCount(0)
+    await tabsAction(skiff)
+    await expect.poll(() => floatOpen(skiff, '/tablist.html')).toBe(false)
+
+    await skiff.rpc('ui.raise')
+    await expect.poll(async () => (await skiff.rpc('ui.inFront')).front).toBe(true)
+    await expect(icon).toHaveClass(/\bcurrent\b/)
+    await expect(icon).toHaveAttribute('aria-current', 'true')
+  } finally {
+    await skiff.app.evaluate(() => { global.__away?.destroy(); global.__away = null })
+  }
+})

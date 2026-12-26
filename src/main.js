@@ -271,7 +271,7 @@ const naturalScroll = process.platform !== 'darwin' || (() => {
 })()
 const snapshot = () => {
   const rects = S.arrange(state, state.settings.tabLayout)
-  return { ...state, naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: browserData?.snapshot(), deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
+  return { ...state, inFront: frontNow(), naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: browserData?.snapshot(), deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
 }
 const sseFrame = (snap) => `event: state\ndata: ${JSON.stringify(snap)}\n\n`
 
@@ -827,6 +827,7 @@ function createView(tab, opened) {
   wc.setWindowOpenHandler(openWindow)
   wc.on('did-create-window', (child) => {
     popupWindows.add(child)
+    child.on('blur', focusLeft)
     child.once('closed', () => popupWindows.delete(child))
     child.webContents.setWindowOpenHandler(openWindow)
   })
@@ -1590,6 +1591,7 @@ function focusLeft() {
       borrowed = null
       pressOutside()
       extensions.closePopup()
+      pushState()
     }
   }, 100)
 }
@@ -1600,7 +1602,9 @@ function deskFocused() {
   if (deskMode && !inFront && Date.now() - raisedAt > 400 && !overDesk(screen.getCursorScreenPoint())) {
     for (const wc of shellContents()) sendEvent(wc, 'desk-activated', null)
   }
+  const was = inFront
   inFront = true
+  if (!was) pushState()
 }
 
 const deskArea = (near) => (['x', 'y', 'width', 'height'].every((key) => Number.isFinite(near?.[key])) ? screen.getDisplayMatching(near) : screen.getPrimaryDisplay()).workArea

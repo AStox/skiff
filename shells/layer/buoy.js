@@ -220,6 +220,7 @@ const dockKeys = new WeakMap()
 function renderDock(box, spaces, extra) {
   const row = box.parentElement
   const active = activeTabIdOf(state)
+  const front = state.inFront !== false
   const vertical = buoyVertical(state)
   const segmented = !buoyPerSpace(state) && buoySpaces(state).length > 1
   const limit = pillLimit(row.parentElement.dataset.key)
@@ -237,7 +238,7 @@ function renderDock(box, spaces, extra) {
   })
   const waiting = box.id === 'buoy-dock' ? state.tabs.filter((t) => t.needsSpace) : []
   const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
-  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
@@ -255,7 +256,7 @@ function renderDock(box, spaces, extra) {
     const agentPhase = agentTab ? agentStateOf(agentTab) : ''
     const agentUnseen = Boolean(agentTab && agentPhase === 'done' && agentTab.agentUnseen)
     const working = agentPhase === 'working'
-    const current = tab.id === active || riders.some((r) => r.id === active)
+    const current = front && (tab.id === active || riders.some((r) => r.id === active))
     return h('button', {
       class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },

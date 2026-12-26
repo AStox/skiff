@@ -52,7 +52,7 @@ function renderFolder(folder, active) {
 function render() {
   if (!state) return
   paintSpace(state)
-  const active = activeTabIdOf(state)
+  const active = state.inFront === false ? null : activeTabIdOf(state)
   if (listFolder) {
     const folder = state.folders?.find((f) => f.id === listFolder)
     if (!folder) return close()
