@@ -51,3 +51,52 @@ test('browser keys zoom the page, go back and pick tabs; pinch and Ctrl+wheel zo
   await skiff.shortcut('CmdOrCtrl+9')
   await expect.poll(async () => (await skiff.rpc('state.get')).activeTabBySpace).toEqual(expect.objectContaining({ [last.spaceId]: last.id }))
 })
+
+test('reserved browser shortcuts still work when a page prevents default on keydown', async ({ skiff }) => {
+  const primary = process.platform === 'darwin' ? 'meta' : 'control'
+  const sendKey = (suffix, keyCode, modifiers = []) => skiff.app.evaluate(({ webContents }, { suffix, keyCode, modifiers }) => {
+    const wc = webContents.getAllWebContents().find((w) => w.getURL().endsWith(suffix))
+    wc.focus()
+    wc.sendInputEvent({ type: 'keyDown', keyCode, modifiers })
+    wc.sendInputEvent({ type: 'keyUp', keyCode, modifiers })
+  }, { suffix, keyCode, modifiers })
+
+  const keep = await skiff.rpc('tabs.create', { url: skiff.origin + '/keep' })
+  await skiff.page('/keep')
+  const game = await skiff.rpc('tabs.create', { url: skiff.origin + '/game' })
+  const page = await skiff.page('/game')
+  await page.evaluate(() => {
+    window.__keys = []
+    window.addEventListener('keydown', (e) => {
+      window.__keys.push(e.key.toLowerCase())
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      e.stopPropagation()
+    })
+  })
+
+  // Plain keys still reach the page.
+  await sendKey('/game', 'W')
+  await expect.poll(() => page.evaluate(() => window.__keys)).toEqual(['w'])
+
+  // Non-reserved shortcuts (e.g. Find) stay interceptable by the page.
+  await sendKey('/game', 'F', [primary])
+  await expect.poll(() => page.evaluate(() => window.__keys)).toEqual(['w', 'f'])
+
+  // Ctrl+Tab switches away even though the page prevents default on Tab.
+  await sendKey('/game', 'Tab', ['control'])
+  await expect.poll(async () => (await skiff.rpc('state.get')).activeTabId).toBe(keep.id)
+
+  // Switch back to the hijacking page and close it with CmdOrCtrl+W: only that tab closes.
+  await skiff.rpc('tabs.activate', { id: game.id })
+  await sendKey('/game', 'W', [primary])
+  await expect.poll(async () => (await skiff.rpc('state.get')).tabs.map((t) => t.id)).toEqual([keep.id])
+
+  // CmdOrCtrl+Shift+T restores the closed tab even when the active page swallows T.
+  const keepPage = await skiff.page('/keep')
+  await keepPage.evaluate(() => {
+    window.addEventListener('keydown', (e) => { e.preventDefault(); e.stopImmediatePropagation(); e.stopPropagation() })
+  })
+  await sendKey('/keep', 'T', [primary, 'shift'])
+  await expect.poll(async () => (await skiff.rpc('state.get')).tabs.length).toBe(2)
+})

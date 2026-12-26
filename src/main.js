@@ -39,7 +39,7 @@ const WF = require('./win-fullscreen')
 const { createHttpAuth } = require('./http-auth')
 const { createPasskey } = require('./passkey')
 const { createJsPrompt } = require('./js-prompt')
-const { buildPageContextMenu, createExternalUrlHandler, createCertHandler, createDevicePicker, errorPageUrl } = require('./page-basics')
+const { buildPageContextMenu, createExternalUrlHandler, createCertHandler, createDevicePicker, errorPageUrl, reservedShortcut } = require('./page-basics')
 
 app.setName('Skiff')
 app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_DATA) : path.join(app.getPath('appData'), 'Skiff'))
@@ -658,7 +658,15 @@ function createView(tab, opened) {
   wc.on('before-input-event', (event, input) => {
     const agent = agentBrowser.sent(id, input)
     if (agent !== ignoringMenu) wc.setIgnoreMenuShortcuts(ignoringMenu = agent)
-    if (!agent && controlMode(S.findTab(state, id)) === 'lock') {
+    if (agent) return
+    const shortcut = reservedShortcut(input, state.settings.shortcuts)
+    if (shortcut) {
+      event.preventDefault()
+      if (shortcut.quit) app.quit()
+      else rpc(shortcut.method, shortcut.params)
+      return
+    }
+    if (controlMode(S.findTab(state, id)) === 'lock') {
       event.preventDefault()
       if (input.type === 'keyDown' || input.type === 'rawKeyDown') blocked(id)
     }

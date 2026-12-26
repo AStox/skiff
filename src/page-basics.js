@@ -310,11 +310,29 @@ function errorPageUrl(file, { url, code, description }) {
   return target.href
 }
 
+// Browser shortcuts a page must never hijack via keydown preventDefault(), matching Chromium's reserved set.
+function reservedShortcut(input, shortcuts = {}, platform = process.platform) {
+  if (!input || input.type !== 'keyDown' || input.isComposing || input.alt) return null
+  const key = String(input.key || '').toLowerCase()
+  if (input.isAutoRepeat && key !== 'tab') return null
+  const mac = platform === 'darwin'
+  const primary = mac ? (input.meta && !input.control) : (input.control && !input.meta)
+  if (mac && primary && !input.shift && key === 'q') return { quit: true }
+  let acc = null
+  if (primary && !input.shift && key === 'w') acc = 'CmdOrCtrl+W'
+  else if (primary && !input.shift && key === 't') acc = 'CmdOrCtrl+T'
+  else if (primary && input.shift && key === 't') acc = 'CmdOrCtrl+Shift+T'
+  else if (primary && input.shift && key === 'n') acc = 'CmdOrCtrl+Shift+N'
+  else if (input.control && !input.meta && key === 'tab') acc = input.shift ? 'Ctrl+Shift+Tab' : 'Ctrl+Tab'
+  return acc ? shortcuts[acc] || null : null
+}
+
 module.exports = {
   parseExternalUrl,
   buildPageContextMenu,
   createExternalUrlHandler,
   createCertHandler,
   createDevicePicker,
-  errorPageUrl
+  errorPageUrl,
+  reservedShortcut
 }

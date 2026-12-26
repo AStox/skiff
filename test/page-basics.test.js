@@ -8,7 +8,8 @@ const {
   createExternalUrlHandler,
   createCertHandler,
   createDevicePicker,
-  errorPageUrl
+  errorPageUrl,
+  reservedShortcut
 } = require('../src/page-basics')
 const { createJsPrompt } = require('../src/js-prompt')
 
@@ -184,4 +185,43 @@ test('errorPageUrl encodes url, code and description', () => {
   assert.equal(u.searchParams.get('url'), 'https://down.test/?a=1&b=2')
   assert.equal(u.searchParams.get('code'), '-105')
   assert.equal(u.searchParams.get('desc'), 'ERR_NAME_NOT_RESOLVED')
+})
+
+test('reservedShortcut matches core browser shortcuts per platform and ignores page-owned or non-matching keys', () => {
+  const shortcuts = {
+    'CmdOrCtrl+W': { method: 'tabs.close' },
+    'CmdOrCtrl+T': { method: 'ui.emit', params: { name: 'new-tab' } },
+    'CmdOrCtrl+Shift+T': { method: 'archive.restore' },
+    'CmdOrCtrl+Shift+N': { method: 'incognito.toggle' },
+    'Ctrl+Tab': { method: 'tabs.cycle', params: { delta: 1 } },
+    'Ctrl+Shift+Tab': { method: 'tabs.cycle', params: { delta: -1 } },
+    'CmdOrCtrl+F': { method: 'ui.openFind' }
+  }
+  const key = (k, mods = {}) => ({ type: 'keyDown', key: k, meta: false, control: false, shift: false, alt: false, isAutoRepeat: false, isComposing: false, ...mods })
+
+  assert.deepEqual(reservedShortcut(key('w', { meta: true }), shortcuts, 'darwin'), { method: 'tabs.close' })
+  assert.deepEqual(reservedShortcut(key('W', { meta: true }), shortcuts, 'darwin'), { method: 'tabs.close' })
+  assert.deepEqual(reservedShortcut(key('t', { meta: true }), shortcuts, 'darwin'), { method: 'ui.emit', params: { name: 'new-tab' } })
+  assert.deepEqual(reservedShortcut(key('T', { meta: true, shift: true }), shortcuts, 'darwin'), { method: 'archive.restore' })
+  assert.deepEqual(reservedShortcut(key('N', { meta: true, shift: true }), shortcuts, 'darwin'), { method: 'incognito.toggle' })
+  assert.deepEqual(reservedShortcut(key('Tab', { control: true }), shortcuts, 'darwin'), { method: 'tabs.cycle', params: { delta: 1 } })
+  assert.deepEqual(reservedShortcut(key('Tab', { control: true, shift: true }), shortcuts, 'darwin'), { method: 'tabs.cycle', params: { delta: -1 } })
+  assert.deepEqual(reservedShortcut(key('q', { meta: true }), shortcuts, 'darwin'), { quit: true })
+
+  assert.deepEqual(reservedShortcut(key('w', { control: true }), shortcuts, 'linux'), { method: 'tabs.close' })
+  assert.equal(reservedShortcut(key('w', { meta: true }), shortcuts, 'linux'), null)
+  assert.equal(reservedShortcut(key('w', { control: true }), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut(key('q', { control: true }), shortcuts, 'linux'), null)
+
+  // Non-reserved shortcuts, plain keys, extra modifiers, keyUp, composing, auto-repeat (except Tab), and removed bindings are ignored.
+  assert.equal(reservedShortcut(key('f', { meta: true }), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut(key('w'), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut(key('w', { meta: true, shift: true }), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut(key('w', { meta: true, alt: true }), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut(key('w', { meta: true, control: true }), shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut({ ...key('w', { meta: true }), type: 'keyUp' }, shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut({ ...key('w', { meta: true }), isComposing: true }, shortcuts, 'darwin'), null)
+  assert.equal(reservedShortcut({ ...key('w', { meta: true }), isAutoRepeat: true }, shortcuts, 'darwin'), null)
+  assert.deepEqual(reservedShortcut({ ...key('Tab', { control: true }), isAutoRepeat: true }, shortcuts, 'darwin'), { method: 'tabs.cycle', params: { delta: 1 } })
+  assert.equal(reservedShortcut(key('w', { meta: true }), {}, 'darwin'), null)
 })
