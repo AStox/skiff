@@ -167,6 +167,41 @@ test("a window an agent's page opens is the agent's own tab in the background: i
   await expect(skiff.rpc('tabs.savePage', { id: user.id, agent })).rejects.toThrow('[forbidden]')
 })
 
+test("a sized popup an agent's page opens is a tracked agent tab that keeps its opener", async ({ skiff }) => {
+  const user = await skiff.rpc('tabs.create', { url: `${skiff.origin}/user` })
+  const agent = 'omp'
+  const opener = await skiff.rpc('tabs.create', { url: `${skiff.origin}/opener`, agent, thread: 'thr_fixture' })
+  const page = await skiff.page('/opener')
+  await page.evaluate((url) => {
+    window.messages = []
+    addEventListener('message', (e) => window.messages.push(e.data))
+    const btn = document.createElement('button')
+    btn.textContent = 'Sign in with Google'
+    btn.onclick = () => { window.open(url, 'auth', 'width=500,height=600') }
+    document.body.append(btn)
+  }, `${skiff.origin}/popup`)
+
+  const windowsBefore = await windows(skiff)
+  const snap = await skiff.rpc('tabs.snapshot', { tabId: opener.id, agent })
+  const ref = /(e\d+) button "Sign in with Google"/.exec(snap.text)[1]
+  let answer
+  const popupTab = await tabOpenedBy(skiff, async () => {
+    answer = await skiff.rpc('tabs.click', { tabId: opener.id, agent, ref })
+  })
+  expect(answer.notice).toBe(`This page opened a new tab for you: ${popupTab.id}.`)
+  expect(await tabOf(skiff, popupTab.id)).toMatchObject({ agent, agentThread: 'thr_fixture', agentControl: 'agent', spaceId: opener.spaceId, sessionPartition: opener.sessionPartition, desk: { hidden: true } })
+  expect((await skiff.state()).activeTabId).toBe(user.id)
+  expect(await windows(skiff)).toBe(windowsBefore)
+
+  const popup = await skiff.page('/popup')
+  expect(await popup.evaluate(() => window.opener !== null && window.name)).toBe('auth')
+  const popupSnap = await skiff.rpc('tabs.snapshot', { tabId: popupTab.id, agent })
+  expect(popupSnap.url).toBe(`${skiff.origin}/popup`)
+  await popup.evaluate(() => { window.opener.postMessage('signed-in', '*'); window.close() })
+  await expect.poll(() => page.evaluate(() => window.messages)).toEqual(['signed-in'])
+  await expect.poll(async () => (await skiff.state()).tabs.some((t) => t.id === popupTab.id)).toBe(false)
+})
+
 test('a PDF form is saved with what was typed into it', async ({ skiff }) => {
   const downloads = path.join(skiff.root, 'downloads')
   await skiff.rpc('settings.set', { downloadDirectory: downloads })

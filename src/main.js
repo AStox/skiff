@@ -795,16 +795,16 @@ function createView(tab, opened) {
     if (tabLink(e.url)) return void openExternalUrls([e.url]).catch(console.error)
     openExternalApp(e.url, { partition, pageUrl: wc.getURL() }).catch(console.error)
   })
-  // The page keeps a handle on the window it opens and the new page its opener, whatever address it is given or gets later. A sign-in popup (window.open with a size) is a window of its own; any other is a tab.
+  // The page keeps a handle on the window it opens and the new page its opener, whatever address it is given or gets later. A sign-in popup (window.open with a size) is a window of its own for a user's tab, and a tab of the agent's for an agent-driven one.
   const openWindow = ({ url, disposition }) => {
     const opener = S.findTab(state, id)
+    // Only an agent can have opened it from a page that is locked for the user.
+    const driven = Boolean(opener && controlMode(opener) === 'lock')
     if (!S.isPage(url)) openExternalApp(url, { partition, pageUrl: wc.getURL() }).catch(console.error)
-    else if (disposition === 'new-window') return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: pagePreferences } }
+    else if (disposition === 'new-window' && !driven) return { action: 'allow', overrideBrowserWindowOptions: { autoHideMenuBar: true, webPreferences: pagePreferences } }
     else if (opener) {
       return { action: 'allow', outlivesOpener: true, overrideBrowserWindowOptions: { webPreferences: pagePreferences }, createWindow: ({ webContents }) => {
         const { spaceId, agent, agentThread } = opener
-        // Only an agent can have opened it from a page that is locked for the user.
-        const driven = controlMode(opener) === 'lock'
         const created = S.createTab(state, { url, opened: true, spaceId, ...(driven ? { agent, thread: agentThread } : { parentId: id, activate: false }) }, Date.now())
         created.sessionPartition = partition
         createView(created, webContents)
