@@ -26,7 +26,7 @@ h1 { padding: 0 14px; font-size: 20px; font-weight: 600; line-height: 1.25; text
 /* One line whatever its length, so the spaces always stand at the same place. */
 #link { margin: 6px 14px 20px; overflow: hidden; color: var(--muted); text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 #host { color: var(--ink); font-weight: 550; }
-#spaces { display: grid; gap: 6px; margin-bottom: 14px; list-style: none; }
+#spaces { display: grid; gap: 6px; margin-bottom: 6px; list-style: none; }
 .choice { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 10px 14px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-weight: 550; text-align: left; }
 .choice:focus-visible { outline: 2px solid var(--space, var(--ink)); outline-offset: -2px; }
 #spaces .choice { background: color-mix(in srgb, var(--space) var(--tint), var(--canvas)); }
@@ -35,6 +35,14 @@ h1 { padding: 0 14px; font-size: 20px; font-weight: 600; line-height: 1.25; text
 .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--space); }
 .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 kbd { flex: none; color: var(--muted); font: inherit; font-size: 12px; font-weight: 450; font-variant-numeric: tabular-nums; }
+#remember { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; margin-bottom: 12px; padding: 10px 14px 10px 12px; border-radius: 10px; color: var(--muted); font-weight: 450; }
+#remember .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#remember:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); color: var(--ink); }
+#remember:has(:checked) { color: var(--ink); }
+#remember:has(:focus-visible) { outline: 2px solid var(--ink); outline-offset: -2px; }
+#always { flex: none; width: 14px; height: 14px; accent-color: var(--ink); }
+#always:focus-visible { outline: none; }
+#remember-host { color: var(--ink); font-weight: 550; }
 #decline { color: var(--muted); }
 #decline .name { padding-left: 22px; }
 #decline:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); color: var(--ink); }

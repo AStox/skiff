@@ -33,7 +33,7 @@ Installed apps (packaged, macOS) check the published releases at launch, every h
 
 `state.update` (in `state.get` and the event stream, never saved to `state.json`) is `{status, version?, percent?}` with `status` one of `idle`, `checking`, `downloading` (with `percent`), `ready` (with `version`) or `error`; it is absent where updates are unsupported. A ready update stays `ready` through later checks and errors until it is installed. A prerelease version is only offered to apps already on a prerelease. Dependabot opens a pull request for each new Electron release, which is how Chromium security fixes reach users.
 
-Skiff can be made the default browser from Settings, in the packaged app on macOS. A link you open from another app then comes up as a tab that asks which space to open it in, and nothing loads until you pick one: click the space, press its number, or use the arrow keys and Enter. "Don't open" (or Escape) closes the tab. With only one space, or a rule for the link's site (Browser Tools > Profiles), the link opens right away.
+Skiff can be made the default browser from Settings, in the packaged app on macOS. A link you open from another app then comes up as a tab that asks which space to open it in, and nothing loads until you pick one: click the space, press its number, or use the arrow keys and Enter. Checking "Remember space for `<host>`" (or pressing `R`) saves a rule for that domain so later links open there without asking. "Don't open" (or Escape) closes the tab. With only one space, or a rule for the link's site (Browser Tools > Profiles), the link opens right away.
 
 Data dir: `~/Library/Application Support/Skiff` on macOS, `~/.config/Skiff` elsewhere. Set `SKIFF_DATA` to use another one (the CLI honors it too).
 

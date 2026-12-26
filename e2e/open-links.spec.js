@@ -248,3 +248,38 @@ test('a link left waiting stays as it is behind other tabs and through a restart
   await openUrl(skiff, `${skiff.origin}/ruled`)
   await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.url === `${skiff.origin}/ruled`))).toMatchObject({ spaceId: dev.id, title: 'Fixture reading' })
 })
+
+test('remembering a space for a domain saves a rule and opens later links there without asking', async ({ skiff }) => {
+  const { work, dev } = await twoSpaces(skiff)
+  const first = `${skiff.origin}/remember-one`
+  const second = `${skiff.origin}/remember-two`
+  await openUrl(skiff, first)
+  const q1 = await question(skiff, first)
+  await openUrl(skiff, second)
+  const q2 = await question(skiff, second)
+
+  // Shortcut R toggles the checkbox; picking Dev saves a rule for the host and opens the tab there.
+  await expect(q2.page.getByRole('checkbox', { name: 'Remember space for 127.0.0.1' })).not.toBeChecked()
+  await q2.page.keyboard.press('r')
+  await expect(q2.page.getByRole('checkbox', { name: 'Remember space for 127.0.0.1' })).toBeChecked()
+  await answer(q2.page, '2')
+  await expect.poll(() => tabOf(skiff, q2.id)).toMatchObject({ spaceId: dev.id, title: 'Fixture reading' })
+  expect((await skiff.state()).linkRules).toMatchObject([{ host: '127.0.0.1', spaceId: dev.id }])
+
+  // A new external link for that domain now skips the prompt and opens straight in Dev.
+  const third = `${skiff.origin}/remember-three`
+  await openUrl(skiff, third)
+  await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.url === third))).toMatchObject({ spaceId: dev.id, title: 'Fixture reading' })
+
+  // A second tab that was already waiting can still update the existing rule by checking the box and picking Work.
+  await skiff.rpc('tabs.activate', { id: q1.id })
+  await q1.page.getByRole('checkbox', { name: 'Remember space for 127.0.0.1' }).click()
+  await q1.page.getByRole('button', { name: 'Work' }).click()
+  await expect.poll(() => tabOf(skiff, q1.id)).toMatchObject({ spaceId: work.id, title: 'Fixture reading' })
+  expect((await skiff.state()).linkRules).toMatchObject([{ host: '127.0.0.1', spaceId: work.id }])
+
+  // Later links follow the updated rule.
+  const fourth = `${skiff.origin}/remember-four`
+  await openUrl(skiff, fourth)
+  await expect.poll(() => skiff.state().then((s) => s.tabs.find((t) => t.url === fourth))).toMatchObject({ spaceId: work.id, title: 'Fixture reading' })
+})
