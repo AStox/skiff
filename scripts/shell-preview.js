@@ -115,7 +115,7 @@ function deskState([W, H]) {
   return {
     spaces: [{ id: 'work', name: 'Work', color: '#4f6bed' }, { id: 'personal', name: 'Personal', color: '#2f6b4f' }],
     folders: [{ id: 'f-design', name: 'Design', spaceId: 'work', parentId: null, collapsed: false, favorite: true }],
-    activeSpaceId: 'work', tabs: withAgents([...tabs, ...DESK_THREADS]).map((t) => ({ ...t, bucket: S.bucketOf(t) })), activeTabBySpace: { work: 'github', personal: 'nytimes' }, collapsed: {}, agentTabs: [], peek: null,
+    activeSpaceId: 'work', tabs: withAgents([...tabs, ...DESK_THREADS]).map((t) => ({ ...t, bucket: S.bucketOf(t) })), activeTabBySpace: { work: 'github', personal: 'nytimes' }, previousTabId: 'electron', collapsed: {}, agentTabs: [], peek: null,
     archive: [gone('a1', 'https://linear.app/skiff/issue/SKF-80', 'SKF-80 Buoy notices', 300), gone('a2', 'https://github.com/skiff/skiff/pull/38', 'skiff#38 Buoy pill', 2900)],
     settings: { autoArchiveHour: 5, searchUrl: 'https://www.google.com/search?q=%s', shortcuts: {}, ai: { agents: [{ name: 'omp', command: 'omp acp' }, { name: 'Claude', command: 'npx -y @agentclientprotocol/claude-agent-acp' }], agent: 'omp', model: '', effort: '' } },
     // PREVIEW_UPDATE=1 has an update waiting.
@@ -230,6 +230,8 @@ async function previewDesk(dir) {
     t.desk.z = Math.max(0, ...st.tabs.filter((o) => o !== t && o.spaceId === t.spaceId && o.desk).map((o) => o.desk.z)) + 1
   }
   const activate = (t) => {
+    const from = active()
+    if (from && from !== t) st.previousTabId = from.id
     st.activeSpaceId = t.spaceId
     st.activeTabBySpace[t.spaceId] = t.id
     t.lastActiveAt = Date.now()
@@ -426,6 +428,7 @@ async function previewDesk(dir) {
       await push()
       return null
     },
+    'tabs.previous': async () => { const t = find(st.previousTabId); activate(t); await push(); return t },
     'desk.show': async (p) => { activate(find(p.id)); await push(); return null },
     'tabs.activate': async (p) => { activate(find(p.id)); await push(); return null },
     'spaces.activate': async (p) => { st.activeSpaceId = p.id; await push(); return null },

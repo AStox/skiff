@@ -43,6 +43,7 @@ const SHORTCUTS = {
   'CmdOrCtrl+]': { method: 'tabs.forward' },
   'Ctrl+Tab': { method: 'tabs.cycle', params: { delta: 1 } },
   'Ctrl+Shift+Tab': { method: 'tabs.cycle', params: { delta: -1 } },
+  'Ctrl+`': { method: 'tabs.previous' },
   'CmdOrCtrl+Alt+Right': { method: 'spaces.cycle', params: { delta: 1 } },
   'CmdOrCtrl+Alt+Left': { method: 'spaces.cycle', params: { delta: -1 } },
   'CmdOrCtrl+Alt+I': { method: 'ui.devtools', params: { target: 'page' } },
@@ -133,7 +134,10 @@ function shownTabs(s, spaceId = s.activeSpaceId) {
   return [...tabs.filter((t) => !t.desk), ...tabs.filter((t) => t.desk).sort(byZ)].filter((t) => t !== active).concat(active || [])
 }
 const deskVisibleTabs = (s, spaceId = s.activeSpaceId) => s.spaces.filter((sp) => sameDesk(s, sp.id, spaceId)).flatMap((sp) => visibleTabs(s, sp.id))
+// recentTabs: the tabs that were active before this one, latest first. Runtime only; ids of closed tabs stay until they fall off the end.
 function setActiveTab(s, tab, { syncSpace = true } = {}) {
+  if (s.activeTabId && s.activeTabId !== tab?.id) s.recentTabs = [s.activeTabId, ...(s.recentTabs || []).filter((id) => id !== s.activeTabId && id !== tab?.id)].slice(0, 50)
+  delete s.tabWalk
   s.activeTabId = tab ? tab.id : null
   if (tab) {
     s.activeTabBySpace[tab.spaceId] = tab.id
@@ -910,7 +914,7 @@ function storedTabs(s) {
 function persistable(s) {
   const gone = new Set(s.spaces.filter((x) => x.incognito).map((x) => x.id))
   const keep = (map) => Object.fromEntries(Object.entries(map).filter(([key]) => !gone.has(key.split('/')[0])))
-  const { deskSize, deskTop, deskFramed, deskAvoid, desktops, userPeek, activeTabByDesktop, ordinaryActiveTabId, ...rest } = s
+  const { deskSize, deskTop, deskFramed, deskAvoid, desktops, userPeek, activeTabByDesktop, ordinaryActiveTabId, recentTabs, tabWalk, ...rest } = s
   // A tab is saved without its open-intent; an agent tab with its agent's name, and the user's hold on it if they took it over (a restart must not hand it back), only.
   const stored = (t) => {
     if (t.agent === undefined && !t.intent) return t
@@ -1306,6 +1310,35 @@ function cycleTab(s, p, now) {
   const i = list.indexOf(activeTab(s))
   const next = i < 0 ? (d < 0 ? n - 1 : 0) : (((i + d) % n) + n) % n
   return activateTab(s, { id: list[next].id }, now)
+}
+
+// A press this soon after the last one goes on to the tab before that, as holding Alt+Tab does; a later one goes back to where the first press started.
+const WALK_MS = 700
+function walkTabs(s, now) {
+  const walk = s.tabWalk && now - s.tabWalk.at < WALK_MS ? s.tabWalk : { ids: [s.activeTabId, ...(s.recentTabs || [])], index: 0 }
+  // Not a closed or hidden tab, and none of another macOS desktop, which would be pulled over to this one.
+  const open = (id) => {
+    const tab = findTab(s, id)
+    return tab && id !== s.activeTabId && !tab.userPeek && sameDesk(s, tab.spaceId, s.activeSpaceId) && onDesktop(s, tab) && isShown(s, tab)
+  }
+  const next = walk.ids.findIndex((id, i) => i > walk.index && open(id))
+  return { ids: walk.ids, index: next < 0 ? walk.ids.findIndex(open) : next }
+}
+
+// The tab the next previousTab call shows, or null.
+function previousTabId(s, now) {
+  const { ids, index } = walkTabs(s, now)
+  return ids[index] ?? null
+}
+
+function previousTab(s, p, now) {
+  const { ids, index } = walkTabs(s, now)
+  if (index < 0) return null
+  const tab = activateTab(s, { id: ids[index] }, now)
+  // The tabs walked past keep their places.
+  s.recentTabs = ids.filter((id) => id && id !== tab.id)
+  s.tabWalk = { ids, index, at: now }
+  return tab
 }
 
 function selectTab(s, p, now) {
@@ -2001,7 +2034,7 @@ module.exports = {
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
-  createTab, closeTab, unloadTab, renameTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, selectTab,
+  createTab, closeTab, unloadTab, renameTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, WALK_MS, previousTabId, previousTab, selectTab,
   placeDesk, tileDesk, deskLayouts, arrange, arrangedArea, cullPlaced, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
   agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep, setAgentPanel, agentInsets
 }

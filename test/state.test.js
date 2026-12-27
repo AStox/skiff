@@ -581,6 +581,48 @@ test('selectTab shows a tab by its place in Ctrl+Tab order', () => {
   for (const index of [undefined, 1.5, '1']) assert.throws(() => S.selectTab(s, { index }, 3), { code: 'bad_params' })
 })
 
+test('previousTab goes back and forth between two tabs, further back when pressed again at once, and only to a tab that is still there', () => {
+  const s = S.load()
+  const open = (name, params) => S.createTab(s, { url: `${name}.example`, ...params }, 0)
+  assert.equal(S.previousTab(s, {}, 0), null)
+  const [form, mail, link] = ['form', 'mail', 'link'].map((name) => open(name))
+  open('behind', { activate: false })
+  const go = (now) => S.previousTab(s, {}, now)?.id
+  const next = (now) => S.previousTabId(s, now)
+
+  assert.equal(next(0), mail.id)
+  assert.deepEqual([go(1000), next(1000), next(2000)], [mail.id, form.id, link.id])
+  assert.equal(go(2000), link.id)
+
+  // Two quick presses reach the form; the way back is then where they started, and past the end the walk starts over.
+  assert.deepEqual([go(5000), go(5300)], [mail.id, form.id])
+  assert.equal(next(9000), link.id)
+  assert.deepEqual([go(9000), go(9100), go(9200)], [link.id, mail.id, form.id])
+
+  // A pick in between ends the walk.
+  assert.equal(go(20000), link.id)
+  S.activateTab(s, { id: mail.id }, 20100)
+  assert.equal(go(20200), link.id)
+
+  // Closing the tab in front leads back past it; a closed favorite is no way back.
+  S.closeTab(s, { id: link.id }, 30000)
+  assert.equal(next(31000), mail.id)
+  S.setFavorite(s, { id: mail.id, favorite: true }, 31000)
+  s.deskSize = { width: 1440, height: 900 }
+  S.activateTab(s, { id: mail.id }, 31000)
+  S.closeTab(s, { id: mail.id }, 31000)
+  S.activateTab(s, { id: form.id }, 31000)
+  assert.notEqual(next(32000), mail.id)
+
+  // The incognito space keeps its tabs to itself, and nothing of this is saved.
+  S.openIncognito(s)
+  const secret = open('secret')
+  assert.equal(next(40000), null)
+  S.activateTab(s, { id: form.id }, 40000)
+  assert.notEqual(next(41000), secret.id)
+  assert.deepEqual([S.persistable(s).recentTabs, S.persistable(s).tabWalk], [undefined, undefined])
+})
+
 test('desk.place validates the rect, keeps it and brings the tab to the front of its space', () => {
   const s = S.load()
   const a = S.createTab(s, { url: 'a.example' }, 1)

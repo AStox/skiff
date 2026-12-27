@@ -254,6 +254,7 @@ const schemas = {
   'tabs.setPinned': shape({ id, pinned: boolean, folder: string, folderId: nullable(id) }, ['pinned']),
   'tabs.setBucket': shape({ id, bucket: { enum: ['favorites', 'later', 'active', 'unread', 'done'] } }, ['bucket']),
   'tabs.cycle': shape({ delta: integer }, ['delta']),
+  'tabs.previous': shape(),
   'tabs.select': shape({ index: integer }, ['index']),
   'tabs.thumbnails': shape({ ids: array(string, { maxItems: 24 }), width: { type: 'number', minimum: 16, maximum: 3840 } }, ['ids']),
   'folders.setCollapsed': { ...shape({ spaceId: id, folder: string, folderId: id, collapsed: boolean }, ['collapsed']), anyOf: [{ required: ['folder'] }, { required: ['folderId'] }] },

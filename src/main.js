@@ -125,6 +125,7 @@ let externalFullscreen = false
 let winFullscreen = null
 let fullscreenTimer = null
 const floatsHidden = () => Boolean(htmlFullscreen || externalFullscreen)
+let walkTimer
 let saveTimer = null
 let pageVisible = true
 let importer
@@ -271,7 +272,7 @@ const naturalScroll = process.platform !== 'darwin' || (() => {
 })()
 const snapshot = () => {
   const rects = S.arrange(state, state.settings.tabLayout)
-  return { ...state, inFront: frontNow(), naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: browserData?.snapshot(), deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
+  return { ...state, previousTabId: S.previousTabId(state, Date.now()), inFront: frontNow(), naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: browserData?.snapshot(), deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
 }
 const sseFrame = (snap) => `event: state\ndata: ${JSON.stringify(snap)}\n\n`
 
@@ -2161,6 +2162,17 @@ def('tabs.setFavorite', '{id?, favorite}', 'Make a tab a favorite of its space, 
 def('tabs.setPinned', '{id?, pinned, folder?}', 'Pin a tab to its space, optionally in a folder, or unpin it', mutate(S.setPinned))
 def('tabs.setBucket', '{id?, bucket}', 'Move a tab to a bucket: favorites, later (pinned), active, unread or done; progress is set by loading pages and working chats only', mutate(S.setBucket))
 def('tabs.cycle', '{delta}', 'Show the next (1) or previous (-1) tab of the active space', mutate(S.cycleTab))
+def('tabs.previous', '', 'Show the tab that was active before this one (state.previousTabId); called again within 0.7 s, the one before that; null when there is none', (p) => {
+  const tab = S.previousTab(state, p, Date.now())
+  if (!tab) return null
+  changed()
+  // So a half-written form can be typed on at once.
+  if (looking(tab.id)) attached?.webContents.focus()
+  // previousTabId turns back to the tab the walk started from.
+  clearTimeout(walkTimer)
+  walkTimer = setTimeout(pushState, S.WALK_MS)
+  return tab
+})
 def('tabs.select', '{index}', 'Show the index-th unpinned tab of the active space (and current macOS desktop) in Ctrl+Tab order; negative counts from the end; null past the end', mutate(S.selectTab))
 def('tabs.thumbnails', '{ids, width?}', 'Pictures of up to 24 tabs as [{id, image}] in the order of ids, image a JPEG data URL at most width pixels wide (default 480, at most 3840; a page narrower on screen keeps its own size) at the page\'s aspect, or null when the tab is not on screen (hidden, in another space or not loaded), cannot be captured or is incognito while another space shows', async (p) => {
   const { tabs, width } = S.thumbnailTabs(state, p)

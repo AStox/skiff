@@ -353,12 +353,14 @@ test('with more tabs than fit the last quiet tabs fold into +N, which opens the 
   const n = Number((await more.textContent()).slice(1))
   expect(n).toBeGreaterThan(0)
   await expect(more).toHaveAttribute('aria-label', `${n} more tabs. Show the tab list`)
-  // The agent tab and the current one stay; of the others the first ones stay and the last ones fold.
+  // The agent tab, the current one and the one before it stay; of the others the first ones stay and the last ones fold.
   const kept = await shown()
+  const previous = ids.at(-1)
+  expect(kept).toContain(previous)
   expect(kept).toContain(agentTab)
   expect(kept).toContain(current)
-  const rest = ordinary.filter((id) => id !== agentTab && id !== current)
-  const restShown = kept.filter((id) => id !== agentTab && id !== current)
+  const rest = ordinary.filter((id) => ![agentTab, current, previous].includes(id))
+  const restShown = kept.filter((id) => rest.includes(id))
   expect(restShown).toEqual(rest.slice(0, restShown.length))
   expect((await buoy.locator('#buoy').evaluate((el) => el.getBoundingClientRect().width))).toBeLessThanOrEqual(deskSize.width * 0.6)
 

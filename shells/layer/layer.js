@@ -53,13 +53,15 @@ function openList(key = 'shared', folder = null) {
 const closeList = () => (list ? closeOverlay('tabs') : null)
 
 // A pick from the list: with another app in front only that tab's window comes over it; with Skiff in front it joins the windows shown.
+// Without an id, the previous tab.
 async function pickTab(id) {
   try {
     const { front } = await skiff.call('ui.inFront')
     closeList()
-    await skiff.call('tabs.activate', { id })
+    const tab = await (id ? skiff.call('tabs.activate', { id }) : skiff.call('tabs.previous'))
+    if (!tab) return
     if (front) return await skiff.call('ui.focusPage')
-    await skiff.call('ui.setDesk', { only: [id] })
+    await skiff.call('ui.setDesk', { only: [tab.id] })
     await skiff.call('ui.raise')
   } catch {}
 }
@@ -109,6 +111,7 @@ skiff.on('buoy', (data) => {
   if (data?.action === 'tabs') return list === (data.key || 'shared') && !listFolder ? closeList() : openList(data.key || 'shared')
   if (data?.action === 'folder') return list && listFolder === data.id ? closeList() : openList(data.key || 'shared', data.id)
   if (data?.action === 'pick') return pickTab(data.id)
+  if (data?.action === 'previous') return pickTab()
   if (data?.action === 'list-close') return closeList()
   // Any other press on the Buoy, or the card opening, is a click outside the tab list.
   closeList()

@@ -78,6 +78,7 @@ function renderPill() {
   $('update-pill').hidden = !update
   $('update-pill').title = update
   $('update-pill').setAttribute('aria-label', update)
+  renderBack()
   const dlKey = renderBuoyDownloads()
   pill.classList.toggle('drop', hiding === key)
   pill.classList.toggle('tinted', per)
@@ -91,6 +92,25 @@ function renderPill() {
   for (const f of document.querySelectorAll('.buoy-folder')) f.setAttribute('aria-expanded', String(listFolder === f.dataset.folderId && list === f.closest('.buoy-pill').dataset.key))
   fit()
   checkTip()
+}
+
+// The way back to the tab you were on before this one: an arrow and that tab's icon, always beside the boat.
+let backKey = ''
+function renderBack() {
+  const back = $('buoy-back')
+  const tab = state.tabs.find((t) => t.id === state.previousTabId)
+  const keys = Object.entries(state.settings.shortcuts || {}).find(([, s]) => s.method === 'tabs.previous')?.[0] || ''
+  const label = tab ? `Back to ${tab.needsSpace ? waitingLabel(tab) : tab.title || tab.url}` : ''
+  const key = JSON.stringify([label, tab?.url, tab?.favicon, keys, state.settings.hideEars])
+  if (key === backKey) return
+  backKey = key
+  back.hidden = !tab
+  if (!tab) return
+  back.setAttribute('aria-label', label)
+  back.dataset.keys = keys
+  back.title = state.settings.hideEars ? '' : `${label}${keys && ` (${keys})`}`
+  back.replaceChildren(icon('return'), favicon(tab))
+  if (tip.classList.contains('on') && back.matches(':hover')) showTip(back)
 }
 
 // Download indicator on the resting Buoy: shows for active downloads and recent ones from the last minute.
@@ -238,10 +258,10 @@ function renderDock(box, spaces, extra) {
   })
   const waiting = box.id === 'buoy-dock' ? state.tabs.filter((t) => t.needsSpace) : []
   const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
-  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, state.previousTabId, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
-  const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && !siteNotice(it.tab)
+  const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && it.tab.id !== state.previousTabId && !siteNotice(it.tab)
   const quietOpen = (it) => it.group === 1 && quiet(it)
   const closedFav = (it) => it.group === 0 && !isOpen(it.tab) && !it.riders.length
   const backwards = (list, test) => list.flatMap((s) => items.filter((it) => it.space === s && test(it)).reverse())
@@ -258,7 +278,7 @@ function renderDock(box, spaces, extra) {
     const working = agentPhase === 'working'
     const current = front && (tab.id === active || riders.some((r) => r.id === active))
     return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId || rider?.id === state.previousTabId ? ' previous' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
       oncontextmenu: (event) => tabMenu(event, tab)
     }, favicon(tab), dockMark(rider || tab))
@@ -545,7 +565,7 @@ const tip = $('buoy-tip')
 let tipTimer
 
 const tipIdle = () => !state?.settings.hideEars || open || closing || pill.classList.contains('morphing') || press?.moved || sizing
-const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id], #buoy-downloads')
+const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id], #buoy-back, #buoy-downloads')
 
 function hideTip() {
   clearTimeout(tipTimer)
@@ -562,6 +582,7 @@ function showTip(button) {
   const p = owner.getBoundingClientRect()
   const b = button.getBoundingClientRect()
   tip.firstElementChild.textContent = button.getAttribute('aria-label')
+  tip.lastElementChild.replaceChildren(...(button.dataset.keys ? button.dataset.keys.split('+').map((key) => h('kbd', { class: key === '`' && 'tick' }, key)) : []))
   const { width, height } = tip.getBoundingClientRect()
   const side = beside === 'right' ? 1 : beside === 'left' ? -1 : 0
   const x = beside ? (side > 0 ? p.right + TIP_GAP : p.left - TIP_GAP - width) : b.left + b.width / 2 - width / 2
@@ -579,7 +600,7 @@ function checkTip() {
   if (!tip.classList.contains('on')) return
   if (tipIdle()) return hideTip()
   clearTimeout(tipTimer)
-  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover, #buoy-downloads:hover')) hideTip() }, 200)
+  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover, #buoy-back:hover, #buoy-downloads:hover')) hideTip() }, 200)
 }
 
 document.addEventListener('pointerover', (e) => {
@@ -595,6 +616,7 @@ document.addEventListener('pointerout', (e) => {
 wire(row)
 addGrips(pill)
 $('buoy-main').addEventListener('click', () => { if (!press?.moved) openCard('new') })
+$('buoy-back').addEventListener('click', () => { if (!press?.moved) buoyAction('previous') })
 $('buoy-downloads').addEventListener('click', () => {
   if (press?.moved) return
   if (open) {
