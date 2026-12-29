@@ -1012,6 +1012,7 @@ function closeTab(s, p, now) {
     return { closed: tab.id }
   }
   if (!tab.favorite && !tab.pinned) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
+  releaseAgent(tab)
   return unloadTab(s, p)
 }
 

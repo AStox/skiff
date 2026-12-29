@@ -2032,8 +2032,12 @@ function closeTabNow(p) {
   const { id, spaceId } = S.getTab(state, p.id)
   const back = borrowed?.tabId === id && frontNow() ? borrowed.app : null
   const result = S.closeTab(state, p, Date.now())
-  if (result.archived || result.closed) tabChat.delete(result.archived || result.closed)
+  tabChat.delete(id)
+  tabNotes.delete(id)
+  driving.get(id)?.abort(S.err('cancelled', 'The tab was closed'))
+  answerRequest(id)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
+  else if (result.unloaded) agentBrowser.release(id)
   // Incognito ends with its last tab, as a private window does.
   if (result.closed && S.isIncognito(state, spaceId) && !state.tabs.some((t) => t.spaceId === spaceId)) removeSpace({ id: spaceId }).catch(console.error)
   else changed()
@@ -2569,10 +2573,7 @@ function finishTab(p) {
   const end = S.agentEnd(state, S.findTab(state, id))
   S.agentFinish(state, p, Date.now(), looking(id))
   agentBrowser.release(id)
-  if (end === 'archive') {
-    const result = closeTabNow({ id })
-    if (result.unloaded) S.releaseAgent(S.findTab(state, id))
-  }
+  if (end === 'archive') closeTabNow({ id })
   if (end !== 'done') tabChat.delete(id)
   changed()
   return end

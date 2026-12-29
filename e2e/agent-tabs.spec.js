@@ -219,6 +219,33 @@ test('an agent tab starts as a hidden desk window with a badge and dot, picking 
   expect(restored.agent).toBeUndefined()
 })
 
+test('closing a pinned or favorite agent tab unloads it, releases the agent, and drops a pinned one from the Buoy', async ({ skiff }) => {
+  const buoy = await skiff.bar()
+  const pinned = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/one', agent: 'bb' })
+  await skiff.rpc('tabs.setPinned', { id: pinned.id, pinned: true })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${pinned.id}"].agent-tab`)).toHaveCount(1)
+
+  expect(await skiff.rpc('tabs.close', { id: pinned.id })).toEqual({ unloaded: pinned.id })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${pinned.id}"]`)).toHaveCount(0)
+  await expect.poll(() => agentWindows(skiff)).toBe(0)
+  const afterPin = (await skiff.state()).tabs.find((t) => t.id === pinned.id)
+  expect(afterPin).toMatchObject({ pinned: true })
+  expect(afterPin.agent).toBeUndefined()
+
+  const fav = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/two' })
+  await skiff.rpc('tabs.setFavorite', { id: fav.id, favorite: true })
+  await skiff.rpc('tabs.handToAgent', { id: fav.id, agent: 'bb' })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${fav.id}"].agent-tab`)).toHaveCount(1)
+
+  expect(await skiff.rpc('tabs.close', { id: fav.id })).toEqual({ unloaded: fav.id })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${fav.id}"]`)).toHaveCount(1)
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${fav.id}"].agent-tab`)).toHaveCount(0)
+  await expect.poll(() => agentWindows(skiff)).toBe(0)
+  const afterFav = (await skiff.state()).tabs.find((t) => t.id === fav.id)
+  expect(afterFav).toMatchObject({ favorite: true })
+  expect(afterFav.agent).toBeUndefined()
+})
+
 test('an agent tab shares its space\'s session and never opens in the incognito space', async ({ skiff }) => {
   await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/set-cookie' })
   await skiff.page('/agent/set-cookie')

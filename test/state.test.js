@@ -1179,6 +1179,27 @@ test('closing an agent tab archives it like any tab, and it restores as a plain 
   assert.deepEqual(ids(s.archive), [b.id])
 })
 
+test('closing a pinned or favorite agent tab unloads it and releases the agent', () => {
+  const s = S.load()
+  const pinned = S.createTab(s, { url: 'pinned.example', agent: 'bb', thread: 'thr_abc123' }, 1)
+  S.setPinned(s, { id: pinned.id, pinned: true }, 2)
+  S.takeOver(s, { id: pinned.id }, 3)
+  assert.deepEqual(S.closeTab(s, { id: pinned.id }, 4), { unloaded: pinned.id })
+  assert.deepEqual([pinned.pinned, pinned.agent, pinned.agentState, pinned.agentControl, pinned.agentThread, pinned.agentPanel], [true, undefined, undefined, undefined, undefined, undefined])
+
+  const fav = S.createTab(s, { url: 'fav.example' }, 5)
+  S.setFavorite(s, { id: fav.id, favorite: true }, 6)
+  S.handToAgent(s, { id: fav.id, agent: 'bb', thread: 'thr_abc123' }, 7)
+  assert.deepEqual(S.closeTab(s, { id: fav.id }, 8), { unloaded: fav.id })
+  assert.deepEqual([fav.favorite, fav.agent, fav.agentHanded, fav.agentState, fav.agentThread], [true, undefined, undefined, undefined, undefined])
+
+  const asked = S.createTab(s, { url: 'asked.example' }, 9)
+  S.setPinned(s, { id: asked.id, pinned: true }, 10)
+  S.agentRequest(s, { id: asked.id, agent: 'bb' })
+  assert.deepEqual(S.closeTab(s, { id: asked.id }, 11), { unloaded: asked.id })
+  assert.equal(asked.agentRequest, undefined)
+})
+
 test('agent tabs move, pin and favorite like any tab, and sweep leaves a working one alone', () => {
   const s = S.load()
   const work = S.createSpace(s, { name: 'Work' })
