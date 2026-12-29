@@ -347,7 +347,7 @@ test('with more tabs than fit the last quiet tabs fold into +N, which opens the 
   const buoy = await skiff.bar()
   const more = buoy.locator('#buoy-more')
   await expect(more).toBeVisible()
-  const ordinary = (await skiff.state()).tabs.filter((t) => t.spaceId === space && !t.favorite && !t.pinned).map((t) => t.id)
+  const ordinary = (await skiff.state()).tabs.filter((t) => t.spaceId === space && !t.favorite && !t.folderId).map((t) => t.id)
   const shown = () => buoy.locator('.buoy-tab[data-tab-id]').evaluateAll((els) => els.map((el) => el.dataset.tabId))
   await expect.poll(async () => { const n = Number((await more.textContent()).slice(1)); return (await shown()).length + n }).toBe(ordinary.length)
   const n = Number((await more.textContent()).slice(1))

@@ -40,7 +40,7 @@ test('nested and empty folders appear in the actual tab list and collapse throug
   const root = await skiff.rpc('folders.create', { name: 'Research' })
   const child = await skiff.rpc('folders.create', { name: 'Articles', parentId: root.id })
   const tab = await skiff.rpc('tabs.create', { url: `${skiff.origin}/first` })
-  await skiff.rpc('tabs.setPinned', { id: tab.id, folderId: child.id, pinned: true })
+  await skiff.rpc('tabs.setFolder', { id: tab.id, folderId: child.id })
   const card = await skiff.card()
   const parent = card.locator(`[data-folder-id="${root.id}"]`)
   const nested = card.locator(`[data-folder-id="${child.id}"]`)

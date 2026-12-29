@@ -81,13 +81,13 @@ const DESK_TABS = [
 ]
 // Page rects at 1440 by 900, scaled to the window: three overlapping windows in Work, two in Personal. [x, y, width, height, z]
 const DESK_LAYOUT = { linear: [90, 100, 700, 480, 2], github: [360, 200, 780, 520, 3], electron: [800, 130, 560, 400, 1], nytimes: [60, 60, 640, 760, 2], maps: [720, 60, 680, 520, 1] }
-// The rest of each space: favorites and pinned tabs, and ordinary tabs whose windows are hidden. Notion plays sound.
-const DESK_ROLES = { calendar: { favorite: true }, gmail: { favorite: true }, figma: { pinned: true, folder: 'Design', folderId: 'f-design' }, notion: { pinned: true, protections: { audible: true } }, airbnb: { favorite: true }, linear: { status: 'unread' }, hn: { status: 'progress', loading: true }, youtube: { status: 'done', doneAt: ago(60 * 19) }, wikipedia: { status: 'done', doneAt: ago(60 * 3) } }
-// Tabs whose pages are loaded; the other favorites and pinned tabs have never been opened.
+// The rest of each space: favorites and folder tabs, and ordinary tabs whose windows are hidden. Notion plays sound.
+const DESK_ROLES = { calendar: { favorite: true }, gmail: { favorite: true }, figma: { folder: 'Design', folderId: 'f-design' }, notion: { favorite: true, protections: { audible: true } }, airbnb: { favorite: true }, linear: { status: 'unread' }, hn: { status: 'progress', loading: true }, youtube: { status: 'done', doneAt: ago(60 * 19) }, wikipedia: { status: 'done', doneAt: ago(60 * 3) } }
+// Tabs whose pages are loaded; the other favorites and folder tabs have never been opened.
 const LOADED = new Set([...Object.keys(DESK_LAYOUT), 'gmail', 'notion', 'figma'])
 // Agent threads are tabs of skiff://chat/ with the sparkle icon, in the buckets their turns put them in.
 const SPARKLE = svg('#7c5ce0', '<path d="M8 2.5c.4 3 1.8 4.7 5 6-3.2 1.3-4.6 3-5 6-.4-3-1.8-4.7-5-6 3.2-1.3 4.6-3 5-6z" fill="#fff"/>')
-const thread = (id, spaceId, agent, title, extra) => ({ id, spaceId, sessionPartition: 'persist:main', url: `skiff://chat/c0000000000${id.slice(1)}`, title, favicon: SPARKLE, chat: { agent, sessionId: null }, favorite: false, pinned: false, folder: '', loading: false, canGoBack: false, canGoForward: false, createdAt: ago(25), lastActiveAt: ago(3), ...extra })
+const thread = (id, spaceId, agent, title, extra) => ({ id, spaceId, sessionPartition: 'persist:main', url: `skiff://chat/c0000000000${id.slice(1)}`, title, favicon: SPARKLE, chat: { agent, sessionId: null }, favorite: false, loading: false, canGoBack: false, canGoForward: false, createdAt: ago(25), lastActiveAt: ago(3), ...extra })
 const DESK_THREADS = [
   thread('c1', 'work', 'Claude', 'Review the tab list change', { status: 'progress' }),
   thread('c2', 'work', 'Codex', 'Summarise SKF-88', { status: 'unread' }),
@@ -104,9 +104,9 @@ function deskState([W, H]) {
   }
   const tabs = DESK_TABS.map(([id, spaceId, url, title, favicon], i) => {
     const role = DESK_ROLES[id] || {}
-    const plain = !role.favorite && !role.pinned
+    const plain = !role.favorite && !role.folderId
     return {
-      id, spaceId, sessionPartition: 'persist:main', url, title, favicon, favorite: false, pinned: false, folder: '', loading: false,
+      id, spaceId, sessionPartition: 'persist:main', url, title, favicon, favorite: false, loading: false,
       canGoBack: id === 'github', canGoForward: false, createdAt: ago(40 + i * 53), lastActiveAt: ago(i * 11), ...(LOADED.has(id) && { lifecycle: 'live' }), ...role,
       ...(DESK_LAYOUT[id] ? { desk: rect(DESK_LAYOUT[id]) } : plain && { desk: { ...rect([200 + i * 20, 160, 700, 500, 0]), hidden: true } })
     }
@@ -206,11 +206,11 @@ async function previewDesk(dir) {
   const active = () => st.tabs.find((t) => t.id === st.activeTabBySpace[st.activeSpaceId])
   const only = (r) => ({ x: r.x, y: r.y, width: r.width, height: r.height })
   // The core's rules: which tabs are windows, the default cascade, and the stacking order.
-  const plain = (t) => !t.favorite && !t.pinned
+  const plain = (t) => !t.favorite && !t.folderId
   const visible = (spaceId) => {
     const tabs = st.tabs.filter((t) => t.spaceId === spaceId)
     const trail = (parentId) => tabs.filter((t) => plain(t) && t.parentId === parentId).flatMap((t) => [t, ...trail(t.id)])
-    return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.pinned && !t.favorite), ...trail(undefined)]
+    return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.folderId && !t.favorite), ...trail(undefined)]
   }
   const defaultRect = (t) => {
     const w = Math.max(240, Math.round(W * 0.62)), h = Math.max(160, Math.round(H * 0.74))
@@ -434,7 +434,7 @@ async function previewDesk(dir) {
     'spaces.activate': async (p) => { st.activeSpaceId = p.id; await push(); return null },
     'spaces.cycle': async (p) => { const i = st.spaces.findIndex((x) => x.id === st.activeSpaceId); st.activeSpaceId = st.spaces[(i + p.delta + st.spaces.length) % st.spaces.length].id; await push(); return null },
     'tabs.create': async (p) => {
-      const t = { id: `new${++made}`, spaceId: st.activeSpaceId, sessionPartition: 'persist:main', url: p.url || 'about:blank', title: p.url || 'New tab', favicon: '', favorite: false, pinned: false, folder: '', loading: false, canGoBack: false, canGoForward: false, createdAt: Date.now(), lastActiveAt: Date.now() }
+      const t = { id: `new${++made}`, spaceId: st.activeSpaceId, sessionPartition: 'persist:main', url: p.url || 'about:blank', title: p.url || 'New tab', favicon: '', favorite: false, loading: false, canGoBack: false, canGoForward: false, createdAt: Date.now(), lastActiveAt: Date.now() }
       st.tabs.push(t)
       activate(t)
       await push()

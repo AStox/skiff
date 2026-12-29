@@ -86,7 +86,7 @@ test('importSetup adds everything once and starts new folders collapsed', () => 
   const s = S.load()
   const work = S.createSpace(s, { name: 'Work' })
   S.createTab(s, { url: 'https://docs.example/a', spaceId: work.id }, 0)
-  S.setPinned(s, { pinned: true, folder: 'Docs' }, 0)
+  S.setFolder(s, { folder: 'Docs' }, 0)
   const active = { ...s.activeTabBySpace }
 
   const counts = S.importSetup(s, parseArc(sidebar()), 1)
@@ -94,6 +94,10 @@ test('importSetup adds everything once and starts new folders collapsed', () => 
   assert.deepEqual(s.spaces.map((x) => x.name), ['Home', 'Work', 'Space 2'])
   assert.deepEqual(s.collapsed, { [`${work.id}/Docs / Specs`]: true })
   assert.deepEqual(s.activeTabBySpace, active)
+  // Arc's loose pinned tab becomes a favorite; folder tabs stay in folders and are not favorited.
+  const loosePin = s.tabs.find((t) => t.url === 'https://mail.example/')
+  assert.deepEqual([loosePin.favorite, loosePin.folderId], [true, undefined])
+  assert.equal(s.folders.every((f) => !f.favorite), true)
   assert.deepEqual(S.importSetup(s, parseArc(sidebar()), 2), { spaces: 0, favorites: 0, pinned: 0, tabs: 0, already: 8, spaceIds: [work.id, s.spaces[2].id] })
   assert.equal(s.tabs.length, 8)
 })

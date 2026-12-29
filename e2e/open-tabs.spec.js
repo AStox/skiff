@@ -7,12 +7,12 @@ const shellPage = async (skiff, suffix) => {
 }
 const floatOpen = (skiff, file) => skiff.app.context().pages().some((page) => page.url().endsWith(file) && !page.isClosed())
 
-test('the card lists Favorites, then this space\'s status sections and Pinned, then each other space flat under its head; another space\'s rows switch to it and close', async ({ skiff }) => {
+test('the card lists Favorites, then this space\'s status sections and Folders, then each other space flat under its head; another space\'s rows switch to it and close', async ({ skiff }) => {
   const home = (await skiff.state()).activeSpaceId
   const fav = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?fav` })).id
   await skiff.rpc('tabs.setFavorite', { id: fav, favorite: true })
-  const pin = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?pin` })).id
-  await skiff.rpc('tabs.setPinned', { id: pin, pinned: true })
+  const filed = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?filed` })).id
+  await skiff.rpc('tabs.setFolder', { id: filed, folder: 'Saved' })
   const done = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?done` })).id
   await skiff.rpc('tabs.setBucket', { id: done, bucket: 'done' })
   const active = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?active` })).id
@@ -21,22 +21,22 @@ test('the card lists Favorites, then this space\'s status sections and Pinned, t
   const devFav = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two?fav`, spaceId: dev })).id
   await skiff.rpc('tabs.setFavorite', { id: devFav, favorite: true })
   await skiff.rpc('tabs.activate', { id: devFav })
-  const devPin = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two?pin`, spaceId: dev, activate: false })).id
-  await skiff.rpc('tabs.setPinned', { id: devPin, pinned: true })
+  const devFiled = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two?filed`, spaceId: dev, activate: false })).id
+  await skiff.rpc('tabs.setFolder', { id: devFiled, folder: 'Saved' })
   const devPlain = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two?plain`, spaceId: dev, activate: false })).id
-  await skiff.rpc('spaces.activate', { id: home })
+  await skiff.rpc('tabs.activate', { id: active })
   await expect.poll(async () => (await skiff.state()).tabs.find((t) => t.id === devFav)?.lifecycle).toBe('live')
 
   const card = await skiff.card()
   await expect(card.locator('#favorites .tile')).toHaveCount(1)
-  // Favorites sit above the list, whose rows run: this space's tabs by status with no heads, a Pinned head, its Pinned, the New tab row, then each other space with its loaded favorites and pinned tabs and its ordinary tabs, flat under one head.
+  // Favorites sit above the list, whose rows run: this space's tabs by status with no heads, a Folders head, its folders, the New tab row, then each other space with its loaded favorites and folder tabs and its ordinary tabs, flat under one head.
   const heads = (id) => `#list > [data-tab-id="${id}"]`
   await expect(card.locator('#list > li[data-tab-id]')).toHaveCount(6)
   const order = () => card.locator('#list > li').evaluateAll((lis) => lis.map((li) => li.dataset.tabId || li.querySelector('.label')?.textContent))
   // Statuses follow their own order, not the order the tabs were made in.
-  expect(await order()).toEqual([active, done, 'Pinned', pin, 'New tab', 'Dev', devFav, devPin, devPlain])
-  await expect(card.locator('#list > [data-pinned-head] .count')).toHaveText('1')
-  await expect(card.locator(heads(pin)).locator('.mark')).toHaveCount(0)
+  expect(await order()).toEqual([active, done, 'Folders', 'Saved', filed, 'New tab', 'Dev', devFav, devFiled, devPlain])
+  await expect(card.locator('#list > [data-folders-head] .count')).toHaveText('1')
+  await expect(card.locator(heads(filed)).locator('.mark')).toHaveCount(0)
   // The open space's rows move; another space's do not.
   await expect(card.locator(heads(active))).toHaveAttribute('draggable', 'true')
   await expect(card.locator(heads(devPlain))).not.toHaveAttribute('draggable', 'true')

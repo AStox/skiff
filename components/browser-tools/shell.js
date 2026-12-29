@@ -34,20 +34,20 @@
       target.append(button('Access', () => open('grants', frameId)), button('Transcripts', () => open('transcripts', frameId)))
     }
   }
-  // The Pinned rows: folders (empty ones too) and loose pins, which the shell draws below the status rows.
-  if (typeof pinnedRows === 'function' && typeof folderRow === 'function') {
-    const original = pinnedRows
-    pinnedRows = function(space, tabs, rowOrId, now) {
+  // The folder rows: folders (empty ones too) and their saved tabs, drawn below the status rows.
+  if (typeof folderListRows === 'function' && typeof folderRow === 'function') {
+    const original = folderListRows
+    folderListRows = function(space, tabs, rowOrId, now) {
       tabs = tabs.filter((tab) => !tab.userPeek)
       const model = typeof state === 'object' && state ? state : snapshot
       const folders = (model?.folders || []).filter((f) => f.spaceId === space.id)
       if (!folders.length) return original(space, tabs, rowOrId, now)
       const drawRow = typeof rowOrId === 'function' ? rowOrId : (tab, depth) => tabRow(tab, tab.id === rowOrId, depth, now)
-      const pinned = tabs.filter((t) => t.pinned), seen = new Set(), byId = new Map(folders.map((f) => [f.id,f]))
+      const filed = tabs.filter((t) => t.folderId), seen = new Set(), byId = new Map(folders.map((f) => [f.id,f]))
       const path = (folder) => {const names=[folder.name];let p=folder;const chain=new Set([p.id]);while(p.parentId){p=byId.get(p.parentId);if(!p||chain.has(p.id))break;chain.add(p.id);names.unshift(p.name)}return names.join(' / ')}
       const folderRows = (folder, depth) => {
         if(seen.has(folder.id))return [];seen.add(folder.id)
-        const head = folderRow(space, folder.name, !folder.collapsed, pinned.filter((t) => t.folderId === folder.id).length, () => call('folders.update', { id: folder.id, collapsed: !folder.collapsed }))
+        const head = folderRow(space, folder.name, !folder.collapsed, filed.filter((t) => t.folderId === folder.id).length, () => call('folders.update', { id: folder.id, collapsed: !folder.collapsed }))
         head.classList.add('skiff-folder')
         head.dataset.folderHead=path(folder);head.dataset.folderId=folder.id
         head.setAttribute('aria-level',String(depth+1))
@@ -61,10 +61,10 @@
       }
       const tree = (parentId, depth) => {
         const rows = []
-        // A populated folder occupies its first member's slot among loose pins and sibling folders.
-        for(const tab of pinned) {
+        // A populated folder occupies its first member's slot among sibling folders.
+        for(const tab of filed) {
           let folder=byId.get(tab.folderId)
-          if((!folder&&parentId===null)||folder?.id===parentId) { rows.push(drawRow(tab,depth));continue }
+          if(folder?.id===parentId) { rows.push(drawRow(tab,depth));continue }
           const chain=new Set()
           while(folder&&(folder.parentId || null)!==parentId&&!chain.has(folder.id)) { chain.add(folder.id);folder=byId.get(folder.parentId) }
           if(folder&&(folder.parentId || null)===parentId)rows.push(...folderRows(folder,depth))
@@ -73,7 +73,7 @@
         for(const folder of folders)if((folder.parentId || null)===parentId)rows.push(...folderRows(folder,depth))
         return rows
       }
-      return [typeof sectionHead === 'function' ? sectionHead('later', pinned.length) : null, tree(null,0)]
+      return [typeof sectionHead === 'function' ? sectionHead('folders', filed.length) : null, tree(null,0)]
     }
   }
   if (typeof section === 'function') {

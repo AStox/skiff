@@ -18,8 +18,8 @@ test('a page leaves progress when it loads, one loaded in the background waits u
   expect(await bucketOf(skiff, first.id)).toBe('done')
   expect((await skiff.state()).tabs.find((t) => t.id === first.id).doneAt).toBeGreaterThan(0)
   await expect(skiff.rpc('tabs.setBucket', { id: first.id, bucket: 'progress' })).rejects.toThrow(/bucket/)
-  await skiff.rpc('tabs.setBucket', { id: first.id, bucket: 'later' })
-  expect(await bucketOf(skiff, first.id)).toBe('later')
+  await skiff.rpc('tabs.setFolder', { id: first.id, folder: 'Saved' })
+  expect(await bucketOf(skiff, first.id)).toBe('folders')
   await skiff.rpc('tabs.setBucket', { id: first.id, bucket: 'favorites' })
   expect(await bucketOf(skiff, first.id)).toBe('favorites')
   expect((await skiff.rpc('tabs.list')).tabs.find((t) => t.id === first.id).bucket).toBe('favorites')
@@ -83,12 +83,7 @@ test('the Layer card lists tabs and threads in one list that follows their bucke
   await expect(row(page.id)).toHaveAttribute('data-section', 'active')
   expect(await sections()).toEqual(['active', 'active'])
 
-  // A drag onto a chip sets that status, however empty it is; Pinned and Done need no row of their own first.
-  await dragToChip(buoy, row(page.id), chip('later'))
-  await expect.poll(() => bucketOf(skiff, page.id)).toBe('later')
-  await expect(row(page.id)).toHaveAttribute('data-section', 'later')
-  await expect(row(page.id).locator('.mark')).toHaveCount(0)
-  expect(await sections()).toEqual(['active', 'later'])
+  // A drag onto a chip sets that status, however empty it is; Done and Unread need no row of their own first.
   await dragToChip(buoy, row(page.id), chip('done'))
   await expect.poll(() => bucketOf(skiff, page.id)).toBe('done')
   await expect(row(page.id)).toHaveAttribute('data-section', 'done')
@@ -148,7 +143,7 @@ test('a chip filters the list to one status, shows an empty line, and the card o
   expect(await pressed()).toEqual(['all'])
   await expect(buoy.locator('#space-head')).toBeHidden()
   await expect(chip('all')).toHaveText(/All\s*2/)
-  await expect(chip('later')).toHaveText(/Pinned\s*0/)
+  await expect(chip('folders')).toHaveText(/Folders\s*0/)
   await expect(buoy.locator('#list .list-head.space')).toHaveCount(1)
   expect((await rows()).slice(0, 2)).toEqual([other.id, home.id])
 
@@ -157,10 +152,10 @@ test('a chip filters the list to one status, shows an empty line, and the card o
   expect(await rows()).toEqual([other.id])
   await expect(buoy.locator('#list .list-head.space')).toHaveCount(0)
 
-  await chip('later').click()
-  expect(await pressed()).toEqual(['later'])
+  await chip('folders').click()
+  expect(await pressed()).toEqual(['folders'])
   expect(await rows()).toEqual([])
-  await expect(buoy.locator('#list .hint')).toHaveText('No pinned tabs')
+  await expect(buoy.locator('#list .hint')).toHaveText('No folder tabs')
 
   await chip('all').click()
   expect(await pressed()).toEqual(['all'])
@@ -187,10 +182,6 @@ test('dropping a row on a chip sets that status, and All and In progress take no
   await expect.poll(() => bucketOf(skiff, mover.id)).toBe('done')
   await expect(chip('done')).toHaveText(/Done\s*1/)
 
-  await dragToChip(buoy, buoy.locator(`#list li.row[data-tab-id="${mover.id}"]`), chip('later'))
-  await expect.poll(() => bucketOf(skiff, mover.id)).toBe('later')
-  expect((await skiff.state()).tabs.find((t) => t.id === mover.id).pinned).toBe(true)
-
   const source = buoy.locator(`#list li.row[data-tab-id="${mover.id}"]`)
   const from = await centre(source)
   await buoy.mouse.move(from.x, from.y)
@@ -203,5 +194,5 @@ test('dropping a row on a chip sets that status, and All and In progress take no
   await expect(chip('all')).not.toHaveClass(/drop-target/)
   await buoy.mouse.up()
   await buoy.waitForTimeout(200)
-  expect(await bucketOf(skiff, mover.id)).toBe('later')
+  expect(await bucketOf(skiff, mover.id)).toBe('done')
 })

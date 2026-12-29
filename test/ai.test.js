@@ -647,7 +647,7 @@ test('a restored thread is in progress while it restores, then unread or active'
   assert.equal(S.bucketOf(S.findTab(s, tabId)), 'active')
 })
 
-test('a favorite or pinned thread keeps its bucket, and a thread moved by hand stays where it was put', async () => {
+test('a favorite or folder thread keeps its bucket, and a thread moved by hand stays where it was put', async () => {
   const { ai, s } = setup()
   const bucket = (tabId) => S.bucketOf(S.findTab(s, tabId))
   const fav = ai.ask({ text: 'hello' })
@@ -657,10 +657,10 @@ test('a favorite or pinned thread keeps its bucket, and a thread moved by hand s
   assert.equal(bucket(fav.tabId), 'favorites')
   await settled(ai, fav.chatId)
   assert.equal(bucket(fav.tabId), 'favorites')
-  S.setPinned(s, { id: fav.tabId, pinned: true }, 2)
+  S.setFolder(s, { id: fav.tabId, folder: 'Saved' }, 2)
   ai.prompt({ chatId: fav.chatId, text: 'more again' })
   await settled(ai, fav.chatId)
-  assert.deepEqual([bucket(fav.tabId), S.findTab(s, fav.tabId).status], ['later', undefined])
+  assert.deepEqual([bucket(fav.tabId), S.findTab(s, fav.tabId).status], ['folders', undefined])
 
   const slow = ai.ask({ text: 'be slow' })
   assert.equal(bucket(slow.tabId), 'progress')

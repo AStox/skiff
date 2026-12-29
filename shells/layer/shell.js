@@ -78,7 +78,7 @@ async function show(tab) {
   }
 }
 
-const MOVE_HINT = 'Drag to reorder, pin or favorite. Alt+Shift+Up/Down moves it, also between sections. Alt+Shift+Left/Right changes space.'
+const MOVE_HINT = 'Drag to reorder, favorite or file in a folder. Alt+Shift+Up/Down moves it, also between sections. Alt+Shift+Left/Right changes space.'
 const MOVE_KEYS = 'Alt+Shift+ArrowUp Alt+Shift+ArrowDown Alt+Shift+ArrowLeft Alt+Shift+ArrowRight'
 
 // Every ordinary tab is a window: its eye hides it from the desk or shows it again.
@@ -87,20 +87,20 @@ function eye(tab, shown) {
   return h('button', { class: 'icon-btn eye reveal', title, 'aria-label': title, 'aria-pressed': String(!shown), onclick: () => call(shown ? 'desk.hide' : 'desk.show', { id: tab.id }) }, icon(shown ? 'eye' : 'eye-off'))
 }
 
-// The open space's order: its status sections, then Pinned. Each is a chip of the card and a drop target.
-const SECTIONS = [['unread', 'Unread'], ['active', 'Active'], ['progress', 'In Progress'], ['done', 'Done'], ['later', 'Pinned']]
+// The open space's order: its status sections, then Folders. Each is a chip of the card.
+const SECTIONS = [['unread', 'Unread'], ['active', 'Active'], ['progress', 'In Progress'], ['done', 'Done'], ['folders', 'Folders']]
 const BUCKET_NAMES = Object.fromEntries([['favorites', 'Favorites'], ...SECTIONS])
 const BUCKETS = Object.keys(BUCKET_NAMES)
 // tabs.move orders among the tabs of one kind (and folder and parent), whatever their bucket.
-const kindOf = (bucket) => bucket === 'favorites' || bucket === 'later' ? bucket : 'plain'
+const kindOf = (bucket) => bucket === 'favorites' || bucket === 'folders' ? bucket : 'plain'
 // The filter chips: bucket, label, and the line shown when the filter has no tabs.
-const CHIPS = [['unread', 'Unread', 'No unread tabs'], ['active', 'Active', 'No active tabs'], ['progress', 'In progress', 'No tabs in progress'], ['done', 'Done', 'No done tabs'], ['later', 'Pinned', 'No pinned tabs']]
+const CHIPS = [['unread', 'Unread', 'No unread tabs'], ['active', 'Active', 'No active tabs'], ['progress', 'In progress', 'No tabs in progress'], ['done', 'Done', 'No done tabs'], ['folders', 'Folders', 'No folder tabs']]
 
 const archiveNote = (tab) => (tab.bucket === 'done' && state.settings.autoArchiveHour >= 0 ? `\narchives at ${state.settings.autoArchiveHour}:00` : '')
 
-// The status of a row of the open space, drawn the same in the chips: a dot, a ring, a broken ring, a check or a pin.
+// The status of a row of the open space, drawn the same in the chips: a dot, a ring, a broken ring, a check or a folder.
 function statusMark(bucket) {
-  return h('span', { class: 'mark', 'data-mark': bucket, 'aria-hidden': 'true' }, bucket === 'done' ? icon('check') : bucket === 'later' ? icon('pin') : null)
+  return h('span', { class: 'mark', 'data-mark': bucket, 'aria-hidden': 'true' }, bucket === 'done' ? icon('check') : bucket === 'folders' ? icon('folder') : null)
 }
 
 const closeButton = (tab) => h('button', { class: 'icon-btn reveal', title: 'Close tab', 'aria-label': 'Close tab', onclick: () => call('tabs.close', { id: tab.id }) }, icon('x'))
@@ -131,17 +131,18 @@ function otherRow(tab, depth) {
 
 function tabRow(tab, current, depth) {
   const shown = isShown(state, tab)
+  const inFolder = Boolean(tab.folderId)
   const row = h('li', {
-    class: `row${current ? ' current' : ''}${tab.loading ? ' loading' : ''}${tab.folder ? ' nested' : ''}${shown || tab.pinned ? '' : ' hidden-win'}`,
-    'data-tab-id': tab.id, 'data-section': tab.bucket, 'data-folder': tab.pinned ? tab.folder || '' : null,
+    class: `row${current ? ' current' : ''}${tab.loading ? ' loading' : ''}${tab.folder ? ' nested' : ''}${shown || inFolder ? '' : ' hidden-win'}`,
+    'data-tab-id': tab.id, 'data-section': tab.bucket, 'data-folder': inFolder ? tab.folder || '' : null,
     'data-depth': depth, 'data-parent': tab.parentId || '', 'aria-level': depth == null ? null : depth + 1, draggable: 'true',
     ondragstart: (event) => startDrag(event, 'tab', tab.id),
     onkeydown: (event) => moveTabWithKeyboard(event, tab),
     oncontextmenu: (event) => tabMenu(event, tab)
   },
     h('button', { class: 'row-main', title: `${tab.url}\n${MOVE_HINT}${archiveNote(tab)}`, 'aria-keyshortcuts': MOVE_KEYS, 'aria-current': current ? 'true' : null, onclick: () => show(tab) },
-      !tab.pinned && statusMark(tab.bucket), favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), h('span', { class: 'sr-only' }, `, ${CHIPS.find(([key]) => key === tab.bucket)?.[1].toLowerCase() || tab.bucket}`), rowEnd(tab)),
-    !tab.pinned && eye(tab, shown),
+      !inFolder && statusMark(tab.bucket), favicon(tab), h('span', { class: 'label' }, tab.title || tab.url), h('span', { class: 'sr-only' }, `, ${CHIPS.find(([key]) => key === tab.bucket)?.[1].toLowerCase() || tab.bucket}`), rowEnd(tab)),
+    !inFolder && eye(tab, shown),
     closeButton(tab))
   if (depth != null) row.style.setProperty('--depth', String(Math.min(depth, 6)))
   return row
@@ -174,30 +175,27 @@ function folderRow(space, folder, open, count, toggle = () => call('folders.setC
       icon('folder'), h('span', { class: 'label' }, folder), !open && h('span', { class: 'when' }, String(count)), h('span', { class: 'chevron' }, icon('chevron-down'))))
 }
 
-// Later: folders first, then loose tabs, as the mock lays them out.
-function laterRows(space, pinned, row) {
-  const folders = [...new Set(pinned.map((t) => t.folder).filter(Boolean))]
-  return [
-    folders.map((folder) => {
-      const inside = pinned.filter((t) => t.folder === folder)
-      const open = !state.collapsed[`${space.id}/${folder}`]
-      return [
-        folderRow(space, folder, open, inside.length),
-        open ? inside.map((t) => row(t)) : []
-      ]
-    }),
-    pinned.filter((t) => !t.folder).map((t) => row(t))
-  ]
+// Folders and their saved tabs.
+function folderTabsRows(space, filed, row) {
+  const folders = [...new Set(filed.map((t) => t.folder).filter(Boolean))]
+  return folders.map((folder) => {
+    const inside = filed.filter((t) => t.folder === folder)
+    const open = !state.collapsed[`${space.id}/${folder}`]
+    return [
+      folderRow(space, folder, open, inside.length),
+      open ? inside.map((t) => row(t)) : []
+    ]
+  })
 }
 
 // One space's ordinary tabs by status, or only one status.
 function statusRows(tabs, row, only) {
-  return SECTIONS.filter(([bucket]) => bucket !== 'later' && (!only || bucket === only)).map(([bucket]) => trail(tabs.filter((t) => t.bucket === bucket)).map(([t, depth]) => row(t, depth)))
+  return SECTIONS.filter(([bucket]) => bucket !== 'folders' && (!only || bucket === only)).map(([bucket]) => trail(tabs.filter((t) => t.bucket === bucket)).map(([t, depth]) => row(t, depth)))
 }
 
 // The browser-tools component replaces this to draw folders, empty ones too.
-function pinnedRows(space, pinned, row) {
-  return pinned.length ? laterRows(space, pinned, row) : []
+function folderListRows(space, filed, row) {
+  return filed.length ? folderTabsRows(space, filed, row) : []
 }
 
 const chipRow = (counts) => [...CHIPS.map(([key, label]) => [key, label]), ['all', 'All']].map(([key, label]) => h('button', {
@@ -211,16 +209,16 @@ function groupHead(space, count) {
   return h('li', { class: 'list-head space', 'data-static': true, 'data-space-head': space.id }, dot, h('span', { class: 'label' }, space.name), h('span', { class: 'count' }, String(count)))
 }
 
-// The label over the open space's pinned block in the All view; the rows carry no pin of their own.
-function pinnedHead(count) {
-  return h('li', { class: 'list-head space', 'data-static': true, 'data-pinned-head': true }, h('span', { class: 'label' }, 'Pinned'), h('span', { class: 'count' }, String(count)))
+// The label over the open space's folders block in the All view.
+function foldersHead(count) {
+  return h('li', { class: 'list-head space', 'data-static': true, 'data-folders-head': true }, h('span', { class: 'label' }, 'Folders'), h('span', { class: 'count' }, String(count)))
 }
 
-// Every other space's open tabs, flat under its head: its loaded favorites and pinned tabs first, then its ordinary tabs in status order.
+// Every other space's open tabs, flat under its head: its loaded favorites and folder tabs first, then its ordinary tabs in status order.
 function otherGroups(space) {
   return buoySpaces(state).filter((s) => s.id !== space.id).map((s) => {
     const mine = state.tabs.filter((t) => t.spaceId === s.id && !t.userPeek)
-    return { space: s, top: [...mine.filter((t) => t.favorite), ...mine.filter((t) => t.pinned && !t.favorite)].filter(isOpen), plain: mine.filter(isPlain) }
+    return { space: s, top: [...mine.filter((t) => t.favorite), ...mine.filter((t) => t.folderId && !t.favorite)].filter(isOpen), plain: mine.filter(isPlain) }
   }).filter((g) => g.top.length || g.plain.length)
 }
 
@@ -267,7 +265,7 @@ function folderTile(folder) {
 const tabMenu = (event, tab) => tabContextMenu(event, tab, state, { onRename: openRenameTab, onError: showError })
 
 function archiveRows() {
-  if (!state.archive.length) return h('li', { class: 'hint archive-empty' }, h('strong', {}, 'Nothing archived yet'), h('p', {}, 'Closed and auto-archived tabs appear here. Favorites and pinned tabs stay put.'))
+  if (!state.archive.length) return h('li', { class: 'hint archive-empty' }, h('strong', {}, 'Nothing archived yet'), h('p', {}, 'Closed and auto-archived tabs appear here. Favorites and folder tabs stay put.'))
   return [
     h('li', { class: 'list-head' }, h('span', { class: 'label' }, `${state.archive.length} archived tabs`),
       h('button', { id: 'archive-clear', class: 'text-btn', onclick: () => confirmAction('Clear the archive?', 'Permanently remove all archived tabs. Open tabs and favorites are not affected.', 'Clear archive', 'archive.clear') }, 'Clear')),
@@ -565,8 +563,8 @@ function renderImport(focus = true) {
     if (flow.where.length) {
       const places = new Intl.ListFormat('en').format(flow.where)
       content.push(h('p', { class: 'import-note' }, result.favorites + result.pinned + result.tabs
-        ? `Find the imported tabs in ${places}.${result.pinned ? ' Arc folders are under Pinned and start closed.' : ''}`
-        : `Nothing new to import. These tabs are already in Skiff. Find them in ${places}.${categories.tabs ? ' Arc folders are under Pinned.' : ''}`))
+        ? `Find the imported tabs in ${places}.${result.pinned ? ' Arc folders are under Folders and start closed.' : ''}`
+        : `Nothing new to import. These tabs are already in Skiff. Find them in ${places}.${categories.tabs ? ' Arc folders are under Folders.' : ''}`))
     }
     content.push(h('h3', {}, 'All selected profiles'), importResultSummary(result, categories))
     const profileWarnings = new Set(result.profiles.flatMap((profile) => profile.warnings.flatMap((warning) => [warning, `${profile.name}: ${warning}`])))
@@ -1420,8 +1418,8 @@ function dropSpace(event, id) {
   moveSpace(moving.id, others.findIndex((space) => space.id === id) + Number(after))
 }
 
-const groupOf = (tab) => state.tabs.filter((item) => Boolean(item.favorite) === Boolean(tab.favorite) && Boolean(item.pinned) === Boolean(tab.pinned)
-  && (item.folder || '') === (tab.folder || '') && (item.parentId || '') === (tab.parentId || '') && item.spaceId === tab.spaceId)
+const groupOf = (tab) => state.tabs.filter((item) => Boolean(item.favorite) === Boolean(tab.favorite) && (item.folderId || '') === (tab.folderId || '')
+  && (item.parentId || '') === (tab.parentId || '') && item.spaceId === tab.spaceId)
 const tabPeers = (tab) => groupOf(tab).filter((item) => item.bucket === tab.bucket)
 
 // A row's block is the row and its trail descendants, which move with it.
@@ -1437,7 +1435,7 @@ function blockEnd(row) {
 function groupPeers(id, { bucket, folder, parent }) {
   if (bucket === 'favorites') return [...$('favorites').querySelectorAll(':scope > .tile[data-tab-id]')].filter((el) => el.dataset.tabId !== id)
   return [...$('list').querySelectorAll(':scope > li[data-tab-id]')].filter((el) => el.dataset.tabId !== id && el.dataset.section === bucket
-    && (bucket !== 'later' || el.dataset.folder === folder) && (bucket === 'later' || el.dataset.parent === parent))
+    && (bucket !== 'folders' || el.dataset.folder === folder) && (bucket === 'folders' || el.dataset.parent === parent))
 }
 
 // ponytail: children of a dragged trail parent are previewed in place; after the drop they follow it, or become roots when it leaves the list
@@ -1452,8 +1450,8 @@ function tabTarget(event) {
   const chip = event.target.closest('#chips .chip')
   if (chip) {
     const bucket = chip.dataset.filter
-    // All has nothing to set, In progress is set by the work itself, and the tab's own status is no move.
-    if (bucket === 'all' || bucket === 'progress' || (bucket === tab.bucket && !(bucket === 'later' && tab.folder))) return null
+    // All has nothing to set, In progress is set by the work itself, Folders needs a specific folder, and the tab's own status is no move.
+    if (bucket === 'all' || bucket === 'progress' || bucket === 'folders' || bucket === tab.bucket) return null
     return { bucket, folder: '', parent: '', chip: true }
   }
   const box = event.target.closest('#favorites, #list')
@@ -1470,11 +1468,15 @@ function tabTarget(event) {
   // Over its own preview the slot holds, so a still pointer never makes the ghost jump.
   if (!near || near.classList.contains('ghost')) return near ? drag.target : null
   if (near.dataset.tabId === tab.id) return null
-  const group = { bucket: grid ? 'favorites' : near.dataset.section || 'later', folder: '', parent: '' }
+  const group = { bucket: grid ? 'favorites' : near.dataset.section || 'folders', folder: '', folderId: '', parent: '' }
   if ('folderHead' in near.dataset) {
-    Object.assign(group, { folder: near.dataset.folderHead, head: true })
-    if (state.collapsed[`${tab.spaceId}/${group.folder}`]) return tab.pinned && tab.folder === group.folder ? null : group
-  } else if (group.bucket === 'later') group.folder = near.dataset.folder || ''
+    Object.assign(group, { folder: near.dataset.folderHead, folderId: near.dataset.folderId || '', head: true })
+    if (state.collapsed[`${tab.spaceId}/${group.folder}`]) return tab.folderId && tab.folder === group.folder ? null : group
+  } else if (group.bucket === 'folders') {
+    group.folder = near.dataset.folder || ''
+    group.folderId = near.dataset.folderId || ''
+  }
+  if (group.bucket === 'folders' && !group.folder) return null
   if (group.bucket === 'progress' && tab.bucket !== 'progress') return null
   // A trail child reorders among its siblings; it cannot become a root by drag.
   if (kindOf(group.bucket) === 'plain' && kindOf(tab.bucket) === 'plain') group.parent = tab.parentId || ''
@@ -1496,7 +1498,7 @@ function dropMessage(tab, target) {
   if (target.space) return `Drop to move to ${state.spaces.find((space) => space.id === target.space)?.name || 'that space'}.`
   const position = target.index === undefined ? '' : `, position ${target.index + 1}`
   if (target.bucket === tab.bucket && target.folder === (tab.folder || '')) return `Drop to move to position ${target.index + 1}.`
-  if (target.folder) return `Drop to move to ${target.folder} in Pinned${position}.`
+  if (target.folder) return `Drop to move to ${target.folder}${position}.`
   return `Drop to move to ${BUCKET_NAMES[target.bucket]}${position}.`
 }
 
@@ -1523,20 +1525,17 @@ function preview(target) {
   const folderHead = target.folder && [...$('list').querySelectorAll('[data-folder-head]')].find((el) => el.dataset.folderHead === target.folder)
   if (target.index === undefined) return caption(`Add to ${target.folder}`, folderHead)
   const depth = target.parent ? Number(source?.dataset.depth) : 0
-  const ghost = target.bucket === 'favorites' ? favoriteTile(tab, false) : tabRow({ ...tab, bucket: target.bucket, pinned: target.bucket === 'later', folder: target.folder }, false, kindOf(target.bucket) === 'plain' ? depth : undefined)
+  const ghost = target.bucket === 'favorites' ? favoriteTile(tab, false) : tabRow({ ...tab, bucket: target.bucket, folderId: target.bucket === 'folders' ? target.folderId || 'ghost' : undefined, folder: target.folder }, false, kindOf(target.bucket) === 'plain' ? depth : undefined)
   ghost.classList.add('ghost')
   ghost.classList.remove('loading')
   for (const name of ['data-tab-id', 'draggable']) ghost.removeAttribute(name)
   ghost.setAttribute('aria-hidden', 'true')
   ghost.inert = true
   const peers = groupPeers(drag.id, target)
-  const later = [...$('list').querySelectorAll(':scope > [data-section="later"], :scope > [data-folder-head]')]
   if (peers[target.index]) peers[target.index].before(ghost)
   else if (peers.length) blockEnd(peers.at(-1)).after(ghost)
   else if (target.bucket === 'favorites') $('favorites').append(ghost)
   else if (folderHead) folderHead.after(ghost)
-  // Loose Later tabs sit after the folders.
-  else if (target.bucket === 'later' && later.length) later.at(-1).after(ghost)
   else $('list').querySelector('[data-new-tab]').before(ghost)
   source?.classList.add(target.bucket === tab.bucket ? 'drag-hide' : 'drag-dim')
 }
@@ -1545,8 +1544,8 @@ function dropCalls(tab, target) {
   const id = tab.id
   if (target.space) return [['tabs.move', { id, spaceId: target.space }]]
   const calls = []
-  if (target.bucket === 'later') {
-    if (!tab.pinned || (tab.folder || '') !== target.folder) calls.push(['tabs.setPinned', { id, pinned: true, folder: target.folder }])
+  if (target.bucket === 'folders') {
+    if (!tab.folderId || (tab.folder || '') !== target.folder) calls.push(['tabs.setFolder', target.folderId ? { id, folderId: target.folderId } : { id, folder: target.folder }])
   } else if (target.bucket !== tab.bucket) calls.push(['tabs.setBucket', { id, bucket: target.bucket }])
   calls.push(['tabs.move', target.index === undefined ? { id } : { id, index: stateIndex(tab, target) }])
   return calls
@@ -1591,10 +1590,10 @@ async function moveTabWithKeyboard(event, tab) {
       if (await call('tabs.move', { id: tab.id, index: slot })) $('space-status').textContent = `Moved ${name} to position ${index + 1}.`
       return
     }
-    // At the edge of its section a top-level tab steps into the next one, never into In Progress.
+    // At the edge of its section a top-level tab steps into the next one, never into In Progress or Folders.
     let at = BUCKETS.indexOf(tab.bucket) + (up ? -1 : 1)
-    if (BUCKETS[at] === 'progress' && tab.bucket !== 'progress') at += up ? -1 : 1
-    const next = !tab.parentId && !tab.folder && BUCKETS[at]
+    while (BUCKETS[at] === 'progress' || BUCKETS[at] === 'folders') at += up ? -1 : 1
+    const next = !tab.parentId && !tab.folderId && BUCKETS[at]
     if (!next || !await relocate(dropCalls(tab, { bucket: next, folder: '', parent: '', index: up ? undefined : 0 }))) return
     focusTab(tab.id)
     $('space-status').textContent = `Moved ${name} to ${BUCKET_NAMES[next]}.`
@@ -1669,7 +1668,7 @@ function renderPanel() {
   $('favorites').classList.toggle('spread', favorites.length >= 5 && !buoyFs.length)
 
   if (!holds) section('favorites', [favorites, tab?.id, buoyFs.map((f) => [f.id, f.name]), ui.folder], () => [favorites.map((t) => favoriteTile(t, t.id === tab?.id)), buoyFs.map(folderTile)])
-  const plain = state.tabs.filter((t) => !t.favorite && !t.pinned && t.spaceId === space.id).length
+  const plain = state.tabs.filter((t) => isPlain(t) && t.spaceId === space.id).length
   // The title row is for Archive, Downloads, a rename and Incognito's close button; an ordinary space's name is on the Buoy, and the settings chips say where Settings is.
   $('space-head').hidden = ui.settings || !(ui.archive || ui.downloads || ui.renaming || space.incognito)
   section('space-head', [space.id, space.name, plain, windows, ui.renaming, ui.archive, ui.downloads, ui.downloads && ui.downloadItems.map((d) => [d.id, d.state, d.awaitingSave])], () => spaceHead(space, plain, windows))
@@ -1701,7 +1700,7 @@ function renderPanel() {
     const rebuilt = section('list', ui.downloads ? ['downloads', ui.downloadItems, ui.downloadFilter, state.settings.downloadAskWhere] : ui.archive ? [state.archive] : [tabs, others, ui.filter, state.spaces.map((s) => [s.name, s.color]), tab?.id, state.collapsed, state.deskSize, ui.folder, ui.folder && state.folders], () => {
       was = tops()
       const row = (t, depth) => tabRow(t, t.id === tab?.id, depth)
-      const flat = (g) => [g.top.map((t) => otherRow(t)), SECTIONS.filter(([bucket]) => bucket !== 'later').map(([bucket]) => trail(g.plain.filter((t) => t.bucket === bucket)).map(([t, depth]) => otherRow(t, depth)))]
+      const flat = (g) => [g.top.map((t) => otherRow(t)), SECTIONS.filter(([bucket]) => bucket !== 'folders').map(([bucket]) => trail(g.plain.filter((t) => t.bucket === bucket)).map(([t, depth]) => otherRow(t, depth)))]
       if (ui.downloads) return downloadRows()
       if (ui.archive) return archiveRows()
       const shownFolder = ui.folder && state.folders.find((f) => f.id === ui.folder)
@@ -1718,14 +1717,14 @@ function renderPanel() {
         ]
       }
       const all = ui.filter === 'all'
-      const statuses = ui.filter === 'later' ? [] : statusRows(tabs.filter((t) => !t.pinned), row, all ? null : ui.filter)
-      const pins = all || ui.filter === 'later' ? pinnedRows(space, tabs.filter((t) => t.pinned), row) : []
+      const statuses = ui.filter === 'folders' ? [] : statusRows(tabs.filter((t) => !t.folderId), row, all ? null : ui.filter)
+      const filed = all || ui.filter === 'folders' ? folderListRows(space, tabs.filter((t) => t.folderId), row) : []
       const any = (rows) => [rows].flat(Infinity).some(Boolean)
-      const empty = !all && !any(ui.filter === 'later' ? pins : statuses) && CHIPS.find(([key]) => key === ui.filter)[2]
+      const empty = !all && !any(ui.filter === 'folders' ? filed : statuses) && CHIPS.find(([key]) => key === ui.filter)[2]
       return [
         statuses,
-        all && any(pins) && pinnedHead(tabs.filter((t) => t.pinned && !t.userPeek).length),
-        pins,
+        all && any(filed) && foldersHead(tabs.filter((t) => t.folderId && !t.userPeek).length),
+        filed,
         empty && h('li', { class: 'hint', 'data-static': true }, empty),
         h('li', { class: 'row quiet', 'data-new-tab': true }, h('button', { id: 'new-tab', class: 'row-main', onclick: () => bar.focus() }, icon('plus'), h('span', { class: 'label' }, 'New tab'))),
         all && others.map((g) => [groupHead(g.space, g.top.length + g.plain.length), flat(g)])

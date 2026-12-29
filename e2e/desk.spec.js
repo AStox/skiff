@@ -1417,10 +1417,10 @@ test.describe('layer panel and Buoy', () => {
   test('a two finger swipe anywhere on the card or on an ear switches one space per gesture; vertical scrolling scrolls the list', async ({ skiff }) => {
     const first = (await skiff.state()).activeSpaceId
     const one = (await skiff.rpc('tabs.create', { url: skiff.origin + '/one' })).id
-    // Enough pinned rows that the list scrolls.
+    // Enough folder rows that the list scrolls.
     for (let i = 0; i < 25; i++) {
       const id = (await skiff.rpc('tabs.create', { url: skiff.origin + `/row${i}` })).id
-      await skiff.rpc('tabs.setPinned', { id, pinned: true })
+      await skiff.rpc('tabs.setFolder', { id, folder: 'Saved' })
     }
     await skiff.rpc('tabs.activate', { id: one })
     await skiff.rpc('spaces.create', { name: 'Second' })

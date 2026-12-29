@@ -21,17 +21,17 @@ const pickFromMenu = (skiff, label) => skiff.app.evaluate(({ Menu }, label) => {
   }
 }, label)
 
-const pinnedIn = async (skiff, folderId, path) => {
+const filedIn = async (skiff, folderId, path) => {
   const id = (await skiff.rpc('tabs.create', { url: `${skiff.origin}${path}`, activate: false })).id
-  await skiff.rpc('tabs.setPinned', { id, pinned: true, folderId })
+  await skiff.rpc('tabs.setFolder', { id, folderId })
   return id
 }
 
-// A folder of three pinned tabs, and one plain tab so something else is active.
+// A folder of three saved tabs, and one plain tab so something else is active.
 async function seed(skiff, { favorite = true } = {}) {
   const folder = await skiff.rpc('folders.create', { name: 'Infra' })
   const tabs = []
-  for (const path of ['/one?a', '/two?b', '/three?c']) tabs.push(await pinnedIn(skiff, folder.id, path))
+  for (const path of ['/one?a', '/two?b', '/three?c']) tabs.push(await filedIn(skiff, folder.id, path))
   const plain = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one?plain` })).id
   if (favorite) await skiff.rpc('folders.update', { id: folder.id, favorite: true })
   return { folder, tabs, plain, space: (await skiff.state()).activeSpaceId }
@@ -75,8 +75,8 @@ test('a folder on the Buoy opens a list of its tabs, a second click closes it an
 test('a subfolder\'s tabs show in the list under its name', async ({ skiff }) => {
   const root = await skiff.rpc('folders.create', { name: 'Docs' })
   const child = await skiff.rpc('folders.create', { name: 'Specs', parentId: root.id })
-  const top = await pinnedIn(skiff, root.id, '/one?top')
-  const deep = await pinnedIn(skiff, child.id, '/two?deep')
+  const top = await filedIn(skiff, root.id, '/one?top')
+  const deep = await filedIn(skiff, child.id, '/two?deep')
   await skiff.rpc('folders.update', { id: root.id, favorite: true })
   const buoy = await skiff.bar()
   await expect(pillFolder(buoy, child.id)).toHaveCount(0)
@@ -103,7 +103,7 @@ test('the tabs action while a folder is listed switches to the plain tab list', 
   expect(floatOpen(skiff, '/tablist.html')).toBe(true)
 })
 
-test('Remove from Buoy on the pill takes the folder off but leaves it under Pinned', async ({ skiff }) => {
+test('Remove from Buoy on the pill takes the folder off but leaves it under Folders', async ({ skiff }) => {
   const { folder } = await seed(skiff)
   const buoy = await skiff.bar()
   await pickFromMenu(skiff, 'Remove from Buoy')
@@ -149,7 +149,7 @@ test('Show on Buoy from the card adds a tile that shows only that folder; All ta
   await expect(card.locator(`#list [data-tab-id="${plain}"]`)).toBeVisible()
 })
 
-test('dragging a folder head from Pinned onto the favorites row puts it on the Buoy', async ({ skiff }) => {
+test('dragging a folder head from Folders onto the favorites row puts it on the Buoy', async ({ skiff }) => {
   const { folder } = await seed(skiff, { favorite: false })
   const card = await skiff.card()
   const head = card.locator(`#list li[data-folder-id="${folder.id}"]`)

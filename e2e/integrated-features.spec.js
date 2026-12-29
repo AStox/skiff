@@ -166,7 +166,7 @@ test('profiles, folders, downloads and revocable HTTP grants are real host bound
   expect(await (await skiff.page('/isolated')).evaluate(() => document.cookie)).not.toContain('fixture-session')
   const folder = await skiff.rpc('folders.create', { name: 'Parent' })
   const nested = await skiff.rpc('folders.create', { name: 'Child', parentId: folder.id })
-  await skiff.rpc('tabs.setPinned', { id: isolated.id, pinned: true, folderId: nested.id })
+  await skiff.rpc('tabs.setFolder', { id: isolated.id, folderId: nested.id })
   expect((await skiff.state()).tabs.find((t) => t.id === isolated.id).folderId).toBe(nested.id)
   await skiff.rpc('settings.set', { downloadAskWhere: false, downloadDirectory: skiff.root })
   await skiff.rpc('tabs.navigate', { id: isolated.id, url: skiff.origin + '/download' })

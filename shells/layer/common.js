@@ -250,7 +250,7 @@ function spaceSwiper(expose = false) {
 
 // The base page fills the desk window; every other view learns its size from the state.
 const deskSize = (state) => state?.deskSize || { width: innerWidth, height: innerHeight }
-const isPlain = (t) => !t.favorite && !t.pinned
+const isPlain = (t) => !t.favorite && !t.folderId
 
 function folderPath(state, folder) {
   const parts = [folder.name]
@@ -258,16 +258,16 @@ function folderPath(state, folder) {
   return parts.join(' / ')
 }
 const buoyFolders = (state, spaceId) => (state.folders || []).filter((f) => f.spaceId === spaceId && f.favorite)
-// The folder and its subfolders depth first, each with its pinned tabs.
+// The folder and its subfolders depth first, each with its tabs.
 function folderGroups(state, folder, depth = 0) {
-  const tabs = state.tabs.filter((t) => t.pinned && !t.favorite && t.folderId === folder.id)
+  const tabs = state.tabs.filter((t) => !t.favorite && t.folderId === folder.id)
   return [{ folder, depth, tabs }, ...state.folders.filter((f) => f.parentId === folder.id).flatMap((f) => folderGroups(state, f, depth + 1))]
 }
-// The space's tabs in the core's order: favorites, pinned, then the ordinary tabs in trail order.
+// The space's tabs in the core's order: favorites, folder tabs, then the ordinary tabs in trail order.
 function visibleTabs(state, spaceId) {
   const tabs = state.tabs.filter((t) => t.spaceId === spaceId)
   const trail = (parentId) => tabs.filter((t) => isPlain(t) && t.parentId === parentId).flatMap((t) => [t, ...trail(t.id)])
-  return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.pinned && !t.favorite), ...trail(undefined)]
+  return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.folderId && !t.favorite), ...trail(undefined)]
 }
 // The core's cascade for a shown tab that has never been placed.
 function defaultRect(state, tab) {
@@ -722,8 +722,8 @@ async function tabContextMenu(event, tab, state, { onRename, onError } = {}) {
     if (tab.favorite && !open) return run('tabs.close', { id: tab.id })
     return
   }
-  if (pick === 'folder:none') return run('tabs.setPinned', { id: tab.id, pinned: false })
-  if (pick.startsWith('folder:')) return run('tabs.setPinned', { id: tab.id, pinned: true, folderId: pick.slice(7) })
+  if (pick === 'folder:none') return run('tabs.setFolder', { id: tab.id, folderId: null })
+  if (pick.startsWith('folder:')) return run('tabs.setFolder', { id: tab.id, folderId: pick.slice(7) })
   if (pick.startsWith('space:')) return run('tabs.move', { id: tab.id, spaceId: pick.slice(6) })
   if (pick === 'save') return run('tabs.savePage', { id: tab.id })
   if (pick === 'print') return run('tabs.print', { id: tab.id })

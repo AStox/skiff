@@ -222,9 +222,9 @@ function pick(kind, item) {
     if (!url) return null
     value.url = url
     text('title'); ref('spaceId'); ref('profileId'); ref('folderId'); ref('parentId'); ref('deskParentId')
-    bool('favorite'); bool('pinned'); bool('trailCollapsed'); bool('archived')
+    bool('favorite'); bool('trailCollapsed'); bool('archived')
     num('order')
-    if (!item.favorite && !item.pinned && !item.archived) {
+    if (!item.favorite && !item.folderId && !item.archived) {
       const status = item.status === 'progress' ? 'active' : item.status
       if (['unread', 'active', 'done'].includes(status)) value.status = status
       if (status === 'done' && Number.isSafeInteger(item.doneAt) && item.doneAt >= 0) value.doneAt = item.doneAt
@@ -400,7 +400,8 @@ function apply(journal, s) {
       }
       continue
     }
-    const { archived: isArchived, archivedAt, ...value } = record.value
+    const { archived: isArchived, archivedAt, pinned: legacyPinned, ...value } = record.value
+    if (legacyPinned && !value.folderId) value.favorite = true
     // Missing-space tabs stay recoverable in the archive; restore chooses a normal fallback.
     const destination = isArchived || !spaceExists(value.spaceId) ? s.archive : s.tabs
     const source = destination === s.archive ? s.tabs : s.archive
@@ -412,7 +413,7 @@ function apply(journal, s) {
       ...(existing?.arcSourceId !== undefined && { arcSourceId: existing.arcSourceId }),
       ...(existing?.arcSourceKind !== undefined && { arcSourceKind: existing.arcSourceKind }),
       ...(opened?.status === 'progress' && value.status === 'active' && { status: 'progress' }),
-      ...(opened?.desk ? { desk: opened.desk } : !opened && destination === s.tabs && s.deskSize && !value.favorite && !value.pinned ? { desk: hiddenDesk(s, { ...value, id }) } : {}),
+      ...(opened?.desk ? { desk: opened.desk } : !opened && destination === s.tabs && s.deskSize && !value.favorite && !value.folderId ? { desk: hiddenDesk(s, { ...value, id }) } : {}),
       ...(destination === s.archive ? { archivedAt: archivedAt ?? archived?.archivedAt ?? Date.now() } : { createdAt: opened?.createdAt ?? Date.now(), lastActiveAt: opened?.lastActiveAt ?? Date.now(), favorite: value.favorite ?? false })
     }
     const current = destination.find((item) => item.id === id)

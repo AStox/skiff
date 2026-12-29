@@ -94,9 +94,9 @@ const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v)
 const findSpace = (s, id) => s.spaces.find((x) => x.id === id)
 const findTab = (s, id) => s.tabs.find((x) => x.id === id)
 const activeTab = (s) => findTab(s, s.activeTabId)
-const isPlain = (t) => !t.favorite && !t.pinned
-const BUCKETS = ['favorites', 'unread', 'active', 'progress', 'later', 'done']
-const bucketOf = (t) => (t.favorite ? 'favorites' : t.pinned ? 'later' : t.status || 'active')
+const isPlain = (t) => !t.favorite && !t.folderId
+const BUCKETS = ['favorites', 'unread', 'active', 'progress', 'folders', 'done']
+const bucketOf = (t) => (t.favorite ? 'favorites' : t.folderId ? 'folders' : t.status || 'active')
 const mark = (tab, status, now) => {
   tab.status = status
   if (status === 'done') tab.doneAt = now
@@ -110,7 +110,7 @@ const unmark = (tab) => {
 const visibleTabs = (s, spaceId = s.activeSpaceId) => {
   const tabs = s.tabs.filter((t) => t.spaceId === spaceId && !t.userPeek)
   const trail = (parentId) => tabs.filter((t) => isPlain(t) && t.parentId === parentId).flatMap((t) => [t, ...(t.trailCollapsed ? [] : trail(t.id))])
-  return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.pinned && !t.favorite), ...trail(undefined)]
+  return [...tabs.filter((t) => t.favorite), ...tabs.filter((t) => t.folderId && !t.favorite), ...trail(undefined)]
 }
 const isIncognito = (s, spaceId) => !!findSpace(s, spaceId)?.incognito
 // One desk holds every ordinary space's windows; the incognito space has a desk of its own.
@@ -349,7 +349,7 @@ function release(s, tab) {
   }
   if (s.activeTabId !== tab.id) return
   // Closing the tab you are in never lands you on an agent's tab, and picks across every space sharing this desk & desktop.
-  const list = deskVisibleTabs(s, tab.spaceId).filter((t) => (!(t.pinned || t.favorite) || t === tab) && (t === tab || !t.agent) && (!s.desktops || t.desktopId === tab.desktopId))
+  const list = deskVisibleTabs(s, tab.spaceId).filter((t) => (isPlain(t) || t === tab) && (t === tab || !t.agent) && (!s.desktops || t.desktopId === tab.desktopId))
   // On the desk the window beneath comes forward, the opener first, so no other window changes place.
   const beneath = tab.desk && shownTabs(s, tab.spaceId).filter((t) => t !== tab && t.desk && !t.agent)
   const next = (beneath?.find((t) => t.id === tab.parentId) || beneath?.at(-1)) || list[list.indexOf(tab) + 1] || list[list.indexOf(tab) - 1] || null
@@ -441,7 +441,7 @@ function refreshFolderLabels(s) {
   for (const tab of s.tabs) {
     const value = s.folders.find((x) => x.id === tab.folderId && x.spaceId === tab.spaceId)
     if (value) tab.folder = folderPath(s, value)
-    else if (tab.folderId) { delete tab.folderId; tab.folder = '' }
+    else if (tab.folderId) { delete tab.folderId; delete tab.folder; if (!tab.favorite) mark(tab, 'active') }
   }
 }
 
@@ -542,7 +542,7 @@ function removeFolder(s, p) {
   for (const item of s.folders) if (item.parentId === value.id) item.parentId = value.parentId
   for (const tab of s.tabs.filter((t) => t.folderId === value.id)) {
     if (value.parentId) tab.folderId = value.parentId
-    else { delete tab.folderId; tab.folder = '' }
+    else { delete tab.folderId; delete tab.folder; if (!tab.favorite) mark(tab, 'active') }
   }
   s.folders.splice(s.folders.indexOf(value), 1)
   refreshFolderLabels(s)
@@ -761,7 +761,9 @@ function loadOrganization(s, raw) {
     }
   }
   for (const tab of s.tabs) {
-    if (!tab.pinned || tab.favorite) { delete tab.folderId; continue }
+    const wasPinned = tab.pinned === true
+    delete tab.pinned
+    if (tab.favorite) { delete tab.folderId; delete tab.folder; continue }
     let value = s.folders.find((x) => x.id === tab.folderId && x.spaceId === tab.spaceId)
     if (!value && typeof tab.folder === 'string' && tab.folder) {
       // A legacy label is one literal name, not a guessed hierarchy.
@@ -769,7 +771,11 @@ function loadOrganization(s, raw) {
       if (!value) { value = { id: newId('f'), name: tab.folder, spaceId: tab.spaceId, parentId: null, collapsed: false }; s.folders.push(value) }
     }
     if (value) tab.folderId = value.id
-    else delete tab.folderId
+    else {
+      delete tab.folderId
+      delete tab.folder
+      if (wasPinned) tab.favorite = true
+    }
   }
   for (const [key, collapsed] of Object.entries(Array.isArray(raw.folders) ? {} : s.collapsed)) {
     if (!collapsed) continue
@@ -982,7 +988,7 @@ function createTab(s, p, now, chat) {
 
 const userTab = (s, id) => {
   const tab = getTab(s, id)
-  if (tab.userPeek) throw bad('Unpromoted peeks cannot be moved, pinned or made favorites')
+  if (tab.userPeek) throw bad('Unpromoted peeks cannot be moved, filed in a folder or made favorites')
   return tab
 }
 
@@ -997,7 +1003,7 @@ function unloadTab(s, p) {
     for (const [d, id] of Object.entries(s.activeTabByDesktop)) if (id === tab.id) delete s.activeTabByDesktop[d]
   }
   if (s.activeTabId === tab.id) {
-    const next = s.tabs.filter((t) => t !== tab && !t.favorite && !t.pinned && !t.agent && sameDesk(s, t.spaceId, tab.spaceId) && (!s.desktops || t.desktopId === tab.desktopId) && isShown(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0] || null
+    const next = s.tabs.filter((t) => t !== tab && isPlain(t) && !t.agent && sameDesk(s, t.spaceId, tab.spaceId) && (!s.desktops || t.desktopId === tab.desktopId) && isShown(s, t)).sort((a, b) => b.lastActiveAt - a.lastActiveAt)[0] || null
     setActiveTab(s, next)
     if (next) look(s)
   }
@@ -1011,7 +1017,7 @@ function closeTab(s, p, now) {
     dropTab(s, tab)
     return { closed: tab.id }
   }
-  if (!tab.favorite && !tab.pinned) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
+  if (isPlain(tab)) return archiveTab(s, tab, now) ? { archived: tab.id } : { closed: tab.id }
   releaseAgent(tab)
   return unloadTab(s, p)
 }
@@ -1075,7 +1081,7 @@ function moveTab(s, p, now) {
     }
   }
   s.tabs.splice(s.tabs.indexOf(tab), 1)
-  const peers = s.tabs.filter((t) => t.spaceId === tab.spaceId && t.favorite === tab.favorite && !t.pinned === !tab.pinned && (t.folder || '') === (tab.folder || '') && t.parentId === tab.parentId)
+  const peers = s.tabs.filter((t) => t.spaceId === tab.spaceId && Boolean(t.favorite) === Boolean(tab.favorite) && (t.folderId || '') === (tab.folderId || '') && t.parentId === tab.parentId)
   const before = p.index === undefined ? undefined : peers[p.index]
   const at = before ? s.tabs.indexOf(before) : peers.length ? s.tabs.indexOf(peers.at(-1)) + 1 : s.tabs.length
   s.tabs.splice(at, 0, tab)
@@ -1087,36 +1093,44 @@ function moveTab(s, p, now) {
 function setFavorite(s, p, now) {
   const tab = userTab(s, p.id)
   if (typeof p.favorite !== 'boolean') throw bad('favorite must be true or false')
-  if (p.favorite) detach(s, tab)
-  if (p.favorite) delete tab.folderId
-  if (p.favorite) unmark(tab)
-  else if (tab.favorite) mark(tab, 'active', now)
-  return Object.assign(tab, { favorite: p.favorite, lastActiveAt: now }, p.favorite && { pinned: false, folder: '' })
+  if (p.favorite) {
+    detach(s, tab)
+    delete tab.folderId
+    delete tab.folder
+    unmark(tab)
+  } else if (tab.favorite) mark(tab, 'active', now)
+  return Object.assign(tab, { favorite: p.favorite, lastActiveAt: now })
 }
 
-function setPinned(s, p, now) {
+function setFolder(s, p, now) {
   const tab = userTab(s, p.id)
-  if (typeof p.pinned !== 'boolean') throw bad('pinned must be true or false')
-  const group = p.pinned ? (p.folderId ? getFolder(s, p.folderId) : ensureFolder(s, tab.spaceId, folder(p.folder))) : null
+  const label = p.folder !== undefined ? folder(p.folder) : ''
+  const group = p.folderId ? getFolder(s, p.folderId) : (label ? ensureFolder(s, tab.spaceId, label) : null)
   if (group && group.spaceId !== tab.spaceId) throw bad('Folder must be in the tab space')
-  if (p.pinned) detach(s, tab)
-  if (p.pinned && tab.favorite) setFavorite(s, { id: tab.id, favorite: false }, now)
-  if (group) tab.folderId = group.id
-  else delete tab.folderId
-  if (p.pinned) unmark(tab)
-  else if (tab.pinned) mark(tab, 'active', now)
-  return Object.assign(tab, { pinned: p.pinned, folder: group ? folderPath(s, group) : '', lastActiveAt: now })
+  const wasInFolder = Boolean(tab.folderId)
+  if (group) {
+    detach(s, tab)
+    if (tab.favorite) setFavorite(s, { id: tab.id, favorite: false }, now)
+    unmark(tab)
+    tab.folderId = group.id
+    tab.folder = folderPath(s, group)
+  } else {
+    delete tab.folderId
+    delete tab.folder
+    if (wasInFolder && !tab.favorite) mark(tab, 'active', now)
+  }
+  tab.lastActiveAt = now
+  return tab
 }
 
-// Moves by hand; progress is only ever set by a page or chat starting to work.
+// Moves by hand; progress is only ever set by a page or chat starting to work, and folders need setFolder.
 function setBucket(s, p, now) {
   const tab = userTab(s, p.id)
-  if (!BUCKETS.includes(p.bucket) || p.bucket === 'progress') throw bad(`bucket must be one of ${BUCKETS.filter((b) => b !== 'progress').join(', ')}`)
+  if (!['favorites', 'unread', 'active', 'done'].includes(p.bucket)) throw bad('bucket must be one of favorites, unread, active, done')
   if (bucketOf(tab) === p.bucket) return tab
   if (p.bucket === 'favorites') return setFavorite(s, { id: tab.id, favorite: true }, now)
-  if (p.bucket === 'later') return setPinned(s, { id: tab.id, pinned: true, folder: '' }, now)
   if (tab.favorite) setFavorite(s, { id: tab.id, favorite: false }, now)
-  if (tab.pinned) setPinned(s, { id: tab.id, pinned: false }, now)
+  if (tab.folderId) setFolder(s, { id: tab.id, folderId: null }, now)
   mark(tab, p.bucket, now)
   return tab
 }
@@ -1300,8 +1314,8 @@ function setCollapsed(s, p) {
   return null
 }
 
-// ponytail: pinned tabs are skipped because the state does not know which are loaded
-const cycleList = (s) => deskVisibleTabs(s).filter((t) => !t.pinned && onDesktop(s, t))
+// ponytail: folder tabs are skipped because the state does not know which are loaded
+const cycleList = (s) => deskVisibleTabs(s).filter((t) => !t.folderId && onDesktop(s, t))
 
 function cycleTab(s, p, now) {
   const d = delta(p.delta)
@@ -1957,7 +1971,8 @@ function importSetup(s, setup, now) {
       const value = importedFolders.get(item.folderSourceId) || ensureFolder(s, space.id, folder(item.folder))
       const group = value ? folderPath(s, value) : ''
       const destination = value?.spaceId || space.id
-      const fresh = add('pinned', item, { spaceId: destination, pinned: true, folder: group, ...(value && { folderId: value.id }) }, (t) => !t.favorite && t.spaceId === destination && t.pinned && (value ? t.folderId === value.id : !t.folderId && !t.folder))
+      const fields = value ? { spaceId: destination, folderId: value.id, folder: group } : { spaceId: destination, favorite: true }
+      const fresh = add('pinned', item, fields, (t) => t.spaceId === destination && (value ? !t.favorite && t.folderId === value.id : t.favorite))
       if (fresh && value && !known.has(value.id)) value.collapsed = true
     }
     refreshFolderLabels(s)
@@ -2035,7 +2050,7 @@ module.exports = {
   createFolder, updateFolder, moveFolder, removeFolder, setTrailCollapsed, refreshFolderLabels,
   createProfile, updateProfile, removeProfile, assignProfile, setLinkRule, removeLinkRule, routeLink,
   setSplit, resizeSplit, clearSplit, createPeek, promotePeek, dismissPeek,
-  createTab, closeTab, unloadTab, renameTab, activateTab, navigateTab, moveTab, setFavorite, setPinned, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, WALK_MS, previousTabId, previousTab, selectTab,
+  createTab, closeTab, unloadTab, renameTab, activateTab, navigateTab, moveTab, setFavorite, setFolder, setBucket, bucketOf, look, settle, chatState, setCollapsed, cycleTab, WALK_MS, previousTabId, previousTab, selectTab,
   placeDesk, tileDesk, deskLayouts, arrange, arrangedArea, cullPlaced, hideDesk, showDesk, defaultDesk, thumbnailTabs, restore, removeArchived, clearArchive, sweep, setSettings, importSetup,
   agentCall, handToAgent, agentEnd, releaseAgent, agentRequest, agentAnswer, takeOver, giveBack, agentFinish, agentSweep, setAgentPanel, agentInsets
 }

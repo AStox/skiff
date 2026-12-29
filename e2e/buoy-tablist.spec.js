@@ -17,7 +17,7 @@ test('two tabs of one URL at the same place on the desk both show in the tab lis
   }
   await expect.poll(async () => (await skiff.state()).tabs.filter((t) => t.title === 'Fixture reading').length).toBe(2)
   const space = (await skiff.state()).activeSpaceId
-  const mine = async () => (await skiff.state()).tabs.filter((t) => t.spaceId === space && !t.favorite && !t.pinned).map((t) => t.id)
+  const mine = async () => (await skiff.state()).tabs.filter((t) => t.spaceId === space && !t.favorite && !t.folderId).map((t) => t.id)
   expect((await mine()).sort()).toEqual([...ids].sort())
 
   // Each window's ear is where its title shows; stacked exactly, the back one's stands beside the front one's.

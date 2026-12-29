@@ -219,18 +219,18 @@ test('an agent tab starts as a hidden desk window with a badge and dot, picking 
   expect(restored.agent).toBeUndefined()
 })
 
-test('closing a pinned or favorite agent tab unloads it, releases the agent, and drops a pinned one from the Buoy', async ({ skiff }) => {
+test('closing a folder or favorite agent tab unloads it, releases the agent, and drops a folder one from the Buoy', async ({ skiff }) => {
   const buoy = await skiff.bar()
-  const pinned = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/one', agent: 'bb' })
-  await skiff.rpc('tabs.setPinned', { id: pinned.id, pinned: true })
-  await expect(buoy.locator(`.buoy-tab[data-tab-id="${pinned.id}"].agent-tab`)).toHaveCount(1)
+  const filed = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/one', agent: 'bb' })
+  await skiff.rpc('tabs.setFolder', { id: filed.id, folder: 'Saved' })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${filed.id}"].agent-tab`)).toHaveCount(1)
 
-  expect(await skiff.rpc('tabs.close', { id: pinned.id })).toEqual({ unloaded: pinned.id })
-  await expect(buoy.locator(`.buoy-tab[data-tab-id="${pinned.id}"]`)).toHaveCount(0)
+  expect(await skiff.rpc('tabs.close', { id: filed.id })).toEqual({ unloaded: filed.id })
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${filed.id}"]`)).toHaveCount(0)
   await expect.poll(() => agentWindows(skiff)).toBe(0)
-  const afterPin = (await skiff.state()).tabs.find((t) => t.id === pinned.id)
-  expect(afterPin).toMatchObject({ pinned: true })
-  expect(afterPin.agent).toBeUndefined()
+  const afterFiled = (await skiff.state()).tabs.find((t) => t.id === filed.id)
+  expect(afterFiled).toMatchObject({ folder: 'Saved', favorite: false })
+  expect(afterFiled.agent).toBeUndefined()
 
   const fav = await skiff.rpc('tabs.create', { url: skiff.origin + '/agent/two' })
   await skiff.rpc('tabs.setFavorite', { id: fav.id, favorite: true })

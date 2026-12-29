@@ -411,7 +411,7 @@ test('folder merges rebuild canonical legacy labels and collapse paths without s
     { id: 'docs', name: 'Docs', spaceId: 'home', parentId: null, collapsed: false },
     { id: 'specs', name: 'Specs', spaceId: 'home', parentId: 'docs', collapsed: true }
   )
-  a.state.tabs.push({ ...tab('nested'), folderId: 'specs', pinned: true })
+  a.state.tabs.push({ ...tab('nested'), folderId: 'specs' })
   pair(a, b, { transport: 'folder', directory: f.shared })
   await a.sync.now(); await b.sync.now()
   assert.equal(b.state.tabs.find((item) => item.id === 'nested').folder, 'Docs / Specs')

@@ -191,24 +191,24 @@ test('load keeps only saved favicon paths on tabs and archive entries', () => {
   assert.equal(S.navigateTab(s, { id: 'ok', url: 'https://elsewhere.example/' }, 2).favicon, '')
 })
 
-test('a tab opened from a plain tab nests under it; favorite, pinned and foreign openers start a root', () => {
+test('a tab opened from a plain tab nests under it; favorite, folder and foreign openers start a root', () => {
   const s = S.load()
   const work = S.createSpace(s, { name: 'Work' })
   const root = S.createTab(s, { url: 'root.example' }, 0)
   assert.equal(S.createTab(s, { url: 'child.example', parentId: root.id }, 0).parentId, root.id)
   const fav = S.createTab(s, { url: 'fav.example' }, 0)
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  const pinned = S.createTab(s, { url: 'pinned.example' }, 0)
-  S.setPinned(s, { id: pinned.id, pinned: true }, 0)
-  for (const parentId of [fav.id, pinned.id, 'missing', undefined]) assert.equal('parentId' in S.createTab(s, { url: 'x.example', parentId }, 0), false)
+  const filed = S.createTab(s, { url: 'filed.example' }, 0)
+  S.setFolder(s, { id: filed.id, folder: 'Saved' }, 0)
+  for (const parentId of [fav.id, filed.id, 'missing', undefined]) assert.equal('parentId' in S.createTab(s, { url: 'x.example', parentId }, 0), false)
   assert.equal('parentId' in S.createTab(s, { url: 'y.example', parentId: root.id, spaceId: work.id }, 0), false)
 })
 
 test('plain tabs show in trail order, and closing a middle tab hands its children to its parent', () => {
   const s = S.load()
   const open = (name, parent) => S.createTab(s, { url: `${name}.example`, parentId: parent?.id }, 0)
-  const pinned = open('pinned')
-  S.setPinned(s, { id: pinned.id, pinned: true }, 0)
+  const filed = open('filed')
+  S.setFolder(s, { id: filed.id, folder: 'Saved' }, 0)
   const a = open('a')
   const b = open('b')
   const a1 = open('a1', a)
@@ -216,12 +216,12 @@ test('plain tabs show in trail order, and closing a middle tab hands its childre
   const a2 = open('a2', a)
   const fav = open('fav')
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, pinned, a, a1, a1x, a2, b]))
+  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, filed, a, a1, a1x, a2, b]))
 
   S.activateTab(s, { id: a.id }, 1)
   assert.deepEqual([1, 2, 3, 4, 5, 6].map(() => S.cycleTab(s, { delta: 1 }, 2).id), ids([a1, a1x, a2, b, fav, a]))
   S.moveTab(s, { id: a2.id, index: 0 }, 3)
-  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, pinned, a, a2, a1, a1x, b]))
+  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, filed, a, a2, a1, a1x, b]))
 
   S.activateTab(s, { id: a1.id }, 4)
   S.closeTab(s, {}, 5)
@@ -229,16 +229,16 @@ test('plain tabs show in trail order, and closing a middle tab hands its childre
   assert.equal(a1x.parentId, a.id)
   S.closeTab(s, { id: a.id }, 6)
   assert.deepEqual(['parentId' in a1x, 'parentId' in a2], [false, false])
-  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, pinned, b, a2, a1x]))
+  assert.deepEqual(ids(S.visibleTabs(s)), ids([fav, filed, b, a2, a1x]))
   assert.equal(s.archive.some((entry) => 'parentId' in entry), false)
   assert.equal('parentId' in S.restore(s, { id: a1.id }, 7), false)
 })
 
-test('pinning, favoriting or moving a tab to another space detaches it from its trail', () => {
+test('filing in a folder, favoriting or moving a tab to another space detaches it from its trail', () => {
   const s = S.load()
   const work = S.createSpace(s, { name: 'Work' })
   for (const change of [
-    (tab) => S.setPinned(s, { id: tab.id, pinned: true }, 1),
+    (tab) => S.setFolder(s, { id: tab.id, folder: 'Saved' }, 1),
     (tab) => S.setFavorite(s, { id: tab.id, favorite: true }, 1),
     (tab) => S.moveTab(s, { id: tab.id, spaceId: work.id }, 1)
   ]) {
@@ -250,18 +250,19 @@ test('pinning, favoriting or moving a tab to another space detaches it from its 
   }
 })
 
-test('load drops a parentId that is missing, crosses spaces, names a pinned or favorite tab, or loops', () => {
+test('load drops a parentId that is missing, crosses spaces, names a folder or favorite tab, or loops', () => {
   const tab = (id, fields) => ({ id, spaceId: 'home', url: `https://${id}.example/`, ...fields })
   const s = S.load({
     spaces: [{ id: 'home', name: 'Home', color: '#4f6bed' }, { id: 'work', name: 'Work', color: '#4f6bed' }],
+    folders: [{ id: 'f1', name: 'Docs', spaceId: 'home', parentId: null }],
     tabs: [
       tab('root'), tab('ok', { parentId: 'root' }), tab('orphan', { parentId: 'missing' }), tab('far', { parentId: 'root', spaceId: 'work' }),
-      tab('pin', { pinned: true }), tab('underPin', { parentId: 'pin' }), tab('fav', { favorite: true, parentId: 'root' }),
+      tab('filed', { folderId: 'f1' }), tab('underFiled', { parentId: 'filed' }), tab('fav', { favorite: true, parentId: 'root' }),
       tab('x', { parentId: 'y' }), tab('y', { parentId: 'x' }), tab('self', { parentId: 'self' })
     ]
   })
   assert.deepEqual(s.tabs.filter((t) => t.parentId).map((t) => [t.id, t.parentId]), [['ok', 'root'], ['y', 'x']])
-  assert.deepEqual(ids(S.visibleTabs(s, 'home')), ['fav', 'pin', 'root', 'ok', 'orphan', 'underPin', 'x', 'y', 'self'])
+  assert.deepEqual(ids(S.visibleTabs(s, 'home')), ['fav', 'filed', 'root', 'ok', 'orphan', 'underFiled', 'x', 'y', 'self'])
 })
 
 test('resolveInput turns addresses into URLs and everything else into a search', () => {
@@ -307,41 +308,43 @@ test('navigation refuses anything that is not http or https', () => {
   assert.equal(tab.url, 'https://example.com/')
 })
 
-test('a pinned tab survives the sweep', () => {
+test('a folder tab survives the sweep and is not automatically favorited', () => {
   const s = S.load()
-  const pinned = S.createTab(s, { url: 'pinned.example' }, 0)
-  S.setPinned(s, { id: pinned.id, pinned: true, folder: ' Docs ' }, 0)
+  const filed = S.createTab(s, { url: 'filed.example' }, 0)
+  S.setFolder(s, { id: filed.id, folder: ' Docs ' }, 0)
   const plain = S.createTab(s, { url: 'plain.example' }, 0)
   const active = S.createTab(s, { url: 'active.example' }, 0)
-  assert.equal(pinned.folder, 'Docs')
+  assert.equal(filed.folder, 'Docs')
+  assert.equal(filed.favorite, false)
+  assert.equal(s.folders[0].favorite, undefined)
   assert.deepEqual(sweep(s, 1000 * HOUR), [plain.id])
-  assert.deepEqual(ids(s.tabs), [pinned.id, active.id])
+  assert.deepEqual(ids(s.tabs), [filed.id, active.id])
 })
 
-test('closing a pinned or favorite tab keeps it and shows the most recent unpinned tab', () => {
+test('closing a folder or favorite tab keeps it and shows the most recent ordinary tab', () => {
   const s = S.load()
   const home = s.activeSpaceId
-  const [recent, stale, pinned, fav] = ['recent', 'stale', 'pinned', 'fav'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
-  S.setPinned(s, { id: pinned.id, pinned: true }, 0)
+  const [recent, stale, filed, fav] = ['recent', 'stale', 'filed', 'fav'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 0)
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
 
-  for (const tab of [pinned, fav]) {
+  for (const tab of [filed, fav]) {
     S.activateTab(s, { id: tab.id }, 1)
     recent.lastActiveAt = 5
     stale.lastActiveAt = 2
     assert.deepEqual(S.closeTab(s, {}, 6), { unloaded: tab.id })
     assert.equal(s.activeTabBySpace[home], recent.id)
   }
-  assert.deepEqual(ids(s.tabs), [recent.id, stale.id, pinned.id, fav.id])
+  assert.deepEqual(ids(s.tabs), [recent.id, stale.id, filed.id, fav.id])
   assert.equal(s.archive.length, 0)
 })
 
-test('closing the last ordinary tab never brings a favorite or pinned tab forward', () => {
+test('closing the last ordinary tab never brings a favorite or folder tab forward', () => {
   const s = S.load()
   const home = s.activeSpaceId
-  const [fav, pinned, tab] = ['fav', 'pinned', 'tab'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
+  const [fav, filed, tab] = ['fav', 'filed', 'tab'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  S.setPinned(s, { id: pinned.id, pinned: true }, 0)
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 0)
   S.activateTab(s, { id: tab.id }, 1)
   assert.deepEqual(S.closeTab(s, {}, 2), { archived: tab.id })
   assert.equal(s.activeTabBySpace[home], undefined)
@@ -567,8 +570,8 @@ test('a chat records its machine through save, load and the archive; a chat with
 test('selectTab shows a tab by its place in Ctrl+Tab order', () => {
   const s = S.load()
   const open = (name) => S.createTab(s, { url: `${name}.example` }, 0)
-  const pinned = open('pinned')
-  S.setPinned(s, { id: pinned.id, pinned: true }, 0)
+  const filed = open('filed')
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 0)
   const a = open('a')
   const b = open('b')
   const fav = open('fav')
@@ -673,13 +676,13 @@ test('activating a desk tab brings it to the front; z is one order across spaces
   assert.equal(s.activeSpaceId, work.id)
 })
 
-test('every ordinary tab is a window; favorites and pinned tabs only while active or once activated on a desk', () => {
+test('every ordinary tab is a window; favorites and folder tabs only while active or once activated on a desk', () => {
   const s = S.load()
   const rect = { x: 0, y: 0, width: 300, height: 200 }
   const fav = S.createTab(s, { url: 'fav.example', activate: false }, 1)
   S.setFavorite(s, { id: fav.id, favorite: true }, 1)
-  const pin = S.createTab(s, { url: 'pin.example', activate: false }, 1)
-  S.setPinned(s, { id: pin.id, pinned: true }, 1)
+  const filed = S.createTab(s, { url: 'filed.example', activate: false }, 1)
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 1)
   const a = S.createTab(s, { url: 'a.example', activate: false }, 1)
   const b = S.createTab(s, { url: 'b.example', activate: false }, 1)
   const c = S.createTab(s, { url: 'c.example', activate: false }, 1)
@@ -697,10 +700,10 @@ test('every ordinary tab is a window; favorites and pinned tabs only while activ
   S.activateTab(s, { id: b.id }, 4)
   assert.deepEqual(ids(S.shownTabs(s)), [c.id, a.id, b.id])
   s.deskSize = { width: 1000, height: 800 }
-  S.activateTab(s, { id: pin.id }, 5)
-  assert.deepEqual(pin.desk, { ...S.defaultDesk(s, pin), z: 2 })
+  S.activateTab(s, { id: filed.id }, 5)
+  assert.deepEqual(filed.desk, { ...S.defaultDesk(s, filed), z: 2 })
   S.activateTab(s, { id: b.id }, 6)
-  assert.deepEqual(ids(S.shownTabs(s)), [c.id, a.id, pin.id, b.id])
+  assert.deepEqual(ids(S.shownTabs(s)), [c.id, a.id, filed.id, b.id])
 })
 
 test('one desk: every ordinary space shows together, switching space changes neither active tab nor z-order, incognito stays apart', () => {
@@ -1179,13 +1182,13 @@ test('closing an agent tab archives it like any tab, and it restores as a plain 
   assert.deepEqual(ids(s.archive), [b.id])
 })
 
-test('closing a pinned or favorite agent tab unloads it and releases the agent', () => {
+test('closing a folder or favorite agent tab unloads it and releases the agent', () => {
   const s = S.load()
-  const pinned = S.createTab(s, { url: 'pinned.example', agent: 'bb', thread: 'thr_abc123' }, 1)
-  S.setPinned(s, { id: pinned.id, pinned: true }, 2)
-  S.takeOver(s, { id: pinned.id }, 3)
-  assert.deepEqual(S.closeTab(s, { id: pinned.id }, 4), { unloaded: pinned.id })
-  assert.deepEqual([pinned.pinned, pinned.agent, pinned.agentState, pinned.agentControl, pinned.agentThread, pinned.agentPanel], [true, undefined, undefined, undefined, undefined, undefined])
+  const filed = S.createTab(s, { url: 'filed.example', agent: 'bb', thread: 'thr_abc123' }, 1)
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 2)
+  S.takeOver(s, { id: filed.id }, 3)
+  assert.deepEqual(S.closeTab(s, { id: filed.id }, 4), { unloaded: filed.id })
+  assert.deepEqual([Boolean(filed.folderId), filed.agent, filed.agentState, filed.agentControl, filed.agentThread, filed.agentPanel], [true, undefined, undefined, undefined, undefined, undefined])
 
   const fav = S.createTab(s, { url: 'fav.example' }, 5)
   S.setFavorite(s, { id: fav.id, favorite: true }, 6)
@@ -1194,21 +1197,21 @@ test('closing a pinned or favorite agent tab unloads it and releases the agent',
   assert.deepEqual([fav.favorite, fav.agent, fav.agentHanded, fav.agentState, fav.agentThread], [true, undefined, undefined, undefined, undefined])
 
   const asked = S.createTab(s, { url: 'asked.example' }, 9)
-  S.setPinned(s, { id: asked.id, pinned: true }, 10)
+  S.setFolder(s, { id: asked.id, folder: 'Docs' }, 10)
   S.agentRequest(s, { id: asked.id, agent: 'bb' })
   assert.deepEqual(S.closeTab(s, { id: asked.id }, 11), { unloaded: asked.id })
   assert.equal(asked.agentRequest, undefined)
 })
 
-test('agent tabs move, pin and favorite like any tab, and sweep leaves a working one alone', () => {
+test('agent tabs move, file in folders and favorite like any tab, and sweep leaves a working one alone', () => {
   const s = S.load()
   const work = S.createSpace(s, { name: 'Work' })
   const agent = S.createTab(s, { url: 'a.example', agent: 'omp' }, 0)
   S.moveTab(s, { id: agent.id, spaceId: work.id }, 1)
   assert.equal(agent.spaceId, work.id)
-  S.setPinned(s, { id: agent.id, pinned: true }, 1)
+  S.setFolder(s, { id: agent.id, folder: 'Docs' }, 1)
   assert.equal(agent.agent, 'omp')
-  S.setPinned(s, { id: agent.id, pinned: false }, 1)
+  S.setFolder(s, { id: agent.id, folderId: null }, 1)
   assert.deepEqual(S.sweep(s, { loading: [] }, 1000 * HOUR).archived, [])
   agent.agentState = 'idle'
   assert.deepEqual(S.sweep(s, { loading: [] }, 1000 * HOUR).archived, [agent.id])
@@ -1396,7 +1399,7 @@ test('nested folder moves carry descendants and tabs without changing sessions; 
   const child = S.createFolder(s, { name: 'Specs', parentId: root.id })
   const empty = S.createFolder(s, { name: 'Empty', parentId: child.id })
   const tab = S.createTab(s, { url: 'docs.example' }, 1)
-  S.setPinned(s, { id: tab.id, pinned: true, folderId: child.id }, 2)
+  S.setFolder(s, { id: tab.id, folderId: child.id }, 2)
   const partition = tab.sessionPartition
   const before = structuredClone(s)
   assert.throws(() => S.moveFolder(s, { id: root.id, parentId: empty.id }), { code: 'bad_params' })
@@ -1415,7 +1418,8 @@ test('nested folder moves carry descendants and tabs without changing sessions; 
   S.removeFolder(s, { id: root.id })
   assert.equal(empty.parentId, null)
   assert.equal(tab.folderId, undefined)
-  assert.equal(tab.folder, '')
+  assert.equal(tab.folder, undefined)
+  assert.equal(S.bucketOf(tab), 'active')
   assert.ok(s.tabs.includes(tab))
   assert.deepEqual(s.archive, [])
   assert.deepEqual(S.load(JSON.parse(JSON.stringify(S.persistable(s)))).folders, [empty])
@@ -1625,7 +1629,7 @@ test('user peek is same-session ephemeral state; promotion retains the exact tab
   assert.equal(S.persistable(s).tabs.includes(peek), false)
   assert.equal(S.load(JSON.parse(JSON.stringify(s))).tabs.some((t) => t.id === peek.id), false)
   assert.deepEqual(S.sweep(s, {}, 1000 * HOUR).archived, [])
-  assert.throws(() => S.setPinned(s, { id: peek.id, pinned: true }, 3), { code: 'bad_params' })
+  assert.throws(() => S.setFolder(s, { id: peek.id, folder: 'Docs' }, 3), { code: 'bad_params' })
   assert.throws(() => S.setSplit(s, { ids: [source.id, peek.id] }, 3), { code: 'bad_params' })
   const promoted = S.promotePeek(s, {}, 4)
   assert.equal(promoted, peek)
@@ -1747,33 +1751,34 @@ test('switching tabs, crossing incognito, or removing its space dismisses a peek
   }
 })
 
-test('explicit folder index moves its tab subtree while preserving loose pin order and identities', () => {
+test('explicit folder index moves its tab subtree while preserving sibling order and identities', () => {
   const s = S.load()
   const a = S.createFolder(s, { name: 'A' })
   const b = S.createFolder(s, { name: 'B' })
   const child = S.createFolder(s, { name: 'Child', parentId: b.id })
   const empty = S.createFolder(s, { name: 'Empty' })
-  const pin = (label, folderId) => {
+  const file = (label, folderId) => {
     const tab = S.createTab(s, { url: `${label}.example` }, 1)
-    S.setPinned(s, { id: tab.id, pinned: true, folderId }, 2)
+    if (folderId) S.setFolder(s, { id: tab.id, folderId }, 2)
+    else S.setFavorite(s, { id: tab.id, favorite: true }, 2)
     return tab
   }
-  const looseA = pin('loose-a')
-  const aTab = pin('a', a.id)
-  const looseB = pin('loose-b')
-  const childTab = pin('child', child.id)
-  const looseC = pin('loose-c')
-  const bTab = pin('b', b.id)
+  const favA = file('fav-a')
+  const aTab = file('a', a.id)
+  const favB = file('fav-b')
+  const childTab = file('child', child.id)
+  const favC = file('fav-c')
+  const bTab = file('b', b.id)
   const selection = { ...s.activeTabBySpace }
   const partitions = s.tabs.map((t) => [t.id, t.sessionPartition])
   S.moveFolder(s, { id: b.id, index: 0 })
-  assert.deepEqual(ids(s.tabs), ids([looseA, childTab, bTab, aTab, looseB, looseC]))
+  assert.deepEqual(ids(s.tabs), ids([favA, childTab, bTab, aTab, favB, favC]))
   assert.deepEqual(ids(s.folders.filter((f) => !f.parentId)), [b.id, a.id, empty.id])
   assert.equal(child.parentId, b.id)
   assert.deepEqual(s.activeTabBySpace, selection)
   for (const [id, partition] of partitions) assert.equal(S.getTab(s, id).sessionPartition, partition)
   S.moveFolder(s, { id: b.id, index: 2 })
-  assert.deepEqual(ids(s.tabs), ids([looseA, aTab, childTab, bTab, looseB, looseC]))
+  assert.deepEqual(ids(s.tabs), ids([favA, aTab, childTab, bTab, favB, favC]))
   assert.deepEqual(ids(s.folders.filter((f) => !f.parentId)), [a.id, empty.id, b.id])
   const order = ids(s.tabs)
   S.moveFolder(s, { id: empty.id, index: 0 })
@@ -1781,7 +1786,7 @@ test('explicit folder index moves its tab subtree while preserving loose pin ord
   assert.deepEqual(ids(s.folders.filter((f) => !f.parentId)), [empty.id, a.id, b.id])
 })
 
-test('nested folder index moves respect direct parent pins and deeper descendants', () => {
+test('nested folder index moves respect direct parent tabs and deeper descendants', () => {
   const s = S.load()
   const parent = S.createFolder(s, { name: 'Parent' })
   const a = S.createFolder(s, { name: 'A', parentId: parent.id })
@@ -1789,7 +1794,7 @@ test('nested folder index moves respect direct parent pins and deeper descendant
   const deep = S.createFolder(s, { name: 'Deep', parentId: b.id })
   const tabs = [parent, a, parent, deep].map((f, index) => {
     const tab = S.createTab(s, { url: `tab-${index}.example` }, 1)
-    S.setPinned(s, { id: tab.id, pinned: true, folderId: f.id }, 2)
+    S.setFolder(s, { id: tab.id, folderId: f.id }, 2)
     return tab
   })
   S.moveFolder(s, { id: b.id, index: 0 })
@@ -1801,22 +1806,22 @@ test('nested folder index moves respect direct parent pins and deeper descendant
 
 const bucket = (s, tab) => S.bucketOf(S.findTab(s, tab.id))
 
-test('buckets: a new tab is in progress, an imported or loaded tab is active, favorites and pinned tabs have no status', () => {
+test('buckets: a new tab is in progress, an imported or loaded tab is active, favorites and folder tabs have no status', () => {
   const s = S.load()
   const tab = S.createTab(s, { url: 'a.example' }, 0)
   assert.deepEqual([tab.status, bucket(s, tab)], ['progress', 'progress'])
   const fav = S.createTab(s, { url: 'fav.example' }, 0)
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  const later = S.createTab(s, { url: 'later.example' }, 0)
-  S.setPinned(s, { id: later.id, pinned: true }, 0)
-  assert.deepEqual([fav, later].map((t) => [bucket(s, t), t.status, t.doneAt]), [['favorites', undefined, undefined], ['later', undefined, undefined]])
+  const filed = S.createTab(s, { url: 'filed.example' }, 0)
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 0)
+  assert.deepEqual([fav, filed].map((t) => [bucket(s, t), t.status, t.doneAt]), [['favorites', undefined, undefined], ['folders', undefined, undefined]])
   const counts = S.importSetup(s, { spaces: [{ name: 'Arc', pinned: [], tabs: [{ title: 'i', url: 'https://imported.example/' }], folders: [] }], favorites: [] }, 0)
   assert.deepEqual(counts, { spaces: 1, favorites: 0, pinned: 0, tabs: 1, already: 0, spaceIds: [s.spaces.find((x) => x.name === 'Arc').id] })
   assert.equal(S.bucketOf(s.tabs.find((t) => t.url === 'https://imported.example/')), 'active')
   const archived = S.createTab(s, { url: 'closed.example' }, 0)
   S.closeTab(s, { id: archived.id }, 1)
   assert.equal(bucket(s, S.restore(s, { id: archived.id }, 2)), 'progress')
-  assert.equal(S.bucketOf({ favorite: true, pinned: true, status: 'done' }), 'favorites')
+  assert.equal(S.bucketOf({ favorite: true, folderId: 'f1', status: 'done' }), 'favorites')
 })
 
 test('buckets: settle moves a progress page to active when watched and unread when not, and nothing else', () => {
@@ -1888,7 +1893,7 @@ test('buckets: look moves only an unread or done active tab', () => {
   assert.equal(S.look(s), false)
 })
 
-test('buckets: leaving favorites or later puts the tab in active, entering clears its status', () => {
+test('buckets: leaving favorites or folders puts the tab in active, entering clears its status', () => {
   const s = S.load()
   const a = S.createTab(s, { url: 'a.example' }, 0)
   S.setBucket(s, { id: a.id, bucket: 'unread' }, 1)
@@ -1896,16 +1901,17 @@ test('buckets: leaving favorites or later puts the tab in active, entering clear
   assert.deepEqual([bucket(s, a), a.status], ['favorites', undefined])
   S.setFavorite(s, { id: a.id, favorite: false }, 3)
   assert.deepEqual([bucket(s, a), a.status], ['active', 'active'])
-  S.setPinned(s, { id: a.id, pinned: true, folder: 'Docs' }, 4)
-  assert.deepEqual([bucket(s, a), a.status], ['later', undefined])
+  S.setFolder(s, { id: a.id, folder: 'Docs' }, 4)
+  assert.deepEqual([bucket(s, a), a.status, a.favorite], ['folders', undefined, false])
   S.setFavorite(s, { id: a.id, favorite: true }, 5)
-  S.setPinned(s, { id: a.id, pinned: true }, 6)
-  assert.deepEqual([bucket(s, a), a.status], ['later', undefined])
-  S.setPinned(s, { id: a.id, pinned: false }, 7)
+  assert.deepEqual([bucket(s, a), a.folderId], ['favorites', undefined])
+  S.setFolder(s, { id: a.id, folder: 'Docs' }, 6)
+  assert.deepEqual([bucket(s, a), a.status, a.favorite], ['folders', undefined, false])
+  S.setFolder(s, { id: a.id, folderId: null }, 7)
   assert.deepEqual([bucket(s, a), a.status], ['active', 'active'])
   S.setBucket(s, { id: a.id, bucket: 'unread' }, 8)
   S.setFavorite(s, { id: a.id, favorite: false }, 9)
-  S.setPinned(s, { id: a.id, pinned: false }, 9)
+  S.setFolder(s, { id: a.id, folderId: null }, 9)
   assert.equal(bucket(s, a), 'unread')
 })
 
@@ -1924,18 +1930,15 @@ test('buckets: setBucket moves a tab by hand and validates the bucket', () => {
   assert.equal(bucket(s, a), 'active')
   S.setBucket(s, { id: a.id, bucket: 'favorites' }, 12)
   assert.deepEqual([bucket(s, a), a.favorite, a.status], ['favorites', true, undefined])
-  S.setBucket(s, { id: a.id, bucket: 'later' }, 13)
-  assert.deepEqual([bucket(s, a), a.favorite, a.pinned, a.folder], ['later', false, true, ''])
+  S.setFolder(s, { id: a.id, folder: 'Docs' }, 13)
+  assert.deepEqual([bucket(s, a), a.favorite, a.folder], ['folders', false, 'Docs'])
   S.setBucket(s, { id: a.id, bucket: 'done' }, 14)
-  assert.deepEqual([bucket(s, a), a.favorite, a.pinned, a.status, a.doneAt], ['done', false, false, 'done', 14])
+  assert.deepEqual([bucket(s, a), a.favorite, a.folderId, a.status, a.doneAt], ['done', false, undefined, 'done', 14])
   S.setBucket(s, { id: a.id, bucket: 'favorites' }, 15)
   S.setBucket(s, { id: a.id, bucket: 'unread' }, 16)
-  assert.deepEqual([bucket(s, a), a.favorite, a.pinned], ['unread', false, false])
-  S.setPinned(s, { id: a.id, pinned: true, folder: 'Docs' }, 17)
-  S.setBucket(s, { id: a.id, bucket: 'later' }, 18)
-  assert.equal(a.folder, 'Docs')
+  assert.deepEqual([bucket(s, a), a.favorite, a.folderId], ['unread', false, undefined])
   assert.equal(S.setBucket(s, { id: b.id, bucket: 'active' }, 19), b)
-  for (const bucketName of ['progress', 'nope', undefined, 3]) assert.throws(() => S.setBucket(s, { id: b.id, bucket: bucketName }, 20), { code: 'bad_params' })
+  for (const bucketName of ['progress', 'later', 'folders', 'nope', undefined, 3]) assert.throws(() => S.setBucket(s, { id: b.id, bucket: bucketName }, 20), { code: 'bad_params' })
   assert.throws(() => S.setBucket(s, { id: 'nope', bucket: 'done' }, 20), { code: 'not_found' })
   const agent = S.createTab(s, { url: 'agent.example', agent: 'omp' }, 0)
   assert.equal(S.setBucket(s, { id: agent.id, bucket: 'done' }, 20), agent)
@@ -1967,16 +1970,16 @@ test('buckets: chatState follows a chat working and stopping, and leaves other t
   assert.equal(bucket(s, chat), 'favorites')
 })
 
-test('buckets: the sweep settles pages that are not loading and never archives progress, favorite or pinned tabs', () => {
+test('buckets: the sweep settles pages that are not loading and never archives progress, favorite or folder tabs', () => {
   const s = S.load()
-  const [loading, idle, fav, later, active] = ['a', 'b', 'c', 'd', 'e'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
+  const [loading, idle, fav, filed, active] = ['a', 'b', 'c', 'd', 'e'].map((x) => S.createTab(s, { url: `${x}.example` }, 0))
   S.setFavorite(s, { id: fav.id, favorite: true }, 0)
-  S.setPinned(s, { id: later.id, pinned: true }, 0)
+  S.setFolder(s, { id: filed.id, folder: 'Docs' }, 0)
   for (const tab of s.tabs) tab.lastActiveAt = 0
   assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1000 * HOUR), { archived: [idle.id], settled: [idle.id] })
-  assert.deepEqual([loading, fav, later, active].map((t) => bucket(s, t)), ['progress', 'favorites', 'later', 'progress'])
+  assert.deepEqual([loading, fav, filed, active].map((t) => bucket(s, t)), ['progress', 'favorites', 'folders', 'progress'])
   assert.deepEqual(S.sweep(s, { loading: [loading.id, active.id] }, 1100 * HOUR), { archived: [], settled: [] })
-  assert.deepEqual(ids(s.tabs), [loading.id, fav.id, later.id, active.id])
+  assert.deepEqual(ids(s.tabs), [loading.id, fav.id, filed.id, active.id])
   S.settle(s, loading.id, false)
   assert.deepEqual(S.sweep(s, {}, 1100 * HOUR).archived, [loading.id])
   assert.equal(bucket(s, S.findTab(s, active.id)), 'unread')
@@ -2015,21 +2018,23 @@ test('buckets: incognito tabs move through the buckets but are never archived or
   assert.equal(S.persistable(s).tabs.some((t) => t.spaceId === space.id), false)
 })
 
-test('buckets: status and doneAt are saved, and loading migrates saved tabs', () => {
+test('buckets: status and doneAt are saved, and loading migrates legacy pinned tabs to favorites or folders', () => {
   const s = S.load()
   const space = s.spaces[0].id
   const tab = (id, fields) => ({ id, spaceId: space, url: `https://${id}.example/`, title: id, favicon: '', favorite: false, lastActiveAt: 1, createdAt: 1, sessionPartition: 'persist:main', ...fields })
   const loaded = S.load({
     spaces: s.spaces,
+    folders: [{ id: 'f1', name: 'Docs', spaceId: space, parentId: null }],
     tabs: [
       tab('plain'), tab('unread', { status: 'unread' }), tab('done', { status: 'done', doneAt: 7 }), tab('nodone', { status: 'done' }), tab('progress', { status: 'progress' }), tab('junk', { status: 'sleeping', doneAt: 3 }),
-      tab('fav', { favorite: true, status: 'unread' }), tab('pin', { pinned: true, status: 'done', doneAt: 5 })
+      tab('fav', { favorite: true, status: 'unread' }), tab('pin', { pinned: true, status: 'done', doneAt: 5 }), tab('inFolder', { pinned: true, folderId: 'f1', status: 'done', doneAt: 5 })
     ]
   })
-  assert.deepEqual(loaded.tabs.map((t) => [t.id, t.status, t.doneAt, S.bucketOf(t)]), [
-    ['plain', 'active', undefined, 'active'], ['unread', 'unread', undefined, 'unread'], ['done', 'done', 7, 'done'], ['nodone', 'active', undefined, 'active'], ['progress', 'active', undefined, 'active'], ['junk', 'active', undefined, 'active'],
-    ['fav', undefined, undefined, 'favorites'], ['pin', undefined, undefined, 'later']
+  assert.deepEqual(loaded.tabs.map((t) => [t.id, t.status, t.doneAt, S.bucketOf(t), t.favorite, t.pinned]), [
+    ['plain', 'active', undefined, 'active', false, undefined], ['unread', 'unread', undefined, 'unread', false, undefined], ['done', 'done', 7, 'done', false, undefined], ['nodone', 'active', undefined, 'active', false, undefined], ['progress', 'active', undefined, 'active', false, undefined], ['junk', 'active', undefined, 'active', false, undefined],
+    ['fav', undefined, undefined, 'favorites', true, undefined], ['pin', undefined, undefined, 'favorites', true, undefined], ['inFolder', undefined, undefined, 'folders', false, undefined]
   ])
+  assert.equal(loaded.folders[0].favorite, undefined)
   const round = S.load(JSON.parse(JSON.stringify(S.persistable(loaded))))
   assert.deepEqual(round.tabs.map((t) => [t.status, t.doneAt]), loaded.tabs.map((t) => [t.status, t.doneAt]))
 })

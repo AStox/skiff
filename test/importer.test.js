@@ -19,13 +19,16 @@ const sidebar = {
       'other', { id: 'other', title: 'Other', profile: { custom: { _0: { directoryBasename: 'Profile 2' } } }, newContainerIDs: [{ pinned: {} }, 'o'] }
     ],
     items: [
-      'd', { id: 'd', childrenIds: ['dt'] }, 'dt', { id: 'dt', data: { tab: { savedURL: 'https://personal.example/' } } },
-      'w', { id: 'w', childrenIds: ['wt'] }, 'wt', { id: 'wt', data: { tab: { savedURL: 'https://work.example/' } } },
-      'o', { id: 'o', childrenIds: ['ot'] }, 'ot', { id: 'ot', data: { tab: { savedURL: 'https://other.example/' } } },
+      'd', { id: 'd', childrenIds: ['dfolder'] }, 'dfolder', { id: 'dfolder', title: 'Saved', data: { list: {} }, childrenIds: ['dt'] }, 'dt', { id: 'dt', data: { tab: { savedURL: 'https://personal.example/' } } },
+      'w', { id: 'w', childrenIds: ['wfolder'] }, 'wfolder', { id: 'wfolder', title: 'Saved', data: { list: {} }, childrenIds: ['wt'] }, 'wt', { id: 'wt', data: { tab: { savedURL: 'https://work.example/' } } },
+      'o', { id: 'o', childrenIds: ['ofolder'] }, 'ofolder', { id: 'ofolder', title: 'Saved', data: { list: {} }, childrenIds: ['ot'] }, 'ot', { id: 'ot', data: { tab: { savedURL: 'https://other.example/' } } },
+      'dfav', { id: 'dfav', childrenIds: ['dft'] }, 'dft', { id: 'dft', data: { tab: { savedURL: 'https://personal.example/' } } },
+      'wfav', { id: 'wfav', childrenIds: ['wft'] }, 'wft', { id: 'wft', data: { tab: { savedURL: 'https://work.example/' } } },
+      'ofav', { id: 'ofav', childrenIds: ['oft'] }, 'oft', { id: 'oft', data: { tab: { savedURL: 'https://other.example/' } } },
       'do', { id: 'do', data: { tab: { savedURL: 'https://shared.example/' } } },
       'wo', { id: 'wo', data: { tab: { savedURL: 'https://shared.example/' } } }
     ],
-    topAppsContainerIDs: [{ default: {} }, 'd', { custom: { _0: { directoryBasename: 'Profile 1' } } }, 'w', { custom: { _0: { directoryBasename: 'Profile 2' } } }, 'o']
+    topAppsContainerIDs: [{ default: {} }, 'dfav', { custom: { _0: { directoryBasename: 'Profile 1' } } }, 'wfav', { custom: { _0: { directoryBasename: 'Profile 2' } } }, 'ofav']
   }] }
 }
 const all = { tabs: true, openTabs: true, passwords: true, logins: true }
@@ -124,9 +127,9 @@ test('preview counts same-site favorites per importable profile and excludes sys
   const f = fixture(t)
   const data = structuredClone(sidebar)
   const container = data.sidebar.containers[0]
-  container.items.find((item) => item.id === 'wt').data.tab.savedURL = 'https://personal.example/'
+  container.items.find((item) => item.id === 'wft').data.tab.savedURL = 'https://personal.example/'
   container.spaces.push('system', { id: 'system', title: 'Arc system', profile: { custom: { _0: { directoryBasename: 'arc-system' } } }, newContainerIDs: [{ pinned: {} }, 'd'] })
-  container.topAppsContainerIDs.push({ custom: { _0: { directoryBasename: 'arc-system' } } }, 'd')
+  container.topAppsContainerIDs.push({ custom: { _0: { directoryBasename: 'arc-system' } } }, 'dfav')
   fs.writeFileSync(path.join(f.root, 'StorableSidebar.json'), JSON.stringify(data))
   assert.deepEqual(f.importer.preview().counts, { spaces: 3, favorites: 3, pinned: 3, tabs: 2 })
   for (const profileId of ['Default', 'Profile 1']) {
@@ -161,7 +164,7 @@ test('repeat imports preserve user edits and avoid duplicates across space layou
   const f = fixture(t)
   const params = { profileIds: ['Default'], categories: { tabs: true, openTabs: true, passwords: false, logins: false }, keepSpaces: true }
   await f.importer.run(params)
-  const tab = f.state.tabs.find((t) => t.pinned)
+  const tab = f.state.tabs.find((t) => t.folderId)
   const space = f.state.spaces.find((s) => s.id === tab.spaceId)
   S.updateSpace(f.state, { id: space.id, name: 'My renamed space' })
   S.navigateTab(f.state, { id: tab.id, url: 'https://personal.example/new-location' }, 3)

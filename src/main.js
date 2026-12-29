@@ -189,7 +189,7 @@ const extensions = createExtensions({
       const tab = id ? S.findTab(state, id) : null
       const wc = views.get(id)?.webContents
       const peers = tab ? S.visibleTabs(state, tab.spaceId) : []
-      return { id: wcId, windowId: 1, index: Math.max(0, peers.findIndex((t) => t.id === id)), active: attached?.webContents.id === wcId, highlighted: attached?.webContents.id === wcId, selected: attached?.webContents.id === wcId, pinned: Boolean(tab?.pinned || tab?.favorite), url: wc?.getURL() || tab?.url || '', title: wc?.getTitle() || tab?.title || '', status: wc?.isLoading() ? 'loading' : 'complete', incognito: Boolean(tab && S.isIncognito(state, tab.spaceId)), audible: false, discarded: false, autoDiscardable: true }
+      return { id: wcId, windowId: 1, index: Math.max(0, peers.findIndex((t) => t.id === id)), active: attached?.webContents.id === wcId, highlighted: attached?.webContents.id === wcId, selected: attached?.webContents.id === wcId, pinned: Boolean(tab?.favorite), url: wc?.getURL() || tab?.url || '', title: wc?.getTitle() || tab?.title || '', status: wc?.isLoading() ? 'loading' : 'complete', incognito: Boolean(tab && S.isIncognito(state, tab.spaceId)), audible: false, discarded: false, autoDiscardable: true }
     },
     // An extension opening a page gets a tab beside the one it was called from, in that page's session.
     createTab(props, sender) {
@@ -2047,7 +2047,7 @@ function closeTabNow(p) {
   }
   return result
 }
-def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and pinned tabs are unloaded and kept; incognito tabs are dropped, and the last one closes incognito. An archived agent tab restores as a plain tab', closeTabNow)
+def('tabs.close', '{id?}', 'Close a tab into the archive; favorites and folder tabs are unloaded and kept; incognito tabs are dropped, and the last one closes incognito. An archived agent tab restores as a plain tab', closeTabNow)
 def('tabs.unload', '{id?}', 'Unload a tab to free memory while keeping it in its space', (p) => {
   const result = S.unloadTab(state, p)
   if (views.has(result.unloaded)) destroyView(result.unloaded)
@@ -2163,8 +2163,8 @@ def('tabs.move', '{id, index?, spaceId?}', "Reorder a tab among its siblings or 
   return tab
 })
 def('tabs.setFavorite', '{id?, favorite}', 'Make a tab a favorite of its space, or turn it back into a plain tab there', mutate(S.setFavorite))
-def('tabs.setPinned', '{id?, pinned, folder?}', 'Pin a tab to its space, optionally in a folder, or unpin it', mutate(S.setPinned))
-def('tabs.setBucket', '{id?, bucket}', 'Move a tab to a bucket: favorites, later (pinned), active, unread or done; progress is set by loading pages and working chats only', mutate(S.setBucket))
+def('tabs.setFolder', '{id?, folderId?, folder?}', 'Put a tab in a folder of its space, or remove it from its folder', mutate(S.setFolder))
+def('tabs.setBucket', '{id?, bucket}', 'Move a tab to a bucket: favorites, active, unread or done; progress is set by loading pages and working chats only', mutate(S.setBucket))
 def('tabs.cycle', '{delta}', 'Show the next (1) or previous (-1) tab of the active space', mutate(S.cycleTab))
 def('tabs.previous', '', 'Show the tab that was active before this one (state.previousTabId); called again within 0.7 s, the one before that; null when there is none', (p) => {
   const tab = S.previousTab(state, p, Date.now())
@@ -2177,7 +2177,7 @@ def('tabs.previous', '', 'Show the tab that was active before this one (state.pr
   walkTimer = setTimeout(pushState, S.WALK_MS)
   return tab
 })
-def('tabs.select', '{index}', 'Show the index-th unpinned tab of the active space (and current macOS desktop) in Ctrl+Tab order; negative counts from the end; null past the end', mutate(S.selectTab))
+def('tabs.select', '{index}', 'Show the index-th non-folder tab of the active space (and current macOS desktop) in Ctrl+Tab order; negative counts from the end; null past the end', mutate(S.selectTab))
 def('tabs.thumbnails', '{ids, width?}', 'Pictures of up to 24 tabs as [{id, image}] in the order of ids, image a JPEG data URL at most width pixels wide (default 480, at most 3840; a page narrower on screen keeps its own size) at the page\'s aspect, or null when the tab is not on screen (hidden, in another space or not loaded), cannot be captured or is incognito while another space shows', async (p) => {
   const { tabs, width } = S.thumbnailTabs(state, p)
   return Promise.all(tabs.map(async (tab, i) => {
@@ -2191,7 +2191,7 @@ def('tabs.thumbnails', '{ids, width?}', 'Pictures of up to 24 tabs as [{id, imag
   }))
 })
 
-def('folders.setCollapsed', '{spaceId?, folder, collapsed}', 'Collapse or expand a folder of pinned tabs; spaceId defaults to the active space', mutate(S.setCollapsed))
+def('folders.setCollapsed', '{spaceId?, folder, collapsed}', 'Collapse or expand a folder of saved tabs; spaceId defaults to the active space', mutate(S.setCollapsed))
 
 def('desk.place', '{id?, x, y, width, height}', 'Put a tab on the desk of a desk shell or move or resize it there, in window CSS pixels, at least 240 by 160, show it if hidden and bring it to the front; the rect is remembered for the host of the tab, so its next new window opens there', mutate(S.placeDesk))
 def('desk.layouts', '', 'Get layouts from the selected layout component', (_p, context) => behavior('layout', { op: 'layouts' }, context))
