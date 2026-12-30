@@ -595,7 +595,7 @@ function createView(tab, opened) {
   views.set(id, view)
   pageFeatures?.attach(tab, view)
   extensions.watchTab(wc)
-  devicePicker.attachWebContents(wc, partition)
+  devicePicker.attachWebContents(wc)
   const update = (fields, live) => {
     const t = S.findTab(state, id)
     if (!t || views.get(id) !== view) return

@@ -214,7 +214,17 @@ function createCertHandler({ dialog, getWindow = () => null }) {
 
 function createDevicePicker({ dialog, getWindow = () => null }) {
   const granted = new Set()
-  const keyOf = (partition, origin, type, id) => JSON.stringify([partition, origin, type, String(id)])
+  // The permission check gets a device without the id the picker had, so a grant goes by serial number.
+  // Electron itself remembers a device that has none, until it is unplugged.
+  const keyOf = (partition, origin, type, device = {}) => {
+    const serial = device.serialNumber ?? device.serial_number
+    return serial ? JSON.stringify([partition, origin, type, Number(device.vendorId ?? device.vendor_id), Number(device.productId ?? device.product_id), serial]) : null
+  }
+  const requesterOf = (url) => (String(url).startsWith('chrome-extension://') ? `chrome-extension://${new URL(url).host}` : originOf(url))
+  const nameOf = (ses, origin) => {
+    const { host, protocol } = new URL(origin)
+    return (protocol === 'chrome-extension:' && ses?.extensions?.getExtension(host)?.name) || host
+  }
 
   function deviceIdOf(type, device) {
     if (type === 'serial') return device?.portId ?? ''
@@ -229,25 +239,21 @@ function createDevicePicker({ dialog, getWindow = () => null }) {
 
   function attachSession(ses, partition) {
     ses.setDevicePermissionHandler?.((details) => {
-      const origin = originOf(details?.origin || '')
-      if (!origin) return false
-      const id = deviceIdOf(details.deviceType, details.device)
-      return Boolean(id && granted.has(keyOf(partition, origin, details.deviceType, id)))
+      const origin = requesterOf(details?.origin || '')
+      return Boolean(origin) && granted.has(keyOf(partition, origin, details.deviceType, details.device))
     })
 
     const wire = (eventName, deviceType, listKey) => {
       ses.on(eventName, (event, details, callback) => {
         event.preventDefault()
-        const origin = originOf(details?.frame?.url || details?.origin || '')
+        const origin = requesterOf(details?.frame?.url || details?.origin || '')
         const list = Array.isArray(details?.[listKey]) ? details[listKey] : []
         if (!origin || !list.length) return callback('')
-        let host = origin
-        try { host = new URL(origin).host } catch {}
         const labels = list.map(deviceLabelOf)
         const options = {
           type: 'question',
-          message: `${host} wants to connect to a ${deviceType.toUpperCase()} device`,
-          detail: 'Choose a device to share with this site for this session.',
+          message: `${nameOf(ses, origin)} wants to connect to a ${deviceType.toUpperCase()} device`,
+          detail: 'Choose a device to share until Skiff quits.',
           buttons: ['Cancel', ...labels],
           defaultId: 0,
           cancelId: 0,
@@ -259,7 +265,8 @@ function createDevicePicker({ dialog, getWindow = () => null }) {
           .then(({ response }) => {
             const chosen = response > 0 ? list[response - 1] : null
             const id = chosen ? deviceIdOf(deviceType, chosen) : ''
-            if (id) granted.add(keyOf(partition, origin, deviceType, id))
+            const key = chosen && keyOf(partition, origin, deviceType, chosen)
+            if (key) granted.add(key)
             callback(id)
           })
           .catch(() => callback(''))
@@ -271,7 +278,7 @@ function createDevicePicker({ dialog, getWindow = () => null }) {
     wire('select-serial-port', 'serial', 'portList')
   }
 
-  function attachWebContents(wc, partition) {
+  function attachWebContents(wc) {
     wc.on('select-bluetooth-device', (event, devices, callback) => {
       event.preventDefault()
       const origin = originOf(wc.getURL())
@@ -291,9 +298,7 @@ function createDevicePicker({ dialog, getWindow = () => null }) {
         .then(() => (win ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)))
         .then(({ response }) => {
           const chosen = response > 0 ? devices[response - 1] : null
-          const id = chosen?.deviceId || ''
-          if (id) granted.add(keyOf(partition, origin, 'bluetooth', id))
-          callback(id)
+          callback(chosen?.deviceId || '')
         })
         .catch(() => callback(''))
     })

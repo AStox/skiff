@@ -14,7 +14,9 @@ const OWNER = 'stock.browser-data'
 const automatic = new Set([
   'fullscreen', 'pointerLock', 'clipboard-sanitized-write',
   'background-sync', 'background-fetch', 'sensors', 'screen-wake-lock',
-  'payment-handler', 'persistent-storage', 'storage-access', 'top-level-storage-access', 'keyboardLock'
+  'payment-handler', 'persistent-storage', 'storage-access', 'top-level-storage-access', 'keyboardLock',
+  // These only let a page ask; the device picker decides.
+  'hid', 'usb', 'serial'
 ])
 const webPermissionMap = {
   notifications: 'notifications', geolocation: 'geolocation', midi: 'midi',
@@ -38,8 +40,9 @@ const permissionNames = {
 const error = (code, message) => Object.assign(new Error(message), { code })
 const originOf = (url) => { try { const u = new URL(url); return ['http:', 'https:'].includes(u.protocol) ? u.origin : null } catch { return null } }
 const hostOf = (url) => { try { return new URL(url).host } catch { return '' } }
-// Extension pages (a wallet popup copying an address) write the clipboard as in Chrome; nothing is stored for them.
-const extensionClipboard = (permission, url) => { try { return permission === 'clipboard-sanitized-write' && new URL(url).protocol === 'chrome-extension:' } catch { return false } }
+// Extension pages (a wallet copying an address or looking for a hardware wallet) may do this as in Chrome; nothing is stored for them.
+const extensionPermissions = new Set(['clipboard-sanitized-write', 'hid', 'usb', 'serial'])
+const extensionMay = (permission, url) => { try { return extensionPermissions.has(permission) && new URL(url).protocol === 'chrome-extension:' } catch { return false } }
 const keyOf = (partition, origin, permission) => JSON.stringify([partition, origin, permission])
 const clone = (value) => structuredClone(value)
 const string = { type: 'string', minLength: 1 }
@@ -446,7 +449,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     const origin = originOf(requestingUrl)
     const host = hostOf(origin)
     const outcome = (granted, by) => plog.info('permission request', { permission, host, partition, granted, by })
-    if (!stopped && extensionClipboard(permission, requestingUrl)) { plog.info('permission request', { permission, host: hostOf(requestingUrl), partition, granted: true, by: 'extension' }); callback(true); return }
+    if (!stopped && extensionMay(permission, requestingUrl)) { plog.info('permission request', { permission, host: hostOf(requestingUrl), partition, granted: true, by: 'extension' }); callback(true); return }
     const reply = (allow) => {
       if (allow && ['media', 'display-capture'].includes(permission)) emit('browser-permission-granted', { tabId: contents.get(wc)?.tab.id || null, permission })
       callback(allow)
@@ -556,7 +559,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     session.on('will-download', onWillDownload)
     session.setPermissionCheckHandler((wc, permission, requestingOrigin, details = {}) => {
       if (stopped) return false
-      if (extensionClipboard(permission, requestingOrigin || details.requestingUrl)) return true
+      if (extensionMay(permission, requestingOrigin || details.requestingUrl)) return true
       const origin = originOf(requestingOrigin || details.requestingUrl)
       if (!origin) { plog.debug('permission check', { permission, granted: false, by: 'no-origin', partition }); return false }
       const grant = grantFor(partition, origin, permission)

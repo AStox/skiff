@@ -114,31 +114,44 @@ test('createCertHandler remembers bypassed host+fingerprint pairs and picks clie
 
 test('createDevicePicker selects devices and remembers grants per partition and origin', async () => {
   let answer = 1
-  const picker = createDevicePicker({ dialog: { showMessageBox: async () => ({ response: answer }) } })
-  const ses = new EventEmitter()
-  let permCheck
-  ses.setDevicePermissionHandler = (fn) => { permCheck = fn }
-  picker.attachSession(ses, 'persist:main')
+  const asked = []
+  const picker = createDevicePicker({ dialog: { showMessageBox: async (options) => { asked.push(options.message); return { response: answer } } } })
+  const attach = (partition) => {
+    const ses = new EventEmitter()
+    ses.extensions = { getExtension: (id) => (id === 'abcdef' ? { name: 'Rabby Wallet' } : null) }
+    ses.setDevicePermissionHandler = (fn) => { ses.check = fn }
+    picker.attachSession(ses, partition)
+    return ses
+  }
+  const ses = attach('persist:main'), other = attach('persist:other')
+  const pick = (type, url, device) => new Promise((resolve) => ses.emit(`select-${type}-device`, { preventDefault: () => {} }, { frame: { url }, deviceList: [device] }, resolve))
 
-  const usbId = await new Promise((resolve) => {
-    ses.emit('select-usb-device', { preventDefault: () => {} }, {
-      origin: 'https://wallet.test',
-      deviceList: [{ deviceId: 'usb-1', deviceName: 'Ledger Nano', vendorId: 0x2c97, productId: 0x0001 }]
-    }, resolve)
-  })
-  assert.equal(usbId, 'usb-1')
-  assert.equal(permCheck({ origin: 'https://wallet.test', deviceType: 'usb', device: { deviceId: 'usb-1' } }), true)
-  assert.equal(permCheck({ origin: 'https://other.test', deviceType: 'usb', device: { deviceId: 'usb-1' } }), false)
+  // Electron 45: the picker's HID device has a deviceId, the one in the permission check does not.
+  const ledger = { name: 'Nano S', vendorId: 0x2c97, productId: 0x1011, serialNumber: '0001' }
+  for (const [type, url, origin, name] of [
+    ['hid', 'chrome-extension://abcdef/index.html#/import', 'chrome-extension://abcdef', 'Rabby Wallet'],
+    ['hid', 'https://wallet.test/connect', 'https://wallet.test', 'wallet.test'],
+    ['usb', 'https://wallet.test/connect', 'https://wallet.test', 'wallet.test']
+  ]) {
+    const allowed = (from, by, device = ledger) => from.check({ origin: by, deviceType: type, device })
+    assert.equal(allowed(ses, origin), false)
+    answer = 0
+    assert.equal(await pick(type, url, { ...ledger, deviceId: 'physical-1' }), '')
+    assert.equal(allowed(ses, origin), false)
+    answer = 1
+    assert.equal(await pick(type, url, { ...ledger, deviceId: 'physical-1' }), 'physical-1')
+    assert.equal(asked.at(-1), `${name} wants to connect to a ${type.toUpperCase()} device`)
+    assert.equal(allowed(ses, origin), true)
+    assert.equal(allowed(ses, 'https://other.test'), false)
+    assert.equal(allowed(ses, 'chrome-extension://other'), false)
+    assert.equal(allowed(other, origin), false)
+    assert.equal(allowed(ses, origin, { ...ledger, productId: 0x1015 }), false)
+  }
 
-  answer = 0
-  const hidId = await new Promise((resolve) => {
-    ses.emit('select-hid-device', { preventDefault: () => {} }, {
-      origin: 'https://wallet.test',
-      deviceList: [{ deviceId: 'hid-1', name: 'Keyboard' }]
-    }, resolve)
-  })
-  assert.equal(hidId, '')
-  assert.equal(permCheck({ origin: 'https://wallet.test', deviceType: 'hid', device: { deviceId: 'hid-1' } }), false)
+  // Without a serial number nothing is remembered here, so no other such device gets in.
+  assert.equal(await pick('hid', 'https://wallet.test/', { name: 'Pad', vendorId: 1, productId: 2, guid: 'g1', deviceId: 'g1' }), 'g1')
+  assert.equal(ses.check({ origin: 'https://wallet.test', deviceType: 'hid', device: { name: 'Pad', vendorId: 1, productId: 2, guid: 'g2' } }), false)
+  assert.equal(await pick('hid', 'file:///x.html', { ...ledger, deviceId: 'physical-1' }), '')
 })
 
 test('createJsPrompt handles submit, cancel, and non-HTTP rejection', async () => {

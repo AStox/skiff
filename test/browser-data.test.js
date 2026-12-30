@@ -304,12 +304,17 @@ test('iframe permissions never inherit the top-level grant and opaque origins fa
   assert.equal(session.check(wc, 'notifications', 'https://example.test'), false)
 })
 
-test('extension pages may write the clipboard but get nothing else and store nothing', async (t) => {
+test('extension pages may write the clipboard and ask for a device but get nothing else and store nothing', async (t) => {
   const f = fixture(t), session = new FakeSession(), wc = new FakeContents('chrome-extension://abcdef/popup.html')
   f.manager.attachSession(session, 'persist:main')
   assert.equal(await request(session, wc, 'clipboard-sanitized-write'), true)
   assert.equal(session.check(wc, 'clipboard-sanitized-write', 'chrome-extension://abcdef'), true)
   assert.equal(session.check(wc, 'clipboard-sanitized-write', 'chrome-extension://abcdef/', { requestingUrl: 'chrome-extension://abcdef/popup.html' }), true)
+  for (const permission of ['hid', 'usb', 'serial']) {
+    assert.equal(session.check(wc, permission, 'chrome-extension://abcdef'), true)
+    assert.equal(session.check(wc, permission, 'https://example.test'), true)
+    assert.equal(session.check(wc, permission, 'null'), false)
+  }
   let asked = false
   f.dialog.showMessageBox = async () => { asked = true; return { response: 3 } }
   for (const permission of ['clipboard-read', 'geolocation', 'notifications']) {
