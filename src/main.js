@@ -47,6 +47,8 @@ app.setPath('userData', process.env.SKIFF_DATA ? path.resolve(process.env.SKIFF_
 app.commandLine.appendSwitch('enable-unsafe-webgpu')
 // That switch also puts experimental WebGPU names on every page, and Electron adds a CSS property with its own name. No other browser has either, and captchas list both.
 app.commandLine.appendSwitch('disable-blink-features', 'WebGPUExperimentalFeatures,ElectronCSSCornerSmoothing')
+// Chrome gives an extension's service worker WebHID and Electron does not; without it a wallet waits for its Ledger forever.
+app.commandLine.appendSwitch('enable-blink-features', 'WebHIDOnServiceWorkers')
 // What Chromium itself sends: the major version only, and neither Electron's name nor Skiff's. Cross-site frames, workers and a popup's first page always read this one, so a page given another would contradict its own frames.
 const userAgent = app.userAgentFallback.replace(/ (?:Electron|Skiff)\/\S+/g, '').replace(/(Chrome\/\d+)\S*/, '$1.0.0.0')
 app.userAgentFallback = userAgent

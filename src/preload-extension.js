@@ -9,9 +9,14 @@
 const { ipcRenderer, contextBridge } = require('electron')
 
 // Runs in the world that owns chrome, so it holds no reference to this file's scope; bridge is the only way out. A web
-// page's own service worker has no chrome.runtime.id and gets nothing.
+// page's own service worker has no chrome.runtime.id and gets nothing, and loses the WebHID names main.js turns on for
+// extension workers: Chrome shows them to no site, and captchas compare.
 function install(bridge) {
-  if (!globalThis.chrome?.runtime?.id) return
+  if (!globalThis.chrome?.runtime?.id) {
+    delete globalThis.WorkerNavigator?.prototype.hid
+    for (const name of ['HID', 'HIDDevice', 'HIDConnectionEvent', 'HIDInputReportEvent']) delete globalThis[name]
+    return
+  }
   const listeners = new Map()
   const events = new Map()
   const event = (name) => {

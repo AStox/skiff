@@ -142,10 +142,11 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
 
   // Called for every persistent session Skiff creates; extensions are per session, so each gets its own copy.
   function attach(ses, partition) {
-    if (!partition.startsWith('persist:') || sessions.has(ses)) return ready(ses)
+    if (sessions.has(ses)) return ready(ses)
+    ses.registerPreloadScript({ type: 'service-worker', filePath: preload })
+    if (!partition.startsWith('persist:')) return ready(ses)
     sessions.set(ses, partition)
     ses.registerPreloadScript({ type: 'frame', filePath: preload })
-    ses.registerPreloadScript({ type: 'service-worker', filePath: preload })
     serve(ses)
     log.debug('attach session', { partition })
     const done = (async () => {
