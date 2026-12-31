@@ -1667,6 +1667,7 @@ function followDesktop() {
   const back = parked.get(id)
   parked.delete(id)
   deskId = id
+  focusLeft()
   if (!back) return void createWindow(win.getBounds(), { quiet: true }).catch(console.error)
   ;({ win, shown, attached, ignoring } = back)
   laidOutSpace = laidOutPrivate = null
@@ -1739,7 +1740,7 @@ function createWindow(near = state.window, { quiet = false } = {}) {
     if (S.look(state)) changed()
   })
   win.on('blur', () => {
-    if (win !== w) return
+    if (win !== w && !parkedWin(w)) return
     extensions.windowFocus(false)
     focusLeft()
   })

@@ -199,3 +199,28 @@ test('an empty desktop in an arranged layout draws no space border and marks no 
   await expect(desk2.locator('html')).not.toHaveClass(/\bedged\b/)
   await expect(buoy.locator(`.buoy-tab[data-tab-id="${one}"]`)).not.toHaveClass(/\bcurrent\b/)
 })
+
+test('switching desktops to another app clears the Buoy highlight when the parked desk window blurs', async ({ skiff }) => {
+  const one = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/one` })).id
+  await expect.poll(() => pages(skiff)).toEqual(['/one'])
+  const buoy = await shellPage(skiff, '/buoy.html')
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${one}"]`)).toHaveClass(/\bcurrent\b/)
+
+  // Desktop 3's window is still focused when macOS parks it during a switch to Desktop 1, then blurs as the other app on Desktop 1 takes focus.
+  await switchTo(skiff, 1)
+  const two = (await skiff.rpc('tabs.create', { url: `${skiff.origin}/two` })).id
+  await expect(buoy.locator(`.buoy-tab[data-tab-id="${two}"]`)).toHaveClass(/\bcurrent\b/)
+
+  await skiff.app.evaluate(({ BrowserWindow }) => {
+    const parked = BrowserWindow.getAllWindows().find((w) => w.isFocused() && w.webContents.getURL().endsWith('/index.html'))
+    global.__away = new BrowserWindow({ x: 1200, y: 600, width: 200, height: 200 })
+    global.__away.focus()
+    parked?.blur()
+  })
+  try {
+    await expect.poll(async () => (await skiff.rpc('ui.inFront')).front).toBe(false)
+    await expect(buoy.locator(`.buoy-tab[data-tab-id="${two}"]`)).not.toHaveClass(/\bcurrent\b/)
+  } finally {
+    await skiff.app.evaluate(() => { global.__away?.destroy(); global.__away = null })
+  }
+})
