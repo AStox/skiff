@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       tag: ${{ steps.bump.outputs.tag }}
+      mac_local: ${{ steps.mac-runner.outputs.online }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -52,10 +53,29 @@ jobs:
         env:
           TAG: ${{ steps.bump.outputs.tag }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-  build-mac:
+      # GITHUB_TOKEN cannot read self-hosted runners (403); RUNNERS_READ_TOKEN lets us route to the MacBook first when online.
+      - id: mac-runner
+        if: steps.bump.outputs.tag
+        env:
+          GH_TOKEN: ${{ secrets.RUNNERS_READ_TOKEN }}
+        run: |
+          count=0
+          if [ -n "$GH_TOKEN" ]; then
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runners?per_page=100" \
+              --jq '[.runners[]? | select(.status == "online" and any(.labels[]?; .name == "macOS"))] | length' 2>/dev/null) || count=0
+          fi
+          if [ "${count:-0}" -gt 0 ] 2>/dev/null; then
+            echo "online=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "online=false" >> "$GITHUB_OUTPUT"
+          fi
+  # Build on Adam's MacBook first when online to skip GitHub's macOS runner queue; fall back to GitHub when offline or on failure.
+  build-mac-local:
     needs: bump
-    if: needs.bump.outputs.tag
-    runs-on: macos-latest
+    if: needs.bump.outputs.tag && needs.bump.outputs.mac_local == 'true'
+    runs-on: [self-hosted, macOS]
+    env:
+      CUSTOM_DMGBUILD_PATH: scripts/dmgbuild-forced
     steps: &mac-steps
       - uses: actions/checkout@v4
         with:
@@ -73,13 +93,10 @@ jobs:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-  # GitHub often has no macOS machine and cancels build-mac after 15 minutes; Adam's MacBook builds it then.
-  build-mac-local:
-    needs: [bump, build-mac]
-    if: ${{ always() && needs.bump.outputs.tag && needs.build-mac.result != 'success' }}
-    runs-on: [self-hosted, macOS]
-    env:
-      CUSTOM_DMGBUILD_PATH: scripts/dmgbuild-forced
+  build-mac:
+    needs: [bump, build-mac-local]
+    if: ${{ !cancelled() && needs.bump.result == 'success' && needs.bump.outputs.tag && needs.build-mac-local.result != 'success' }}
+    runs-on: macos-latest
     steps: *mac-steps
   build-win:
     needs: bump
@@ -98,8 +115,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   publish:
-    needs: [bump, build-mac, build-mac-local, build-win]
-    if: ${{ always() && needs.bump.outputs.tag && needs.build-win.result == 'success' && (needs.build-mac.result == 'success' || needs.build-mac-local.result == 'success') }}
+    needs: [bump, build-mac-local, build-mac, build-win]
+    if: ${{ !cancelled() && needs.bump.result == 'success' && needs.bump.outputs.tag && needs.build-win.result == 'success' && (needs.build-mac-local.result == 'success' || needs.build-mac.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       # Installed apps read every pushed tag, so a tag left as a draft breaks their update checks.

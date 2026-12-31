@@ -81,7 +81,6 @@ h1 {
 }
 .btn:hover { transform: translateY(-2px); box-shadow: 0 16px 30px -14px rgb(0 0 0 / 0.6); }
 .btn svg { width: 20px; height: 20px; flex: none; }
-.alt { font-weight: 600; }
 .meta { margin: 14px 0 0; font-size: 15px; font-weight: 500; }
 
 .shot {
@@ -117,13 +116,12 @@ footer nav { display: flex; gap: 22px; flex-wrap: wrap; }
   <h1>A browser made of blocks.</h1>
   <p class="lede">Every tab is its own window on your desktop. The window frames, the small bar for your space and the command bar are pieces you can swap out or rewrite. Or keep the ones it comes with.</p>
   <div class="cta">
-    <a class="btn" data-dl="arm64" href="https://github.com/AStox/skiff/releases/download/v0.1.0-alpha.1/Skiff-0.1.0-alpha.1-arm64.dmg">
+    <a class="btn" data-dl href="https://github.com/AStox/skiff/releases/download/v0.1.0-alpha.1/Skiff-0.1.0-alpha.1-arm64.dmg">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12M6 11l6 6 6-6M5 20h14"/></svg>
       Download for Mac
     </a>
-    <a class="alt" data-dl="x64" href="https://github.com/AStox/skiff/releases/download/v0.1.0-alpha.1/Skiff-0.1.0-alpha.1.dmg">Intel Mac</a>
   </div>
-  <p class="meta"><span data-version>v0.1.0-alpha.1</span> for macOS. It can bring over your Arc spaces and tabs.</p>
+  <p class="meta"><span data-version>v0.1.0-alpha.1</span> for Apple Silicon Macs. It can bring over your Arc spaces and tabs.</p>
 
   <figure class="shot">
     <img src="img/layer.webp" width="2000" height="1250" alt="Tabs as separate windows on a Mac desktop, with the command bar open in the middle: its search field on top, then the space's favorites and its tabs in sections.">
@@ -140,15 +138,14 @@ footer nav { display: flex; gap: 22px; flex-wrap: wrap; }
 </footer>
 
 <script>
-// Point the download links at the newest release, prereleases included.
+// Point the download link at the newest release, prereleases included.
 fetch('https://api.github.com/repos/AStox/skiff/releases?per_page=5')
   .then((r) => r.ok ? r.json() : [])
   .then((releases) => {
     const rel = releases.find((r) => !r.draft)
     if (!rel) return
-    const dmg = (arm) => rel.assets.find((a) => a.name.endsWith('.dmg') && a.name.includes('arm64') === arm)
-    const urls = { arm64: dmg(true), x64: dmg(false) }
-    document.querySelectorAll('[data-dl]').forEach((a) => { const asset = urls[a.dataset.dl]; if (asset) a.href = asset.browser_download_url })
+    const asset = rel.assets.find((a) => a.name.endsWith('.dmg') && a.name.includes('arm64'))
+    if (asset) document.querySelectorAll('[data-dl]').forEach((a) => { a.href = asset.browser_download_url })
     document.querySelectorAll('[data-version]').forEach((el) => { el.textContent = rel.tag_name })
   })
   .catch(() => {})
