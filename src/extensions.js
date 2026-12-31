@@ -27,6 +27,16 @@ const ACK_CAP = 300
 const CRASH_WINDOW = 120e3
 const CRASH_LIMIT = 5
 
+function pickReleaseAsset(assets = []) {
+  const zips = (assets || []).filter((a) => typeof a?.name === 'string' && /\.zip$/i.test(a.name))
+  const stable = zips.filter((a) => !/(?:^|[-_.])(flask|beta|alpha|rc|dev|canary|nightly)(?:[-_.]|\d|$)/i.test(a.name))
+  return stable.find((a) => /chrom(?:e|ium)/i.test(a.name))
+    || zips.find((a) => /chrom(?:e|ium)/i.test(a.name))
+    || stable[0]
+    || zips[0]
+    || null
+}
+
 async function extractZip(source, dest, { platform = process.platform, run } = {}) {
   const exec = run || ((file, args) => new Promise((resolve, reject) => execFile(file, args, { windowsHide: true }, (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(stdout)))))
   if (platform === 'win32') {
@@ -53,6 +63,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const running = new Map()
   const pending = new Map()
   const css = new Map()
+  const popups = new Map()
   let popup = null
   let popupOwner = null
   let popupRect = null
@@ -73,12 +84,16 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       return Object.entries(messages).find(([name]) => name.toLowerCase() === key.toLowerCase())?.[1].message || manifest.name
     } catch { return manifest.name }
   }
+  const popupOf = (ext) => {
+    if (popups.has(ext.path)) return popups.get(ext.path)
+    const action = ext.manifest.browser_action || ext.manifest.action || {}
+    return action.default_popup || ''
+  }
   const info = (ext) => {
     const m = ext.manifest
-    const action = m.browser_action || m.action || {}
     const b = builtinOf(ext.name)
     const live = statusOf(ext.path)
-    return { id: ext.id, name: ext.name, version: ext.version, description: m.description || '', path: ext.path, icon: iconOf(ext.path, m), popup: action.default_popup || '', options: m.options_ui?.page || m.options_page || '', builtin: Boolean(b), state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b ? b.state : 'ready', error: live === 'failed' ? 'The background page keeps crashing' : b ? b.error : '' }
+    return { id: ext.id, name: ext.name, version: ext.version, description: m.description || '', path: ext.path, icon: iconOf(ext.path, m), popup: popupOf(ext), options: m.options_ui?.page || m.options_page || '', builtin: Boolean(b), state: live === 'failed' ? 'failed' : live === 'down' ? 'restarting' : b ? b.state : 'ready', error: live === 'failed' ? 'The background page keeps crashing' : b ? b.error : '' }
   }
   // Every session has the same extensions, so the first one, loaded at start, answers for the list.
   const mainSession = () => [...sessions.keys()][0]
@@ -435,6 +450,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     const withTab = (tabId, fn) => { const wc = wcOf(tabId); return wc ? fn(wc) : null }
     switch (method) {
       case 'tabs.get': return withTab(args[0], (wc) => hooks.tabInfo(wc.id))
+      case 'tabs.getCurrent': return !event.serviceWorker && hooks.liveTabs().includes(event.sender) ? hooks.tabInfo(event.sender.id) : undefined
       case 'tabs.query': return queryTabs(args[0], ses)
       case 'tabs.create': return hooks.createTab(addressed(args[0]) || {}, { session: ses })
       case 'tabs.remove': { for (const tabId of [].concat(args[0])) withTab(tabId, (wc) => hooks.closeTab(wc.id)); return null }
@@ -442,7 +458,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
         const [tabId, props] = typeof args[0] === 'number' ? [args[0], addressed(args[1])] : [queryTabs({ active: true }, ses)[0]?.id, addressed(args[0])]
         return withTab(tabId, (wc) => {
           if (props?.url) hooks.navigateTab(wc.id, props.url)
-          if (props?.active) hooks.activateTab(wc.id)
+          if (props?.active || props?.highlighted) hooks.activateTab(wc.id)
           return hooks.tabInfo(wc.id)
         })
       }
@@ -462,6 +478,24 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
         return windowInfo()
       }
       case 'notifications.create': return notify(ses, args)
+      case 'action.setPopup': {
+        const details = args[0] || {}
+        if (details.tabId !== undefined || typeof details.popup !== 'string') return null
+        let next = ''
+        if (details.popup) {
+          const url = new URL(details.popup, ext.url)
+          if (url.protocol !== 'chrome-extension:' || url.host !== new URL(ext.url).host) throw err('bad_params', 'Popup must belong to the extension')
+          next = url.pathname.replace(/^\/+/, '') + url.search + url.hash
+        }
+        const prev = popupOf(ext)
+        popups.set(ext.path, next)
+        if (prev !== next) listChanged()
+        return null
+      }
+      case 'action.getPopup': {
+        const page = popupOf(ext)
+        return page ? new URL(page, ext.url).href : ''
+      }
       case 'browserAction.getBadgeText': return ''
       default: return null
     }
@@ -564,6 +598,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
 
   function unload(folder) {
+    popups.delete(folder)
     for (const ses of sessions.keys()) {
       const loaded = ses.extensions.getAllExtensions().find((x) => x.path === folder)
       if (loaded) { ses.extensions.removeExtension(loaded.id); closeWindowsOf(ses, loaded.id) }
@@ -613,8 +648,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     if (body[0] === 0x50 && body[1] === 0x4b) return { zip: body, version: '' }
     let release
     try { release = JSON.parse(body.toString('utf8')) } catch { throw err('bad_params', `${url} is neither a zip nor a release page`) }
-    const assets = release.assets || []
-    const asset = assets.find((a) => /chromium.*\.zip$/i.test(a.name)) || assets.find((a) => /\.zip$/i.test(a.name))
+    const asset = pickReleaseAsset(release.assets)
     if (!asset) throw err('not_found', 'The release has no zip asset')
     return { zipUrl: asset.browser_download_url, version: String(release.tag_name || '').replace(/^v/, '') }
   }
@@ -748,22 +782,24 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     popupRect = { ...bounds }
     const wc = view.webContents
     wc.on('render-process-gone', (_e, details) => log.error('popup crashed', { id, reason: details.reason, exitCode: details.exitCode }))
-    wc.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) hooks.createTab({ url, active: true }, null); return { action: 'deny' } })
+    wc.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) hooks.createTab({ url, active: true }, { session: active.session }); return { action: 'deny' } })
     wc.on('before-input-event', (event, input) => {
       if (input.key !== 'Escape' || input.type === 'keyUp' || popup !== view) return
       event.preventDefault()
       closePopup()
     })
     wc.once('destroyed', () => { if (popup === view) closePopup() })
-    // Chrome sizes a popup to its content. Measured the same way: lay the page out narrow to learn the width it
-    // needs, then at that width to learn its height, each clamped to the box the shell allowed.
+    // Chrome sizes a popup to its content. Measured in an isolated world so LavaMoat scuttling cannot block it:
+    // lay the page out narrow to learn the width it needs, then at that width to learn its height, each clamped to bounds.
     const width = 'document.documentElement.scrollWidth'
-    const height = "Math.max(document.body.scrollHeight, ...[...document.body.children].map((e) => e.getBoundingClientRect().bottom + scrollY))"
-    const measure = (what) => wc.executeJavaScript(`new Promise((resolve) => requestAnimationFrame(() => resolve(${what})))`, true)
+    const height = '(document.body && (document.body.children.length || document.body.textContent.trim())) ? Math.max(document.body.scrollHeight, ...[...document.body.children].map((e) => e.getBoundingClientRect().bottom + scrollY)) : document.documentElement.scrollHeight'
+    const measure = (what) => wc.executeJavaScriptInIsolatedWorld(999, [{ code: `new Promise((resolve) => requestAnimationFrame(() => resolve(${what})))` }], true)
     const wanted = (w, h) => ({ width: Math.max(MIN_POPUP.width, Math.min(bounds.width, Math.ceil(w))), height: Math.max(MIN_POPUP.height, Math.min(bounds.height, Math.ceil(h))) })
     let busy = false
+    let refit = false
     const fit = async () => {
-      if (busy || popup !== view || wc.isDestroyed()) return
+      if (popup !== view || wc.isDestroyed()) return
+      if (busy) { refit = true; return }
       busy = true
       try {
         const measuring = { ...popupRect, width: MIN_POPUP.width, height: bounds.height }
@@ -778,6 +814,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
         hooks.panel({ id, bounds: popupRect })
       } finally {
         busy = false
+        if (refit) { refit = false; fit() }
       }
     }
     // A popup's content can change size after it loads (a wallet's lock screen and its main screen), so what it asks for is checked as it runs.
@@ -804,4 +841,4 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, movePopup, watchTab, activated, windowFocus, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
 }
 
-module.exports = { createExtensions, extractZip }
+module.exports = { createExtensions, extractZip, pickReleaseAsset }

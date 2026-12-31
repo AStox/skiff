@@ -485,6 +485,39 @@ test.describe('Manifest V3', () => {
       const before = await windows()
       expect(await popup.evaluate(() => chrome.windows.create({ type: 'popup', url: 'http://127.0.0.1:1/' }).then(() => 'opened', () => 'refused'))).toBe('refused')
       expect(await windows()).toBe(before)
+      await skiff.rpc('extensions.closePopup')
+    })
+
+    await test.step('action.setPopup updates the popup dynamically, tabs.getCurrent answers extension tabs, and scuttled globals do not break popup sizing', async () => {
+      await skiff.rpc('extensions.open', { id: entry.id, page: 'popup.html' })
+      const tab = await pageMatching(skiff, new RegExp(`^chrome-extension://${entry.id}/popup\\.html$`))
+      const tabUrl = `chrome-extension://${entry.id}/popup.html`
+      const current = await tab.evaluate(() => chrome.tabs.getCurrent())
+      expect(current).toMatchObject({ url: tabUrl, active: true })
+      expect(await tab.evaluate(() => chrome.tabs.TAB_ID_NONE)).toBe(-1)
+
+      await tab.evaluate(() => chrome.action.setPopup({ popup: 'approve.html?method=dyn' }))
+      await expect.poll(async () => (await list(skiff)).find((e) => e.id === entry.id)?.popup).toBe('approve.html?method=dyn')
+      expect(await tab.evaluate(() => chrome.action.getPopup({}))).toBe(`chrome-extension://${entry.id}/approve.html?method=dyn`)
+      expect(await tab.evaluate(() => chrome.action.setPopup({ popup: 'https://example.test/evil.html' }).then(() => 'ok', () => 'refused'))).toBe('refused')
+      expect(await tab.evaluate(() => typeof chrome.action.openPopup)).toBe('undefined')
+
+      await tab.evaluate(() => chrome.action.setPopup({ popup: 'popup.html' }))
+      await expect.poll(async () => (await list(skiff)).find((e) => e.id === entry.id)?.popup).toBe('popup.html')
+      await skiff.rpc('extensions.popup', { id: entry.id, bounds: { x: 300, y: 20, width: 400, height: 500 } })
+      const popup = await pageMatching(skiff, /\/popup\.html\?tabId=/)
+      expect(await popup.evaluate(() => chrome.tabs.getCurrent())).toBeUndefined()
+      await popup.evaluate(() => {
+        Object.defineProperty(globalThis, 'requestAnimationFrame', { get() { throw new Error('scuttled') }, configurable: true })
+        document.body.style.height = '180px'
+      })
+      await expect.poll(async () => (await popupView(skiff))?.height).toBe(180)
+      await skiff.rpc('extensions.closePopup')
+
+      await skiff.rpc('tabs.create', { url: `${skiff.origin}/ext/mv3?other` })
+      await expect.poll(async () => (await activeTab(skiff))?.url).toBe(`${skiff.origin}/ext/mv3?other`)
+      await tab.evaluate((id) => chrome.tabs.update(id, { highlighted: true }), current.id)
+      await expect.poll(async () => (await activeTab(skiff))?.url).toBe(tabUrl)
     })
   })
 
