@@ -518,6 +518,27 @@ test.describe('Manifest V3', () => {
       await expect.poll(async () => (await activeTab(skiff))?.url).toBe(`${skiff.origin}/ext/mv3?other`)
       await tab.evaluate((id) => chrome.tabs.update(id, { highlighted: true }), current.id)
       await expect.poll(async () => (await activeTab(skiff))?.url).toBe(tabUrl)
+
+      expect(await tab.evaluate(() => chrome.identity.getRedirectURL())).toBe(`https://${entry.id}.chromiumapp.org/`)
+      expect(await tab.evaluate(() => chrome.identity.getRedirectURL('cb'))).toBe(`https://${entry.id}.chromiumapp.org/cb`)
+      const redirect = `https://${entry.id}.chromiumapp.org/cb?code=ok`
+      expect(await tab.evaluate((url) => chrome.identity.launchWebAuthFlow({ interactive: true, url }), `${skiff.origin}/ext/auth?to=${encodeURIComponent(redirect)}`)).toBe(redirect)
+      const cancelled = tab.evaluate((url) => chrome.identity.launchWebAuthFlow({ interactive: true, url }).then(() => 'ok', () => 'cancelled'), `${skiff.origin}/ext/mv3?auth`)
+      const authWin = await pageMatching(skiff, /\/ext\/mv3\?auth$/)
+      await authWin.close()
+      expect(await cancelled).toBe('cancelled')
+
+      const normalWins = await tab.evaluate(() => chrome.windows.getAll({ windowTypes: ['normal'], populate: true }))
+      expect(normalWins).toHaveLength(1)
+      expect(normalWins[0].tabs.some((t) => t.url === tabUrl)).toBe(true)
+      expect(await tab.evaluate(() => chrome.windows.getAll({ windowTypes: ['popup'], populate: true }))).toEqual([])
+      const pendingPop = ask('popcheck')
+      await approvalFor('popcheck')
+      const popupWins = await tab.evaluate(() => chrome.windows.getAll({ windowTypes: ['popup'], populate: true }))
+      expect(popupWins).toHaveLength(1)
+      expect(popupWins[0].tabs[0].url).toContain('/approve.html?method=popcheck')
+      await closeApproval(skiff)
+      expect(await pendingPop).toEqual({ error: 'rejected' })
     })
   })
 

@@ -149,6 +149,7 @@ const test = base.extend({
         if (route === '/ext/ok.js') return script("document.documentElement.dataset.ok = 'ran'")
         if (route === '/ext/web-sw.js') return script("self.addEventListener('install', () => self.skipWaiting()); self.addEventListener('activate', (e) => e.waitUntil(clients.claim())); self.addEventListener('fetch', (e) => { if (e.request.url.endsWith('/ext/web-sw-fetch')) e.respondWith(new Response('from worker, chrome is ' + typeof self.chrome)) })")
         if (route === '/ext/hop') { response.statusCode = 302; response.setHeader('Location', '/ext/page?hopped'); return response.end() }
+        if (route === '/ext/auth') { response.statusCode = 302; response.setHeader('Location', new URL(request.url, 'http://127.0.0.1').searchParams.get('to') || '/'); return response.end() }
         response.setHeader('Content-Type', 'text/html; charset=utf-8')
         response.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'")
         if (route === '/ext/web-sw') return response.end('<!doctype html><title>Web worker fixture</title><script>navigator.serviceWorker.register("/ext/web-sw.js").then(() => navigator.serviceWorker.ready).then(async () => { if (!navigator.serviceWorker.controller) await new Promise((r) => navigator.serviceWorker.addEventListener("controllerchange", r)); document.documentElement.dataset.sw = await (await fetch("/ext/web-sw-fetch")).text() })</script>')

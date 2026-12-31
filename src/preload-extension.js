@@ -1,7 +1,7 @@
 'use strict'
 // Runs in every frame of a persistent session, and as a service-worker preload there. In extension pages and in an
-// extension's service worker it adds the chrome.* surface Electron lacks and uBlock Origin, Rabby and MetaMask expect:
-// tab and navigation events, windows, notifications, action/browserAction, privacy, and tab calls answered by the main process.
+// extension's service worker it adds the chrome.* surface Electron lacks and uBlock Origin, Rabby, MetaMask and Phantom expect:
+// tab and navigation events, windows, notifications, identity, action/browserAction, privacy, and tab calls answered by the main process.
 // Extension pages have no context isolation, so the page's own chrome object is patched directly; browser is uBO's
 // alias of it. A service worker's preload runs in an isolated world and installs the same shim into the worker's world.
 // In web pages it holds the first script until the extensions have taken the frame's navigation event, so what a
@@ -36,7 +36,7 @@ function install(bridge) {
   const call = (method) => (...args) => {
     const callback = typeof args.at(-1) === 'function' ? args.pop() : null
     const result = bridge.invoke(method, args)
-    if (callback) result.then((value) => callback(value), () => callback())
+    if (callback) { result.then((value) => callback(value), () => callback()); return }
     return result
   }
   const done = (...args) => {
@@ -60,6 +60,7 @@ function install(bridge) {
     chrome.contextMenus = { create: (props, callback) => { if (callback) callback(); return props.id }, update: done, remove: done, removeAll: done, onClicked: event('contextMenus.onClicked') }
     chrome.privacy = { network: { networkPredictionEnabled: setting(), webRTCIPHandlingPolicy: setting() }, websites: { hyperlinkAuditingEnabled: setting() }, services: {} }
     chrome.windows = { WINDOW_ID_NONE: -1, WINDOW_ID_CURRENT: -2, get: call('windows.get'), getCurrent: call('windows.getCurrent'), getLastFocused: call('windows.getLastFocused'), getAll: call('windows.getAll'), create: call('windows.create'), update: call('windows.update'), remove: call('windows.remove'), onFocusChanged: event('windows.onFocusChanged'), onCreated: event('windows.onCreated'), onRemoved: event('windows.onRemoved') }
+    chrome.identity = { getRedirectURL: (p = '') => `https://${chrome.runtime.id}.chromiumapp.org/${String(p).replace(/^\/+/, '')}`, launchWebAuthFlow: call('identity.launchWebAuthFlow') }
     chrome.notifications = { create: call('notifications.create'), clear: call('notifications.clear'), onClicked: event('notifications.onClicked'), onClosed: event('notifications.onClosed') }
     chrome.webNavigation = { getFrame: call('webNavigation.getFrame'), getAllFrames: call('webNavigation.getAllFrames'), onBeforeNavigate: event('webNavigation.onBeforeNavigate'), onCommitted: event('webNavigation.onCommitted'), onDOMContentLoaded: event('webNavigation.onDOMContentLoaded'), onCompleted: event('webNavigation.onCompleted'), onErrorOccurred: event('webNavigation.onErrorOccurred'), onCreatedNavigationTarget: event('webNavigation.onCreatedNavigationTarget'), onHistoryStateUpdated: event('webNavigation.onHistoryStateUpdated'), onReferenceFragmentUpdated: event('webNavigation.onReferenceFragmentUpdated') }
     if (chrome.tabs) {

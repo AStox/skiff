@@ -37,6 +37,23 @@ function pickReleaseAsset(assets = []) {
     || null
 }
 
+// A CRX2/CRX3 package is a short header followed by an ordinary zip archive.
+function crxToZip(buf) {
+  if (!Buffer.isBuffer(buf) || buf.length < 2) return null
+  if (buf[0] === 0x50 && buf[1] === 0x4b) return buf
+  if (buf.length < 12 || buf.toString('ascii', 0, 4) !== 'Cr24') return null
+  const version = buf.readUInt32LE(4)
+  const offset = version === 3 ? 12 + buf.readUInt32LE(8) : version === 2 && buf.length >= 16 ? 16 + buf.readUInt32LE(8) + buf.readUInt32LE(12) : -1
+  if (offset < 0 || offset + 2 > buf.length || buf[offset] !== 0x50 || buf[offset + 1] !== 0x4b) return null
+  return buf.subarray(offset)
+}
+
+function storeUrl(url, chromeVersion = process.versions.chrome || '130.0.0.0') {
+  const match = typeof url === 'string' && /^https:\/\/(?:chromewebstore\.google\.com|chrome\.google\.com\/webstore)\/detail\/(?:[^/]+\/)?([a-p]{32})(?:[/?#]|$)/.exec(url)
+  if (!match) return null
+  return `https://clients2.google.com/service/update2/crx?response=redirect&prodversion=${encodeURIComponent(chromeVersion)}&acceptformat=crx2,crx3&x=id%3D${match[1]}%26uc`
+}
+
 async function extractZip(source, dest, { platform = process.platform, run } = {}) {
   const exec = run || ((file, args) => new Promise((resolve, reject) => execFile(file, args, { windowsHide: true }, (error, stdout, stderr) => (error ? reject(new Error(stderr || error.message)) : resolve(stdout)))))
   if (platform === 'win32') {
@@ -69,6 +86,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   let popupRect = null
   let popupTimer = null
   const windows = new Map()
+  const authWindows = new Set()
   let nextWindowId = WINDOW_ID + 1
   let timer = null
   let updating = null
@@ -303,11 +321,12 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   const windowFocus = (focused) => { if (focused) for (const ses of sessions.keys()) emit(ses, 'windows.onFocusChanged', WINDOW_ID); else focusLeft() }
 
   const boundsOf = (b) => ({ top: b.y, left: b.x, width: b.width, height: b.height })
-  const windowInfo = () => {
+  const windowInfo = (ses, populate = false) => {
     const win = hooks.window()
-    return { id: WINDOW_ID, focused: Boolean(win?.isFocused()), incognito: false, type: 'normal', state: win?.isFullScreen() ? 'fullscreen' : 'normal', alwaysOnTop: false, ...boundsOf(win?.getBounds() || { x: 0, y: 0, width: 0, height: 0 }) }
+    return { id: WINDOW_ID, focused: Boolean(win?.isFocused()), incognito: false, type: 'normal', state: win?.isFullScreen() ? 'fullscreen' : 'normal', alwaysOnTop: false, ...boundsOf(win?.getBounds() || { x: 0, y: 0, width: 0, height: 0 }), ...(populate && ses ? { tabs: queryTabs({}, ses) } : {}) }
   }
-  const popupInfo = (id, entry) => ({ id, focused: entry.win.isFocused(), incognito: false, type: 'popup', state: 'normal', alwaysOnTop: false, ...boundsOf(entry.win.getBounds()) })
+  const popupTabInfo = (id, wc) => ({ id: wc.id, windowId: id, active: true, highlighted: true, url: wc.getURL(), title: wc.getTitle(), status: wc.isLoading() ? 'loading' : 'complete', incognito: false })
+  const popupInfo = (id, entry, populate = false) => ({ id, focused: entry.win.isFocused(), incognito: false, type: 'popup', state: 'normal', alwaysOnTop: false, ...boundsOf(entry.win.getBounds()), ...(populate && !entry.win.isDestroyed() ? { tabs: [popupTabInfo(id, entry.win.webContents)] } : {}) })
   const popupsOf = (ses) => [...windows].filter(([, entry]) => entry.ses === ses)
 
   // A popup window shows only the extension's own pages; closing it by hand reports windows.onRemoved as removing it does.
@@ -351,6 +370,63 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
   }
   function closeWindowsOf(ses, extensionId) {
     for (const [, entry] of popupsOf(ses)) if (entry.extensionId === extensionId && !entry.win.isDestroyed()) entry.win.destroy()
+    for (const entry of [...authWindows]) if (entry.ses === ses && entry.extensionId === extensionId && !entry.win.isDestroyed()) entry.win.destroy()
+  }
+  function launchWebAuthFlow(ses, ext, details = {}) {
+    const target = typeof details?.url === 'string' ? details.url : ''
+    if (!/^https?:\/\//.test(target)) throw err('bad_params', 'url must be http or https')
+    const redirect = `https://${ext.id}.chromiumapp.org/`
+    const interactive = details.interactive !== false
+    return new Promise((resolve, reject) => {
+      const parent = hooks.window()
+      const win = new BrowserWindow({
+        parent: parent || undefined, show: interactive, title: ext.name, width: 520, height: 700, autoHideMenuBar: true, minimizable: false, fullscreenable: false,
+        webPreferences: { partition: partitionOf(ses), sandbox: true, contextIsolation: true, nodeIntegration: false }
+      })
+      const entry = { win, ses, extensionId: ext.id }
+      authWindows.add(entry)
+      const children = new Set()
+      let settled = false
+      const finish = (fn, value) => {
+        if (settled) return
+        settled = true
+        for (const child of children) if (!child.isDestroyed()) child.close()
+        if (!win.isDestroyed()) win.close()
+        fn(value)
+      }
+      const watch = (wc) => {
+        const check = (event, url) => {
+          if (!url?.startsWith(redirect)) return
+          event.preventDefault()
+          finish(resolve, url)
+        }
+        wc.on('will-redirect', check)
+        wc.on('will-navigate', check)
+        wc.on('did-fail-load', (_e, _code, _desc, url) => { if (url?.startsWith(redirect)) finish(resolve, url) })
+        wc.setWindowOpenHandler(({ url }) => {
+          if (!/^https?:\/\//.test(url)) return { action: 'deny' }
+          if (url.startsWith(redirect)) { finish(resolve, url); return { action: 'deny' } }
+          return { action: 'allow', overrideBrowserWindowOptions: { parent: win, width: 500, height: 660, autoHideMenuBar: true, webPreferences: { partition: partitionOf(ses), sandbox: true, contextIsolation: true, nodeIntegration: false } } }
+        })
+        wc.on('did-create-window', (child) => {
+          const childEntry = { win: child, ses, extensionId: ext.id }
+          children.add(child)
+          authWindows.add(childEntry)
+          child.once('closed', () => { children.delete(child); authWindows.delete(childEntry) })
+          watch(child.webContents)
+        })
+      }
+      watch(win.webContents)
+      win.once('closed', () => {
+        authWindows.delete(entry)
+        if (!settled) { settled = true; for (const child of children) if (!child.isDestroyed()) child.close(); reject(err('cancelled', 'The user did not approve access.')) }
+      })
+      if (!interactive) {
+        win.webContents.once('did-finish-load', () => { if (!settled) finish(reject, err('cancelled', 'User interaction required')) })
+        win.webContents.once('did-fail-load', () => { if (!settled) finish(reject, err('cancelled', 'Authorization page could not be loaded')) })
+      }
+      win.loadURL(target).catch((e) => { if (!settled && !win.isDestroyed()) finish(reject, e) })
+    })
   }
   function notify(ses, args) {
     const [named, given] = args
@@ -466,17 +542,22 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
       case 'tabs.removeCSS': return withTab(args[0], (wc) => removeCSS(wc, args[1] || {}))
       case 'webNavigation.getFrame': return withTab(args[0]?.tabId, (wc) => { const frame = frameByKey(wc, args[0].frameId || 0); return frame ? frameInfo(wc, frame) : null })
       case 'webNavigation.getAllFrames': return withTab(args[0]?.tabId, (wc) => framesOf(wc).map((frame) => frameInfo(wc, frame)))
-      case 'windows.get': { const entry = windows.get(args[0]); return entry?.ses === ses ? popupInfo(args[0], entry) : windowInfo() }
-      case 'windows.getCurrent': { const own = popupsOf(ses).find(([, entry]) => entry.win.webContents === event.sender); return own ? popupInfo(own[0], own[1]) : windowInfo() }
-      case 'windows.getLastFocused': { const focused = popupsOf(ses).find(([, entry]) => entry.win.isFocused()); return focused && (!args[0]?.windowTypes || args[0].windowTypes.includes('popup')) ? popupInfo(focused[0], focused[1]) : windowInfo() }
-      case 'windows.getAll': return [windowInfo(), ...popupsOf(ses).map(([wid, entry]) => popupInfo(wid, entry))]
+      case 'windows.get': { const entry = windows.get(args[0]); return entry?.ses === ses ? popupInfo(args[0], entry, args[1]?.populate) : windowInfo(ses, args[1]?.populate) }
+      case 'windows.getCurrent': { const own = popupsOf(ses).find(([, entry]) => entry.win.webContents === event.sender); return own ? popupInfo(own[0], own[1], args[0]?.populate) : windowInfo(ses, args[0]?.populate) }
+      case 'windows.getLastFocused': { const focused = popupsOf(ses).find(([, entry]) => entry.win.isFocused()); return focused && (!args[0]?.windowTypes || args[0].windowTypes.includes('popup')) ? popupInfo(focused[0], focused[1], args[0]?.populate) : windowInfo(ses, args[0]?.populate) }
+      case 'windows.getAll': {
+        const types = args[0]?.windowTypes
+        const populate = Boolean(args[0]?.populate)
+        return [windowInfo(ses, populate), ...popupsOf(ses).map(([wid, entry]) => popupInfo(wid, entry, populate))].filter((w) => !types || types.includes(w.type))
+      }
       case 'windows.update': return updateWindow(ses, args[0], args[1])
       case 'windows.remove': { const entry = windows.get(args[0]); if (entry?.ses === ses) entry.win.close(); return null }
       case 'windows.create': {
         if (args[0]?.type === 'popup') return openPopupWindow(ses, ext, args[0])
         if (args[0]?.url) hooks.createTab({ url: addressed(args[0]).url, active: true }, { session: ses })
-        return windowInfo()
+        return windowInfo(ses)
       }
+      case 'identity.launchWebAuthFlow': return launchWebAuthFlow(ses, ext, args[0])
       case 'notifications.create': return notify(ses, args)
       case 'action.setPopup': {
         const details = args[0] || {}
@@ -525,13 +606,16 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     return [...builtins.map((b) => loaded.find((e) => e.name === b.name) || placeholder(b)), ...loaded.filter((e) => !e.builtin)]
   }
 
-  // Chromium derives an unpacked extension's id from its folder path, so its origin is known before it is loaded anywhere.
-  const originOfPath = (p) => `chrome-extension://${crypto.createHash('sha256').update(p).digest('hex').slice(0, 32).replace(/./g, (c) => String.fromCharCode(97 + parseInt(c, 16)))}`
+  // Chromium derives an extension's id from manifest.key when present, else its folder path.
+  const originOfBytes = (input) => `chrome-extension://${crypto.createHash('sha256').update(input).digest('hex').slice(0, 32).replace(/./g, (c) => String.fromCharCode(97 + parseInt(c, 16)))}`
   // Origins of every installed extension: what a wipe of a session's site data must leave alone.
   function ownOrigins() {
     const origins = new Set()
     const paths = fs.existsSync(clientHintsDir) ? [clientHintsDir, ...folders()] : folders()
-    for (const folder of paths) for (const p of new Set([folder, fs.realpathSync(folder)])) origins.add(originOfPath(p))
+    for (const folder of paths) {
+      for (const p of new Set([folder, fs.realpathSync(folder)])) origins.add(originOfBytes(p))
+      try { const key = manifestOf(folder).key; if (typeof key === 'string' && key) origins.add(originOfBytes(Buffer.from(key, 'base64'))) } catch {}
+    }
     for (const ses of sessions.keys()) for (const ext of ses.extensions.getAllExtensions()) origins.add(ext.url.replace(/\/+$/, ''))
     return [...origins]
   }
@@ -544,20 +628,27 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     return inner[0]
   }
 
-  // Copies an unpacked folder or a zip into <data>/extensions and loads it everywhere. An extension with the same name is
+  // Copies an unpacked folder, zip or crx into <data>/extensions and loads it everywhere. An extension with the same name is
   // replaced under the same folder, which keeps its id and storage; the old copy comes back if the new one fails to load.
   async function add(source) {
-    if (typeof source !== 'string' || !source) throw err('bad_params', 'path must name an unpacked extension folder or a zip file')
+    if (typeof source !== 'string' || !source) throw err('bad_params', 'path must name an unpacked extension folder, zip or crx file')
     const stat = fs.statSync(source, { throwIfNoEntry: false })
     if (!stat) throw err('not_found', `No such file: ${source}`)
     let scratch = null
-    log.info('add extension', { source: path.basename(source), kind: stat.isFile() ? 'zip' : 'folder' })
+    log.info('add extension', { source: path.basename(source), kind: stat.isFile() ? path.extname(source).slice(1).toLowerCase() || 'file' : 'folder' })
     try {
       let unpacked = source
       if (stat.isFile()) {
-        if (!/\.zip$/i.test(source)) throw err('bad_params', 'A file must be a .zip of an unpacked extension')
+        if (!/\.(zip|crx)$/i.test(source)) throw err('bad_params', 'A file must be a .zip or .crx of an unpacked extension')
         scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-extension-'))
-        await extractZip(source, scratch)
+        let archive = source
+        if (/\.crx$/i.test(source)) {
+          const zip = crxToZip(fs.readFileSync(source))
+          if (!zip) throw err('bad_params', 'Not a valid .crx archive')
+          archive = path.join(scratch, 'extension.zip')
+          fs.writeFileSync(archive, zip)
+        }
+        await extractZip(archive, scratch)
         unpacked = findManifest(scratch)
       } else unpacked = findManifest(source)
       const manifest = manifestOf(unpacked)
@@ -641,13 +732,14 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     })
   }
 
-  // A release page (GitHub's "latest release" JSON) names its Chromium zip asset and version; any other address is the zip itself.
+  // A release page (GitHub's "latest release" JSON) names its Chromium zip asset and version; a Chrome Web Store URL resolves to its CRX; any other address is a zip or crx itself.
   async function resolve(url) {
-    if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/.test(url)) throw err('bad_params', 'url must be an https address of a zip file or a release page')
-    const body = await fetch(url)
-    if (body[0] === 0x50 && body[1] === 0x4b) return { zip: body, version: '' }
+    if (typeof url !== 'string' || !/^(https:\/\/|http:\/\/(127\.0\.0\.1|localhost)(:\d+)?\/)/.test(url)) throw err('bad_params', 'url must be an https address of a zip, crx, Chrome Web Store page, or release page')
+    const body = await fetch(storeUrl(url) || url)
+    const zip = crxToZip(body)
+    if (zip) return { zip, version: '' }
     let release
-    try { release = JSON.parse(body.toString('utf8')) } catch { throw err('bad_params', `${url} is neither a zip nor a release page`) }
+    try { release = JSON.parse(body.toString('utf8')) } catch { throw err('bad_params', `${url} is neither a zip, crx, nor a release page`) }
     const asset = pickReleaseAsset(release.assets)
     if (!asset) throw err('not_found', 'The release has no zip asset')
     return { zipUrl: asset.browser_download_url, version: String(release.tag_name || '').replace(/^v/, '') }
@@ -657,7 +749,8 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'skiff-extension-'))
     try {
       const file = path.join(scratch, 'extension.zip')
-      fs.writeFileSync(file, resolved.zip || await fetch(resolved.zipUrl))
+      const raw = resolved.zip || await fetch(resolved.zipUrl)
+      fs.writeFileSync(file, crxToZip(raw) || raw)
       return await add(file)
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true })
@@ -838,7 +931,7 @@ function createExtensions({ dataDir, hooks, builtin = BUILTIN }) {
     return info(ext)
   }
 
-  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, movePopup, watchTab, activated, windowFocus, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
+  return { dir, attach, ready, ownOrigins, start, update, list, add, download, remove: (id) => remove(id), open, showPopup, closePopup, movePopup, watchTab, activated, windowFocus, ownsWindow: (win) => [...windows.values()].some((entry) => entry.win === win) || [...authWindows].some((entry) => entry.win === win), tabInfoOf: (wcId) => hooks.tabInfo(wcId), partitionOf }
 }
 
-module.exports = { createExtensions, extractZip, pickReleaseAsset }
+module.exports = { createExtensions, extractZip, pickReleaseAsset, crxToZip, storeUrl }
