@@ -864,3 +864,97 @@ test('an incognito space is on the Buoy only while it is the active space', asyn
   await expect(buoy.locator('.buoy-pill')).toHaveCount(plain)
   await expect(buoy.locator(`.bx[data-key="${secret.id}"]`)).toHaveCount(0)
 })
+
+test('an agent asking to take over a tab bounces its Buoy icon, shows the ? badge and request-first label, settles on hover, stays out of +N, adapts direction, and stops when answered', async ({ skiff }) => {
+  const space = (await skiff.state()).activeSpaceId
+  const user = await createTab(skiff, '/one?ask')
+  await createTab(skiff, '/two?other')
+  const buoy = await skiff.bar()
+  await buoy.emulateMedia({ reducedMotion: 'no-preference' })
+  const tab = icon(buoy, user)
+  await expect(tab).toBeVisible()
+  const restY = (await tab.boundingBox()).y
+
+  const asking = skiff.http('agent.requestTab', { id: user, agent: 'Claude' })
+  await expect(tab).toHaveAttribute('data-agent-state', 'asking')
+  await expect(tab).toHaveClass(/agent-tab/)
+  await expect(tab.locator('.buoy-ask')).toHaveText('?')
+  await expect(tab).toHaveAttribute('data-tip', /^Claude wants this tab: /)
+  await expect(tab).toHaveAttribute('title', /^Claude wants this tab: /)
+  await expect(tab).toHaveCSS('animation-name', 'buoy-bounce')
+  // Verify the bounce physically lifts the icon above its resting slot and keeps its leap in the float hit region.
+  const liftedY = await tab.evaluate((el) => {
+    const a = el.getAnimations().find((x) => x.animationName === 'buoy-bounce')
+    a.pause()
+    a.currentTime = 270
+    const y = el.getBoundingClientRect().y
+    a.play()
+    return y
+  })
+  expect(liftedY).toBeLessThan(restY - 8)
+  const pill = await pillBox(buoy)
+  const hitWithAsk = await buoyHit(skiff)
+  expect(hitWithAsk.length).toBe(2)
+  expect(hitWithAsk[1].y).toBeLessThan(pill.y)
+
+  // Hover settles the icon back to rest and shows the request-first tooltip with hideEars on; moving away resumes the bounce.
+  await skiff.rpc('settings.set', { hideEars: true })
+  await tab.hover()
+  await expect(tab).toHaveClass(/settled/)
+  await expect(tab).toHaveCSS('animation-name', 'none')
+  await expect(buoy.locator('#buoy-tip.on')).toContainText('Claude wants this tab:')
+  await buoy.mouse.move(2, 2)
+  await expect(tab).not.toHaveClass(/settled/)
+  await expect(tab).toHaveCSS('animation-name', 'buoy-bounce')
+  await skiff.rpc('settings.set', { hideEars: false })
+
+  // Reduced motion disables the bounce while keeping the non-color ? badge and dropping the extra hit box.
+  await buoy.emulateMedia({ reducedMotion: 'reduce' })
+  await expect(tab).toHaveCSS('animation-name', 'none')
+  await expect(tab.locator('.buoy-ask')).toBeVisible()
+  await expect.poll(async () => (await buoyHit(skiff)).length).toBe(1)
+  await buoy.emulateMedia({ reducedMotion: 'no-preference' })
+  await expect(tab).toHaveCSS('animation-name', 'buoy-bounce')
+
+  // Bounce direction follows the pill's placement and orientation away from the desk edge.
+  const vec = () => buoy.locator('#buoy').evaluate((el) => [getComputedStyle(el).getPropertyValue('--bounce-x').trim(), getComputedStyle(el).getPropertyValue('--bounce-y').trim()])
+  expect(await vec()).toEqual(['0px', '-11px'])
+  const desk = await buoy.evaluate(() => ({ width: innerWidth, height: innerHeight }))
+  await dragBy(buoy, '#buoy-main', 0, -(desk.height - 60))
+  await expect(buoy.locator('#buoy.top-half')).toHaveCount(1)
+  expect(await vec()).toEqual(['0px', '11px'])
+  await skiff.rpc('settings.set', { buoyOrientation: 'vertical' })
+  await expect(buoy.locator('#buoy.vertical')).toHaveCount(1)
+  expect(await vec()).toEqual(['11px', '0px'])
+  await dragBy(buoy, '#buoy-main', desk.width - 60, 0)
+  await expect(buoy.locator('#buoy.vertical.right-half')).toHaveCount(1)
+  expect(await vec()).toEqual(['-11px', '0px'])
+  await skiff.rpc('settings.set', { buoyOrientation: 'horizontal' })
+  await expect(buoy.locator('#buoy.vertical')).toHaveCount(0)
+
+  // Clicking the asking icon activates the tab; even as the active tab it stays asking and bouncing.
+  await tab.click()
+  await expect.poll(async () => (await skiff.state()).activeTabBySpace[space]).toBe(user)
+  await buoy.mouse.move(2, 2)
+  await expect(tab).toHaveClass(/current/)
+  await expect(tab).toHaveAttribute('data-agent-state', 'asking')
+  await expect(tab.locator('.buoy-ask')).toBeVisible()
+  await expect(tab).toHaveCSS('animation-name', 'buoy-bounce')
+
+  // Even when many tabs overflow into +N, an asking tab never folds away.
+  const { deskSize } = await skiff.state()
+  const total = Math.ceil(deskSize.width * 0.6 / 24) + 4
+  const extra = []
+  for (let i = 0; i < total; i++) extra.push(await createTab(skiff, `/many-ask-${i}`))
+  await skiff.rpc('tabs.activate', { id: extra[0] })
+  await expect(buoy.locator('#buoy-more')).toBeVisible()
+  await expect(tab).toBeVisible()
+
+  // Answering the request stops the bounce and clears the badge and extra hit box immediately.
+  await skiff.rpc('agent.answerTab', { id: user, allow: false })
+  await expect(asking).resolves.toMatchObject({ ok: true, result: { allowed: false } })
+  await expect(tab).not.toHaveAttribute('data-agent-state', 'asking')
+  await expect(tab.locator('.buoy-ask')).toHaveCount(0)
+  await expect(tab).toHaveCSS('animation-name', 'none')
+  await expect.poll(async () => (await buoyHit(skiff)).length).toBe(1)
+})

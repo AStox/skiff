@@ -11,6 +11,8 @@ const bar = $('palette-input')
 const PULL = 24
 // The icons fill the pill up to this share of the desk width; the rest go behind a +N.
 const DOCK_SHARE = 0.6
+// Extra hit-test headroom in the bounce direction for an asking tab icon.
+const BOUNCE_PAD = 12
 const CARD_WIDTH = 560
 // How long the space's name shows after a switch.
 const NAME_SHOWN = 1500
@@ -267,7 +269,8 @@ function renderDock(box, spaces, extra) {
   const backwards = (list, test) => list.flatMap((s) => items.filter((it) => it.space === s && test(it)).reverse())
   const allSpacesRev = [...spaces].reverse()
   const first = [...backwards(allSpacesRev, quietOpen), ...backwards(allSpacesRev, closedFav)]
-  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tab.protections?.audible)
+  const isAsking = (it) => agentStateOf(it.tab) === 'asking' || it.riders.some((r) => agentStateOf(r) === 'asking')
+  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tab.protections?.audible && !isAsking(it))
   const button = ({ tab, group, riders, space: from }) => {
     const rider = riders[0]
     const label = from ? `${dockLabel(tab, rider)}${segmented ? `, in ${from.name}` : ''}` : waitingLabel(tab)
@@ -276,12 +279,14 @@ function renderDock(box, spaces, extra) {
     const agentPhase = agentTab ? agentStateOf(agentTab) : ''
     const agentUnseen = Boolean(agentTab && agentPhase === 'done' && agentTab.agentUnseen)
     const working = agentPhase === 'working'
+    const asking = agentPhase === 'asking'
+    const tip = asking ? `${agentNameOf(agentTab)} wants this tab: ${tab.title || tab.url}${segmented ? `, in ${from.name}` : ''}` : null
     const current = front && (tab.id === active || riders.some((r) => r.id === active))
     return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !rider ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId || rider?.id === state.previousTabId ? ' previous' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null,
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !agentTab ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId || rider?.id === state.previousTabId ? ' previous' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, 'data-tip': tip, title: state.settings.hideEars ? null : (tip || label), 'aria-label': label, 'aria-current': current ? 'true' : null,
       onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
       oncontextmenu: (event) => tabMenu(event, tab)
-    }, favicon(tab), dockMark(rider || tab))
+    }, favicon(tab), dockMark(rider || tab), asking ? h('span', { class: 'buoy-ask', 'aria-hidden': 'true' }, '?') : null)
   }
   const icons = new Map(items.map((it) => [it, button(it)]))
   const unplaced = waiting.map((tab) => {
@@ -441,11 +446,12 @@ function fit() {
     }
   }
   if (dirty && !press?.moved && !sizing) writePlaces(state, places)
-  const half = deskSize(state).width / 2
+  const { width: W, height: H } = deskSize(state)
   for (const r of rects) {
     const el = r.key === activeKey() ? pill : extras.get(r.key)?.el
     if (!el) continue
-    el.classList.toggle('right-half', r.x + r.width / 2 >= half)
+    el.classList.toggle('right-half', r.x + r.width / 2 >= W / 2)
+    el.classList.toggle('top-half', r.y + r.height / 2 < H / 2)
     el.dataset.ends = freeEnds(places[r.key])
     if (el === pill && (open || closing)) continue
     Object.assign(el.style, { left: `${r.x}px`, top: `${r.y}px` })
@@ -463,12 +469,33 @@ function syncAvoid() {
   avoided = key
   skiff.call('ui.setDesk', { avoid }).catch(() => {})
 }
+// Bouncing asking icons leap off the pill toward the desk; keep only their leap clickable without widening the rest of the pill.
+function askingHits(rects) {
+  if (reduced.matches) return []
+  const vertical = buoyVertical(state)
+  const { width: W, height: H } = deskSize(state)
+  const out = []
+  for (const r of rects) {
+    const el = r.key === activeKey() ? pill : extras.get(r.key)?.el
+    if (!el) continue
+    const right = r.x + r.width / 2 >= W / 2
+    const upper = r.y + r.height / 2 < H / 2
+    for (const btn of el.querySelectorAll('.buoy-tab[data-agent-state="asking"]')) {
+      const w = btn.offsetWidth, h = btn.offsetHeight
+      if (!w || !h) continue
+      const x = r.x + btn.offsetLeft, y = r.y + btn.offsetTop
+      if (vertical) out.push(right ? { x: Math.max(0, x - BOUNCE_PAD), y, width: w + BOUNCE_PAD, height: h } : { x, y, width: w + BOUNCE_PAD, height: h })
+      else out.push(upper ? { x, y, width: w, height: h + BOUNCE_PAD } : { x, y: Math.max(0, y - BOUNCE_PAD), width: w, height: h + BOUNCE_PAD })
+    }
+  }
+  return out
+}
 let renamingTab = null
 function sync(rects = buoyRects(state, places)) {
   const { width, height } = deskSize(state)
   syncAvoid()
   // The import and rename dialogs are modal over the whole desk.
-  const hit = (importer || renamingTab) ? [{ x: 0, y: 0, width, height }] : open ? [cardRect()] : rects.map(({ x, y, width, height }) => ({ x, y, width, height }))
+  const hit = (importer || renamingTab) ? [{ x: 0, y: 0, width, height }] : open ? [cardRect()] : [...rects.map(({ x, y, width, height }) => ({ x, y, width, height })), ...askingHits(rects)]
   const key = JSON.stringify([width, height, hit])
   if (key !== shownAt) {
     shownAt = key
@@ -581,12 +608,13 @@ function showTip(button) {
   const { width: W, height: H } = deskSize(state)
   const p = owner.getBoundingClientRect()
   const b = button.getBoundingClientRect()
-  tip.firstElementChild.textContent = button.getAttribute('aria-label')
+  tip.firstElementChild.textContent = button.dataset.tip || button.getAttribute('aria-label')
   tip.lastElementChild.replaceChildren(...(button.dataset.keys ? button.dataset.keys.split('+').map((key) => h('kbd', { class: key === '`' && 'tick' }, key)) : []))
   const { width, height } = tip.getBoundingClientRect()
   const side = beside === 'right' ? 1 : beside === 'left' ? -1 : 0
-  const x = beside ? (side > 0 ? p.right + TIP_GAP : p.left - TIP_GAP - width) : b.left + b.width / 2 - width / 2
-  const y = beside ? b.top + b.height / 2 - height / 2 : above ? p.top - TIP_GAP - height : p.bottom + TIP_GAP
+  const gap = button.dataset.agentState === 'asking' ? TIP_GAP + 2 : TIP_GAP
+  const x = beside ? (side > 0 ? p.right + gap : p.left - gap - width) : b.left + b.width / 2 - width / 2
+  const y = beside ? b.top + b.height / 2 - height / 2 : above ? p.top - gap - height : p.bottom + gap
   const fresh = !tip.classList.contains('on')
   tip.style.setProperty('--tip-x', `${-side * TIP_SLIDE}px`)
   tip.style.setProperty('--tip-y', `${beside ? 0 : (above ? 1 : -1) * TIP_SLIDE}px`)
@@ -603,15 +631,32 @@ function checkTip() {
   tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover, #buoy-back:hover, #buoy-downloads:hover')) hideTip() }, 200)
 }
 
+function settleAsking(el) {
+  if (!el || el.dataset.agentState !== 'asking' || el.classList.contains('settled')) return
+  const from = getComputedStyle(el).transform
+  el.classList.add('settled')
+  if (!reduced.matches && from && from !== 'none') el.animate([{ transform: from }, { transform: 'translate(0, 0)' }], { duration: 150, easing: 'cubic-bezier(.22, 1, .36, 1)' })
+}
+function unsettleAsking(el) {
+  if (!el || !el.classList.contains('settled') || el.matches(':hover, :focus-visible')) return
+  el.classList.remove('settled')
+}
+
 document.addEventListener('pointerover', (e) => {
   const button = tabIcon(e.target)
-  if (button) showTip(button)
+  if (!button) return
+  settleAsking(button)
+  showTip(button)
 })
 document.addEventListener('pointerout', (e) => {
-  if (!tabIcon(e.target)) return
+  const button = tabIcon(e.target)
+  if (!button) return
+  if (!button.contains(e.relatedTarget)) unsettleAsking(button)
   clearTimeout(tipTimer)
   tipTimer = setTimeout(hideTip, TIP_GRACE)
 })
+document.addEventListener('focusin', (e) => settleAsking(tabIcon(e.target)))
+document.addEventListener('focusout', (e) => unsettleAsking(tabIcon(e.target)))
 
 wire(row)
 addGrips(pill)
@@ -627,6 +672,7 @@ $('buoy-downloads').addEventListener('click', () => {
 })
 $('update-pill').addEventListener('click', () => { if (!press?.moved) skiff.call('updates.install').catch((error) => notice(error.message || 'Update failed')) })
 appearance.addEventListener('change', renderPill)
+reduced.addEventListener('change', () => { if (state) fit() })
 resizer.observe(row)
 // The card's height follows its content, and so does the area that takes clicks.
 // A card that grew past the desk's bottom moves up rather than off it.

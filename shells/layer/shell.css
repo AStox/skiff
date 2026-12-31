@@ -220,7 +220,10 @@ html[data-gesture='ne'] *, html[data-gesture='sw'] * { cursor: nesw-resize !impo
 @keyframes strip-in { from { opacity: 0; transform: translateY(-6px); } }
 
 /* The Buoy: Quiet's pill in a window of its own, wherever it was dragged. Open, the same shape grows into the card in the middle of the desk. */
-:is(#buoy, .bx) { position: fixed; width: max-content; height: 30px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1; white-space: nowrap; }
+:is(#buoy, .bx) { --bounce-x: 0px; --bounce-y: -11px; position: fixed; width: max-content; height: 30px; border-radius: 15px; background: var(--buoy-bg); color: var(--buoy-ink); box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .2), 0 1px 3px rgba(0, 0, 0, .12); font-size: 12px; line-height: 1; white-space: nowrap; }
+:is(#buoy, .bx).top-half:not(.vertical) { --bounce-x: 0px; --bounce-y: 11px; }
+:is(#buoy, .bx).vertical:not(.right-half) { --bounce-x: 11px; --bounce-y: 0px; }
+:is(#buoy, .bx).vertical.right-half { --bounce-x: -11px; --bounce-y: 0px; }
 :is(#buoy-row, .bx-row) { display: flex; align-items: center; width: max-content; height: 30px; padding: 0 3px 0 0; touch-action: none; }
 html.dragging :is(#buoy, .bx), html.dragging :is(#buoy, .bx) * { cursor: grabbing !important; }
 /* Its free end (both, when centred) resizes how far it runs; never how thick it is. */
@@ -333,28 +336,53 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab .favicon { width: 16px; height: 16px; opacity: 1; }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #2f9e5b 18%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #2f9e5b 82%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #2f9e5b 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #2f9e5b, 0 0 0 1.5px rgba(47, 158, 91, .28); }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #e5484d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #e5484d, 0 0 0 1.5px rgba(229, 72, 77, .28); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { z-index: 2; background: color-mix(in srgb, #e5484d 20%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #e5484d, 0 2px 5px rgba(0, 0, 0, .18); }
+.buoy-ask { position: absolute; top: -4px; right: -4px; z-index: 1; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: #e5484d; color: #fff; font: 700 9px/1 var(--sans); box-shadow: 0 0 0 1.5px var(--buoy-bg); pointer-events: none; }
 /* An agent acting on a tab: its icon sits in a rich purple capsule ringed by a 2px arc that circles it (a steady ring with reduced motion). */
 @property --ring-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #7a5af8 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 45%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { content: ''; position: absolute; inset: 0; padding: 2px; border-radius: inherit; background: #7a5af8; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 @media (prefers-reduced-motion: no-preference) {
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #7a5af8 200deg, #c4b5fd 320deg, transparent 360deg); animation: agent-ring 1.3s steps(40) infinite; }
+  /* An agent asking to take over a tab: 3 parabolic gravity bounces then a calm pause, settling smoothly when hovered or focused. */
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { will-change: transform; animation: buoy-bounce 10s infinite; }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking']::after { content: ''; position: absolute; inset: 0 0 -12px 0; }
+  :is(#buoy, .bx).top-half:not(.vertical) :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking']::after { inset: -12px 0 0 0; }
+  :is(#buoy, .bx).vertical:not(.right-half) :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking']::after { inset: 0 0 0 -12px; }
+  :is(#buoy, .bx).vertical.right-half :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking']::after { inset: 0 -12px 0 0; }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'].settled { animation: none; }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'].settled::after { inset: -12px 0 0 0; }
+  :is(#buoy, .bx).top-half:not(.vertical) :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'].settled::after { inset: 0 0 -12px 0; }
+  :is(#buoy, .bx).vertical:not(.right-half) :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'].settled::after { inset: 0 -12px 0 0; }
+  :is(#buoy, .bx).vertical.right-half :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'].settled::after { inset: 0 0 0 -12px; }
+  #buoy:is(.open, .morphing) #buoy-row .buoy-tab.agent-tab[data-agent-state='asking'] { animation: none; }
 }
 @keyframes agent-ring { to { --ring-turn: 360deg; } }
+@keyframes buoy-bounce {
+  0%, 13%, 26% { transform: translate(0, 0); animation-timing-function: cubic-bezier(.333, .667, .667, 1); }
+  2.7%, 15.7%, 28.7% { transform: translate(var(--bounce-x), var(--bounce-y)); animation-timing-function: cubic-bezier(.333, 0, .667, .333); }
+  5.4%, 18.4%, 31.4% { transform: translate(0, 0); animation-timing-function: cubic-bezier(.333, .667, .667, 1); }
+  7.1%, 20.1%, 33.1% { transform: translate(calc(var(--bounce-x) * .38), calc(var(--bounce-y) * .38)); animation-timing-function: cubic-bezier(.333, 0, .667, .333); }
+  8.8%, 21.8%, 34.8%, 100% { transform: translate(0, 0); }
+}
 @media (prefers-color-scheme: dark) {
   :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { background: color-mix(in srgb, #9b82fb 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #9b82fb 76%, transparent); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #3cb96d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #3cb96d 82%, transparent); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #3cb96d 28%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #3cb96d, 0 0 0 1.5px rgba(60, 185, 109, .32); }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #f25f64 26%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #f25f64, 0 0 0 1.5px rgba(242, 95, 100, .34); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #f25f64 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #f25f64, 0 2px 6px rgba(0, 0, 0, .45); }
+  .buoy-ask { background: #f25f64; }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #9b82fb 30%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 52%, transparent); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: #9b82fb; }
 }
 @media (prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference) {
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #9b82fb 200deg, #e0d7ff 320deg, transparent 360deg); }
 }
-/* Active tab wins size and keeps its accent ring even when an agent is also attached. */
+/* Active tab wins size and keeps its white plate and accent ring; a pending takeover request adds an outer red ring. */
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current { min-width: 28px; height: 26px; border-radius: 9px; box-shadow: inset 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, .2); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { background: #fff; box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #e5484d, 0 2px 6px rgba(0, 0, 0, .2); }
+@media (prefers-color-scheme: dark) {
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { background: color-mix(in srgb, var(--accent) 22%, #2c2b28); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #f25f64, 0 2px 7px rgba(0, 0, 0, .48); }
+}
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current .favicon { width: 18px; height: 18px; }
 .buoy-unread { position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)); }
 @media (prefers-color-scheme: dark) {
@@ -620,11 +648,17 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 .agent-dot[data-status='ready'] { background: #2f9e5b; }
 .agent-dot[data-status='starting'] { background: var(--accent); }
 .agent-dot[data-status='error'] { background: var(--danger); }
-/* A tab an agent drives: purple, a ring pulsing while it works (steady with reduced motion), green when it is done. */
+/* A tab an agent drives: purple, a ring pulsing while it works (steady with reduced motion), red pulsing while asking, green when it is done. */
 .agent-dot[data-state] { position: relative; background: #7a5af8; }
 .agent-dot[data-state='done'] { background: #2f9e5b; }
-.agent-dot[data-state='working']::after { content: ''; position: absolute; inset: -3px; border: 1.5px solid #7a5af8; border-radius: 50%; opacity: .55; }
-@media (prefers-reduced-motion: no-preference) { .agent-dot[data-state='working']::after { animation: agent-ping 1.4s ease-out infinite; } }
+.agent-dot[data-state='asking'] { background: #e5484d; }
+.agent-dot[data-state='working']::after, .agent-dot[data-state='asking']::after { content: ''; position: absolute; inset: -3px; border: 1.5px solid #7a5af8; border-radius: 50%; opacity: .55; }
+.agent-dot[data-state='asking']::after { border-color: #e5484d; }
+@media (prefers-color-scheme: dark) {
+  .agent-dot[data-state='asking'] { background: #f25f64; }
+  .agent-dot[data-state='asking']::after { border-color: #f25f64; }
+}
+@media (prefers-reduced-motion: no-preference) { .agent-dot:is([data-state='working'], [data-state='asking'])::after { animation: agent-ping 1.4s ease-out infinite; } }
 @keyframes agent-ping { from { opacity: .9; transform: scale(.55); } to { opacity: 0; transform: scale(1.2); } }
 .agent-badge { flex: none; max-width: 72px; overflow: hidden; padding: 2px 6px; border-radius: 999px; background: color-mix(in srgb, #7a5af8 14%, transparent); color: color-mix(in srgb, #7a5af8 70%, var(--ink)); font-size: 11px; font-weight: 500; line-height: 1.2; text-overflow: ellipsis; white-space: nowrap; }
 .tile .agent-dot { position: absolute; right: 4px; bottom: 4px; box-shadow: 0 0 0 1.5px var(--hover); }
