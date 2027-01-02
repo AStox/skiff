@@ -10,8 +10,10 @@ let state = null
 let drawn = ''
 // The pill the list opened from.
 let listFrom = 'shared'
-// The folder the list shows instead of the open tabs.
-let listFolder = null
+// How far along that pill the folder or agent stands.
+let listOver = null
+// The folder or agent the list shows instead of the open tabs, by id.
+let listOf = null
 
 // The base page closes it, since hiding a floating overlay ends this page before it could say so.
 const close = () => {
@@ -36,31 +38,37 @@ function row(tab, current, dim = true) {
   return item
 }
 
-function renderFolder(folder, active) {
-  const groups = folderGroups(state, folder)
+// One folder's tabs, under its subfolders' names, or one agent's.
+function renderGroup({ id, name, mark, groups }, active) {
   const total = groups.reduce((n, g) => n + g.tabs.length, 0)
-  const key = JSON.stringify(['folder', folder.id, groups.map(({ folder: f, depth, tabs }) => [f.id, f.name, depth, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(agentAsking(t))])]), active])
-  card.setAttribute('aria-label', folder.name)
-  rows.setAttribute('aria-label', folder.name)
+  const key = JSON.stringify(['group', id, name, groups.map(({ name: title, tabs }) => [title, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(agentAsking(t))])]), active])
+  card.setAttribute('aria-label', name)
+  rows.setAttribute('aria-label', name)
   if (key === drawn) return
   drawn = key
   const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
   const items = [
-    h('li', { class: 'folder-head' }, icon('folder'), h('span', { class: 'label' }, folder.name), h('span', { class: 'count' }, String(total))),
-    ...groups.flatMap(({ folder: f, depth, tabs }) => [...(depth ? [h('li', { class: 'desk-head' }, f.name)] : []), ...tabs.map((t) => row(t, t.id === active, false))])
+    h('li', { class: `folder-head${mark ? '' : ' agent-head'}` }, mark, h('span', { class: 'label' }, name), h('span', { class: 'count' }, String(total))),
+    ...groups.flatMap(({ name: title, tabs }) => [...(title ? [h('li', { class: 'desk-head' }, title)] : []), ...tabs.map((t) => row(t, t.id === active, false))])
   ]
   rows.replaceChildren(...(total ? items : [...items, h('li', { class: 'empty' }, 'No tabs in this folder')]))
   if (focusId) document.getElementById(focusId)?.focus({ preventScroll: true })
+}
+function listedGroup() {
+  const folder = state.folders?.find((f) => f.id === listOf)
+  if (folder) return { id: folder.id, name: folder.name, mark: icon('folder'), groups: folderGroups(state, folder).map(({ folder: f, depth, tabs }) => ({ name: depth ? f.name : '', tabs })) }
+  const held = buoySpaces(state).flatMap((space) => agentGroups(state, space.id)).find((g) => g.id === listOf)
+  return held && { id: held.id, name: held.agent, groups: [{ name: '', tabs: held.tabs }] }
 }
 
 function render() {
   if (!state) return
   paintSpace(state)
   const active = state.inFront === false ? null : activeTabIdOf(state)
-  if (listFolder) {
-    const folder = state.folders?.find((f) => f.id === listFolder)
-    if (!folder) return close()
-    renderFolder(folder, active)
+  if (listOf) {
+    const group = listedGroup()
+    if (!group) return close()
+    renderGroup(group, active)
     return fit()
   }
   card.setAttribute('aria-label', 'Active tabs')
@@ -109,7 +117,7 @@ function render() {
 function fit() {
   if (!overlayOpen || !state) return
   const natural = rows.scrollHeight + card.offsetHeight - rows.clientHeight
-  const a = anchor(state, TABLIST_WIDTH, natural, listFrom)
+  const a = anchor(state, TABLIST_WIDTH, natural, listFrom, listOver)
   document.documentElement.classList.toggle('above', a.above)
   document.documentElement.classList.toggle('beside-right', a.beside === 'right')
   document.documentElement.classList.toggle('beside-left', a.beside === 'left')
@@ -140,9 +148,10 @@ skiff.on('tablist-open', (data) => {
   if (!data?.forwarded) return
   overlayOpen = true
   listFrom = data.key || 'shared'
-  const folder = data.folder || null
-  if (folder !== listFolder) card.style.height = ''
-  listFolder = folder
+  listOver = data.over ?? null
+  const of = data.of || null
+  if (of !== listOf) card.style.height = ''
+  listOf = of
   fitted = ''
   render()
   grow(card)

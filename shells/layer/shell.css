@@ -316,11 +316,11 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
 .buoy-tab.closed .favicon { filter: grayscale(1); opacity: .36; }
 :is(#buoy-row, .bx-row) .buoy-tab.closed:hover .favicon { opacity: .62; }
 /* Active tab: larger elevated capsule with crisp accent ring and larger full-contrast icon so it stands out immediately. */
-:is(#buoy-row, .bx-row) .buoy-tab.current { min-width: 28px; height: 26px; margin: 0 1px; border-radius: 9px; background: #fff; box-shadow: inset 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, .2); }
+:is(#buoy-row, .bx-row) .buoy-tab.current { min-width: 28px; height: 26px; margin: 0 1px; border-radius: 9px; --fill: #fff; background: var(--fill); box-shadow: inset 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, .2); }
 :is(#buoy-row, .bx-row) .buoy-tab.current .favicon { width: 18px; height: 18px; border-radius: 5px; opacity: 1; }
 :is(#buoy-row, .bx-row) .buoy-tab.current .favicon.letter { font-size: 11px; }
 @media (prefers-color-scheme: dark) {
-  :is(#buoy-row, .bx-row) .buoy-tab.current { background: color-mix(in srgb, var(--accent) 22%, #2c2b28); box-shadow: inset 0 0 0 2px var(--accent), 0 1px 5px rgba(0, 0, 0, .48); }
+  :is(#buoy-row, .bx-row) .buoy-tab.current { --fill: color-mix(in srgb, var(--accent) 22%, #2c2b28); background: var(--fill); box-shadow: inset 0 0 0 2px var(--accent), 0 1px 5px rgba(0, 0, 0, .48); }
 }
 @media (prefers-reduced-motion: no-preference) {
   :is(#buoy-row, .bx-row) .buoy-tab { transition: min-width 120ms ease-out, height 120ms ease-out, background-color 120ms ease-out, box-shadow 120ms ease-out; }
@@ -332,15 +332,27 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
 .buoy-sep { width: 1px; height: 14px; margin: 0 4px; background: var(--buoy-rim); }
 
 /* Every agent tab wears a color-coded border (no corner dot) so agent activity is unmistakable at a glance. */
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab { min-width: 26px; height: 24px; margin: 0 1px; border-radius: 8px; background: color-mix(in srgb, #7a5af8 16%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #7a5af8 72%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab { min-width: 26px; height: 24px; margin: 0 1px; border-radius: 8px; --fill: color-mix(in srgb, #7a5af8 16%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px color-mix(in srgb, #7a5af8 72%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab .favicon { width: 16px; height: 16px; opacity: 1; }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #2f9e5b 18%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #2f9e5b 82%, transparent); }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #2f9e5b 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #2f9e5b, 0 0 0 1.5px rgba(47, 158, 91, .28); }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { z-index: 2; background: color-mix(in srgb, #e5484d 20%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #e5484d, 0 2px 5px rgba(0, 0, 0, .18); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { --fill: color-mix(in srgb, #2f9e5b 18%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px color-mix(in srgb, #2f9e5b 82%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { --fill: color-mix(in srgb, #2f9e5b 24%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px #2f9e5b, 0 0 0 1.5px rgba(47, 158, 91, .28); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { z-index: 2; --fill: color-mix(in srgb, #e5484d 20%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px #e5484d, 0 2px 5px rgba(0, 0, 0, .18); }
 .buoy-ask { position: absolute; top: -4px; right: -4px; z-index: 1; display: grid; place-items: center; width: 13px; height: 13px; border-radius: 50%; background: #e5484d; color: #fff; font: 700 9px/1 var(--sans); box-shadow: 0 0 0 1.5px var(--buoy-bg); pointer-events: none; }
+/* An agent with several tabs: one item with their icons overlapping, the first on top, each cut out of the one behind it. */
+:is(#buoy-row, .bx-row) .buoy-tab.buoy-agent { --step: -2px; isolation: isolate; padding: 0 5px; }
+:is(#buoy-row, .bx-row) .buoy-tab.buoy-agent .favicon { position: relative; width: 16px; height: 16px; border-radius: 5px; outline: 1px solid rgba(0, 0, 0, .1); outline-offset: -1px; background-color: var(--fill); box-shadow: 0 0 0 1px var(--fill); }
+.buoy-agent .favicon:nth-child(1) { z-index: 3; }
+.buoy-agent .favicon:nth-child(2) { z-index: 2; }
+.buoy-agent .favicon:nth-child(3) { z-index: 1; }
+.buoy-agent .favicon + .favicon { margin-left: var(--step); }
+.buoy-agent .rest { margin-left: 4px; font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.buoy-agent :is(.speaker, .buoy-ask) { z-index: 4; }
+.buoy-agent .buoy-ask { right: -2px; }
+@media (prefers-color-scheme: dark) { :is(#buoy-row, .bx-row) .buoy-tab.buoy-agent .favicon { outline-color: rgba(255, 255, 255, .24); } }
+:is(#buoy, .bx):not(.vertical) :is(#buoy-row, .bx-row) .buoy-agent:has(.rest ~ :is(.speaker, .buoy-ask)) { padding-right: 11px; }
 /* An agent acting on a tab: its icon sits in a rich purple capsule ringed by a 2px arc that circles it (a steady ring with reduced motion). */
 @property --ring-turn { syntax: '<angle>'; inherits: false; initial-value: 0deg; }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #7a5af8 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 45%, transparent); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-working { --fill: color-mix(in srgb, #7a5af8 24%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #7a5af8 45%, transparent); }
 :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { content: ''; position: absolute; inset: 0; padding: 2px; border-radius: inherit; background: #7a5af8; pointer-events: none; -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0); }
 @media (prefers-reduced-motion: no-preference) {
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: conic-gradient(from var(--ring-turn), transparent 0deg, #7a5af8 200deg, #c4b5fd 320deg, transparent 360deg); animation: agent-ring 1.3s steps(40) infinite; }
@@ -366,12 +378,12 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
   8.8%, 21.8%, 34.8%, 100% { transform: translate(0, 0); }
 }
 @media (prefers-color-scheme: dark) {
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { background: color-mix(in srgb, #9b82fb 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #9b82fb 76%, transparent); }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { background: color-mix(in srgb, #3cb96d 22%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px color-mix(in srgb, #3cb96d 82%, transparent); }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { background: color-mix(in srgb, #3cb96d 28%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #3cb96d, 0 0 0 1.5px rgba(60, 185, 109, .32); }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { background: color-mix(in srgb, #f25f64 24%, var(--buoy-bg)); box-shadow: inset 0 0 0 2px #f25f64, 0 2px 6px rgba(0, 0, 0, .45); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { --fill: color-mix(in srgb, #9b82fb 22%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px color-mix(in srgb, #9b82fb 76%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'] { --fill: color-mix(in srgb, #3cb96d 22%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px color-mix(in srgb, #3cb96d 82%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='done'][data-agent-unseen] { --fill: color-mix(in srgb, #3cb96d 28%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px #3cb96d, 0 0 0 1.5px rgba(60, 185, 109, .32); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab[data-agent-state='asking'] { --fill: color-mix(in srgb, #f25f64 24%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 2px #f25f64, 0 2px 6px rgba(0, 0, 0, .45); }
   .buoy-ask { background: #f25f64; }
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-working { background: color-mix(in srgb, #9b82fb 30%, var(--buoy-bg)); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 52%, transparent); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-working { --fill: color-mix(in srgb, #9b82fb 30%, var(--buoy-bg)); background: var(--fill); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, #9b82fb 52%, transparent); }
   :is(#buoy-row, .bx-row) .buoy-tab.agent-working::before { background: #9b82fb; }
 }
 @media (prefers-color-scheme: dark) and (prefers-reduced-motion: no-preference) {
@@ -379,11 +391,11 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
 }
 /* Active tab wins size and keeps its white plate and accent ring; a pending takeover request adds an outer red ring. */
 :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current { min-width: 28px; height: 26px; border-radius: 9px; box-shadow: inset 0 0 0 2px var(--accent), 0 1px 4px rgba(0, 0, 0, .2); }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { background: #fff; box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #e5484d, 0 2px 6px rgba(0, 0, 0, .2); }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { --fill: #fff; background: var(--fill); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #e5484d, 0 2px 6px rgba(0, 0, 0, .2); }
 @media (prefers-color-scheme: dark) {
-  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { background: color-mix(in srgb, var(--accent) 22%, #2c2b28); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #f25f64, 0 2px 7px rgba(0, 0, 0, .48); }
+  :is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current[data-agent-state='asking'] { --fill: color-mix(in srgb, var(--accent) 22%, #2c2b28); background: var(--fill); box-shadow: inset 0 0 0 2px var(--accent), 0 0 0 1.5px #f25f64, 0 2px 7px rgba(0, 0, 0, .48); }
 }
-:is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current .favicon { width: 18px; height: 18px; }
+:is(#buoy-row, .bx-row) .buoy-tab.agent-tab.current:not(.buoy-agent) .favicon { width: 18px; height: 18px; }
 .buoy-unread { position: absolute; top: 0; right: 0; width: 6px; height: 6px; border-radius: 50%; background: #e5484d; box-shadow: 0 0 0 1.5px var(--seg-bg, var(--buoy-bg)); }
 @media (prefers-color-scheme: dark) {
   #buoy { box-shadow: inset 0 0 0 1px var(--buoy-rim), 0 4px 10px rgba(0, 0, 0, .55), 0 0 0 .5px rgba(0, 0, 0, .8); }
@@ -432,6 +444,9 @@ body:has(#buoy-back:is(:hover, :focus-visible)) .buoy-tab.previous .favicon { op
 :is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .buoy-tab { width: 24px; min-width: 24px; height: 20px; margin: 0; }
 :is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .buoy-tab.agent-tab { height: 26px; margin: 1px 0; }
 :is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .buoy-tab.current { height: 28px; margin: 1px 0; }
+:is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .buoy-tab.buoy-agent { flex-direction: column; height: auto; padding: 5px 0; }
+:is(#buoy, .bx).vertical .buoy-agent .favicon + .favicon { margin: var(--step) 0 0; }
+:is(#buoy, .bx).vertical .buoy-agent .rest { margin: 3px 0 0; font-size: 10px; line-height: 1; }
 :is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) :is(#buoy-more, .bx-more) { width: 24px; min-width: 24px; height: 22px; padding: 0; font-size: 10px; }
 :is(#buoy, .bx).vertical :is(#buoy-row, .bx-row) .update-pill { width: 22px; margin: 0 4px 4px; padding: 0; }
 :is(#buoy, .bx).vertical #buoy-row .buoy-downloads { margin: 2px 3px 3px; }
@@ -482,6 +497,8 @@ html.tablist.beside-left #tablist { --ox: calc(100% + 20px); --oy: 50%; }
 #tablist .folder-head .label { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #tablist .folder-head .icon { width: 14px; height: 14px; opacity: .7; }
 #tablist .folder-head .count { color: var(--buoy-soft); font-weight: 500; font-variant-numeric: tabular-nums; }
+/* The head names the agent, so its rows need not. */
+#tablist .agent-head ~ .row .agent-badge { display: none; }
 #tablist .empty { padding: 8px 10px; color: var(--buoy-soft); }
 #tablist .desk-head { display: flex; align-items: center; gap: 8px; padding: 8px 12px 3px; color: var(--buoy-soft); font-size: 11px; font-weight: 600; letter-spacing: .02em; }
 #tablist .desk-head[data-space] { padding-top: 9px; color: var(--buoy-ink); font-size: 12px; letter-spacing: .005em; }

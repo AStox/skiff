@@ -259,6 +259,17 @@ function folderPath(state, folder) {
   for (let parent = state.folders.find((f) => f.id === folder.parentId); parent; parent = state.folders.find((f) => f.id === parent.parentId)) parts.unshift(parent.name)
   return parts.join(' / ')
 }
+// A space's tabs that agents hold, one group per conversation (its bb thread, else the agent's name), each where its first tab stands. A favorite keeps its own place.
+function agentGroups(state, spaceId) {
+  const groups = new Map()
+  for (const tab of visibleTabs(state, spaceId)) {
+    if (!tab.agent || tab.favorite || !agentMarked(tab)) continue
+    const id = `agent:${spaceId}:${tab.agentThread || tab.agent}`
+    if (groups.has(id)) groups.get(id).tabs.push(tab)
+    else groups.set(id, { id, agent: tab.agent, tabs: [tab] })
+  }
+  return [...groups.values()]
+}
 const buoyFolders = (state, spaceId) => (state.folders || []).filter((f) => f.spaceId === spaceId && f.favorite)
 // The folder and its subfolders depth first, each with its tabs.
 function folderGroups(state, folder, depth = 0) {
@@ -564,7 +575,8 @@ function stripCellAt(strip, p) {
 }
 
 // A card opening from the Buoy (from the pill with that key): as a row, above it in the lower half of the desk and below it in the upper half, flush with its side; as a column, beside it, to its right in the left half and to its left in the right half, flush with its top or bottom.
-function anchor(state, width, height, key) {
+// over: how far along the pill the item it opens from has its middle; the card is centred on that instead.
+function anchor(state, width, height, key, over = null) {
   const { width: W, height: H } = deskSize(state)
   const pills = buoyRects(state)
   const b = pills.find((r) => r.key === key) || pills[0]
@@ -576,16 +588,16 @@ function anchor(state, width, height, key) {
     room = Math.max(120, beside === 'right' ? W - b.x - b.width - 2 * GAP : b.x - 2 * GAP)
     w = Math.min(width, room)
     h = Math.min(Math.ceil(height), H - 2 * GAP)
-    const mid = b.y + b.height / 2
-    side = mid < H / 3 ? 'top' : mid > H * 2 / 3 ? 'bottom' : 'centre'
+    const mid = b.y + (over ?? b.height / 2)
+    side = over !== null ? 'centre' : mid < H / 3 ? 'top' : mid > H * 2 / 3 ? 'bottom' : 'centre'
     x = clamp(beside === 'right' ? b.x + b.width + GAP : b.x - GAP - w, 0, W - w)
     y = clamp(side === 'top' ? b.y : side === 'bottom' ? b.y + b.height - h : mid - h / 2, GAP, H - GAP - h)
   } else {
     room = Math.max(120, above ? b.y - 2 * GAP : H - b.y - b.height - 2 * GAP)
     w = Math.min(width, W - 2 * GAP)
     h = Math.min(Math.ceil(height), room)
-    const mid = b.x + b.width / 2
-    side = mid < W / 3 ? 'left' : mid > W * 2 / 3 ? 'right' : 'centre'
+    const mid = b.x + (over ?? b.width / 2)
+    side = over !== null ? 'centre' : mid < W / 3 ? 'left' : mid > W * 2 / 3 ? 'right' : 'centre'
     x = clamp(side === 'left' ? b.x : side === 'right' ? b.x + b.width - w : mid - w / 2, GAP, W - GAP - w)
     y = clamp(above ? b.y - GAP - h : b.y + b.height + GAP, 0, H - h)
   }

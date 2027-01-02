@@ -27,7 +27,8 @@ let state = null
 let places = {}
 let placesMode = null
 let list = null
-let listFolder = null
+// The folder or agent the list shows instead of the open tabs.
+let listOf = null
 let open = false
 // The space the name was last shown for, and whether it shows now.
 let named = null
@@ -90,8 +91,8 @@ function renderPill() {
   if (vertical !== facing) turn(vertical)
   renderDock($('buoy-dock'), per ? [space] : buoySpaces(state), `${space.name}|${note}|${update}|${dlKey}|${vertical}`)
   renderExtras(vertical)
-  for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(!listFolder && list === more.closest('.buoy-pill').dataset.key))
-  for (const f of document.querySelectorAll('.buoy-folder')) f.setAttribute('aria-expanded', String(listFolder === f.dataset.folderId && list === f.closest('.buoy-pill').dataset.key))
+  for (const more of document.querySelectorAll('.bx-more')) more.setAttribute('aria-expanded', String(!listOf && list === more.closest('.buoy-pill').dataset.key))
+  for (const el of document.querySelectorAll('.buoy-folder, .buoy-agent')) el.setAttribute('aria-expanded', String(listOf === (el.dataset.folderId || el.dataset.agentGroup) && list === el.closest('.buoy-pill').dataset.key))
   fit()
   checkTip()
 }
@@ -225,19 +226,22 @@ function dockMark(tab) {
   return speaker(tab) || (tab.bucket === 'unread' || siteNotice(tab) ? h('span', { class: 'buoy-unread', 'aria-hidden': 'true' }) : null)
 }
 
-function dockLabel(tab, by = tab) {
-  const name = agentNameOf(by)
+function dockLabel(tab) {
+  const name = agentNameOf(tab)
   const notice = siteNotice(tab)
-  const word = by.agentSave && !by.agentRequest ? 'asks where to save a file' : AGENT_WORDS[agentStateOf(by)]
+  const word = tab.agentSave && !tab.agentRequest ? 'asks where to save a file' : AGENT_WORDS[agentStateOf(tab)]
   return `${tab.title || tab.url}${name ? `, ${name} ${word}` : ''}${notice ? `, ${notice} unread` : ''}`
 }
+const askLabel = (tab) => (tab.agentSave && !tab.agentRequest ? `${agentNameOf(tab)} wants to save ${tab.agentSave.filename || 'a file'}` : `${agentNameOf(tab)} wants this tab: ${tab.title || tab.url}`)
 
-// Most urgent first: asking, working, idle, done and unseen, done.
-const riderRank = (t) => ({ asking: 0, working: 1, idle: 2 })[agentStateOf(t)] ?? (t.agentUnseen ? 3 : 4)
+// Most urgent first: asking, working, idle, done.
+const agentRank = (tab) => ['asking', 'working', 'idle', 'done'].indexOf(agentStateOf(tab))
+// The icons an agent's item shows before the rest become a +N.
+const AGENT_ICONS = 3
 
 // Each space's favorites, then its open tabs, as icons. The shared pill holds every space as a softly tinted segment (no active space); what does not fit folds into a +N that opens the tab list.
 // The tabs that wait for their space stand after the spaces, in none of them, and never fold.
-// An agent tab on the host of exactly one favorite of its space rides on that favorite's icon instead of having its own.
+// An agent with two or more tabs in a space is one item there, their icons overlapping; its most urgent tab gives the state.
 // Folded first: quiet open tabs (from the last space backwards), then closed favorites, then the rest, each from the last backwards. A tab playing sound never folds.
 const dockKeys = new WeakMap()
 function renderDock(box, spaces, extra) {
@@ -249,56 +253,72 @@ function renderDock(box, spaces, extra) {
   const limit = pillLimit(row.parentElement.dataset.key)
   const items = spaces.flatMap((space) => {
     const mine = visibleTabs(state, space.id)
-    const favs = mine.filter((t) => t.favorite)
-    const tabs = mine.filter((t) => !t.favorite && (agentMarked(t) || (!t.userPeek && (isPlain(t) || isOpen(t)))))
-    const carrier = new Map(tabs.flatMap((t) => {
-      const host = hostOf(t.url)
-      const same = agentMarked(t) && host ? favs.filter((f) => hostOf(f.url) === host) : []
-      return same.length === 1 ? [[t, same[0]]] : []
-    }))
-    const item = (group) => (tab) => ({ tab, space, group, riders: group === 0 ? tabs.filter((t) => carrier.get(t) === tab).sort((a, b) => riderRank(a) - riderRank(b)) : [] })
-    return [...favs.map(item(0)), ...tabs.filter((t) => !carrier.has(t)).map(item(1))]
+    const open = mine.filter((t) => !t.favorite && (agentMarked(t) || (!t.userPeek && (isPlain(t) || isOpen(t)))))
+    const heldBy = new Map(agentGroups(state, space.id).filter((g) => g.tabs.length > 1).flatMap((g) => g.tabs.map((t) => [t, g])))
+    return [
+      ...mine.filter((t) => t.favorite).map((tab) => ({ tab, space, group: 0, tabs: [tab] })),
+      ...open.filter((t) => !heldBy.has(t) || heldBy.get(t).tabs[0] === t).map((tab) => ({ tab, space, group: 1, tabs: heldBy.get(tab)?.tabs || [tab], held: heldBy.get(tab) }))
+    ]
   })
   const waiting = box.id === 'buoy-dock' ? state.tabs.filter((t) => t.needsSpace) : []
   const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
-  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), Boolean(t.agentRequest), t.agentSave?.id, t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), Boolean(r.agentRequest), r.agentSave?.id, r.agentUnseen])]), active, state.previousTabId, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ space: s, group, tabs, held }) => [group, held?.id, s.id, s.name, s.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), Boolean(t.agentRequest), t.agentSave?.id, t.agentUnseen, t.bucket === 'unread', siteNotice(t)])]), active, state.previousTabId, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && it.tab.id !== state.previousTabId && !siteNotice(it.tab)
   const quietOpen = (it) => it.group === 1 && quiet(it)
-  const closedFav = (it) => it.group === 0 && !isOpen(it.tab) && !it.riders.length
+  const closedFav = (it) => it.group === 0 && !isOpen(it.tab)
   const backwards = (list, test) => list.flatMap((s) => items.filter((it) => it.space === s && test(it)).reverse())
   const allSpacesRev = [...spaces].reverse()
   const first = [...backwards(allSpacesRev, quietOpen), ...backwards(allSpacesRev, closedFav)]
-  const isAsking = (it) => agentStateOf(it.tab) === 'asking' || it.riders.some((r) => agentStateOf(r) === 'asking')
-  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tab.protections?.audible && !isAsking(it))
-  const button = ({ tab, group, riders, space: from }) => {
-    const rider = riders[0]
-    const label = from ? `${dockLabel(tab, rider)}${segmented ? `, in ${from.name}` : ''}` : waitingLabel(tab)
-    const bring = Boolean(rider)
-    const agentTab = agentNameOf(rider || tab) ? (rider || tab) : null
-    const agentPhase = agentTab ? agentStateOf(agentTab) : ''
-    const agentUnseen = Boolean(agentTab && agentPhase === 'done' && agentTab.agentUnseen)
-    const working = agentPhase === 'working'
-    const asking = agentPhase === 'asking'
-    const tip = !asking ? null : agentTab.agentSave && !agentTab.agentRequest ? `${agentNameOf(agentTab)} wants to save ${agentTab.agentSave.filename || 'a file'}` : `${agentNameOf(agentTab)} wants this tab: ${tab.title || tab.url}${segmented ? `, in ${from.name}` : ''}`
-    const current = front && (tab.id === active || riders.some((r) => r.id === active))
-    return h('button', {
-      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !agentTab ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId || rider?.id === state.previousTabId ? ' previous' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, 'data-tip': tip, title: state.settings.hideEars ? null : (tip || label), 'aria-label': label, 'aria-current': current ? 'true' : null,
-      onclick: () => { if (!press?.moved) buoyAction(group === 0 && !bring ? 'favorite' : 'pick', { id: bring ? rider.id : tab.id }) },
-      oncontextmenu: (event) => tabMenu(event, tab)
-    }, favicon(tab), dockMark(rider || tab), asking ? h('span', { class: 'buoy-ask', 'aria-hidden': 'true' }, '?') : null)
+  const isAsking = (it) => it.tabs.some((t) => agentStateOf(t) === 'asking')
+  const folding = [...first, ...items.filter((it) => !first.includes(it)).reverse()].filter((it) => !it.tabs.some((t) => t.protections?.audible) && !isAsking(it))
+  const within = (from) => (segmented ? `, in ${from.name}` : '')
+  // The list opens over the item it belongs to.
+  const listGroup = (el, id) => {
+    const p = row.parentElement.getBoundingClientRect()
+    const b = el.getBoundingClientRect()
+    buoyAction('group', { id, key: row.parentElement.dataset.key, over: Math.round(vertical ? b.top + b.height / 2 - p.top : b.left + b.width / 2 - p.left) })
   }
-  const icons = new Map(items.map((it) => [it, button(it)]))
+  const askMark = () => h('span', { class: 'buoy-ask', 'aria-hidden': 'true' }, '?')
+  const button = ({ tab, group, space: from }) => {
+    const label = from ? `${dockLabel(tab)}${within(from)}` : waitingLabel(tab)
+    const agentPhase = agentNameOf(tab) ? agentStateOf(tab) : ''
+    const agentUnseen = agentPhase === 'done' && tab.agentUnseen
+    const asking = agentPhase === 'asking'
+    const tip = asking ? `${askLabel(tab)}${within(from)}` : null
+    const current = front && tab.id === active
+    return h('button', {
+      class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !agentPhase ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId ? ' previous' : ''}${agentPhase ? ' agent-tab' : ''}${agentPhase === 'working' ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, 'data-tip': tip, title: state.settings.hideEars ? null : (tip || label), 'aria-label': label, 'aria-current': current ? 'true' : null,
+      onclick: () => { if (!press?.moved) buoyAction(group === 0 ? 'favorite' : 'pick', { id: tab.id }) },
+      oncontextmenu: (event) => tabMenu(event, tab)
+    }, favicon(tab), dockMark(tab), asking ? askMark() : null)
+  }
+  // A click lists the agent's tabs, or goes to the one that waits for an answer.
+  const agentButton = ({ held, space: from }) => {
+    const { tabs } = held
+    const lead = tabs.reduce((best, t) => (agentRank(t) < agentRank(best) ? t : best))
+    const phase = agentStateOf(lead)
+    const asking = phase === 'asking'
+    const label = asking ? `${askLabel(lead)}${within(from)}` : `${held.agent} ${AGENT_WORDS[phase]}, ${tabCount(tabs.length)}: ${tabs.map((t) => t.title || t.url).join(' · ')}${within(from)}`
+    const current = front && tabs.some((t) => t.id === active)
+    const heard = tabs.find((t) => t.protections?.audible || t.muted)
+    const shown = tabs.slice(0, AGENT_ICONS)
+    return h('button', {
+      class: `buoy-tab buoy-agent agent-tab${current ? ' current' : ''}${tabs.some((t) => t.id === state.previousTabId) ? ' previous' : ''}${phase === 'working' ? ' agent-working' : ''}`, type: 'button', 'data-agent-group': held.id, 'data-agent-state': phase, title: state.settings.hideEars ? null : label, 'aria-label': label, 'aria-current': current ? 'true' : null, 'aria-haspopup': asking ? null : 'dialog',
+      onclick: (event) => { if (!press?.moved) asking ? buoyAction('pick', { id: lead.id }) : listGroup(event.currentTarget, held.id) }
+    }, ...shown.map((t) => favicon(t)), tabs.length > shown.length && h('span', { class: 'rest', 'aria-hidden': 'true' }, `+${tabs.length - shown.length}`), heard && speaker(heard), asking && askMark())
+  }
+  const icons = new Map(items.map((it) => [it, it.held ? agentButton(it) : button(it)]))
   const unplaced = waiting.map((tab) => {
-    const el = button({ tab, group: 1, riders: [], space: null })
+    const el = button({ tab, group: 1, space: null })
     el.style.setProperty('--accent', NO_SPACE)
     return el
   })
   const more = (n) => h('button', { id: box.id === 'buoy-dock' ? 'buoy-more' : null, class: 'buoy-tab bx-more', type: 'button', title: `${n} more tabs. Show the tab list`, 'aria-label': `${n} more tabs. Show the tab list`, 'aria-haspopup': 'dialog', onclick: () => { if (!press?.moved) buoyAction('tabs', { key: row.parentElement.dataset.key }) } }, `+${n}`)
   const folderButton = (folder, from) => h('button', {
     class: 'buoy-tab buoy-fav buoy-folder', type: 'button', 'data-folder-id': folder.id, 'aria-haspopup': 'dialog', 'aria-label': `${folder.name}, folder${segmented ? `, in ${from.name}` : ''}`,
-    onclick: () => { if (!press?.moved) buoyAction('folder', { id: folder.id, key: row.parentElement.dataset.key }) },
+    onclick: (event) => { if (!press?.moved) listGroup(event.currentTarget, folder.id) },
     oncontextmenu: (event) => folderMenu(event, folder)
   }, icon('folder'), h('span', { class: 'fname' }, folder.name))
   const segment = (space, inner) => {
@@ -319,7 +339,7 @@ function renderDock(box, spaces, extra) {
       parts.push(...(segmented ? [segment(space, inner)] : inner))
     }
     parts.push(...unplaced)
-    if (folded) parts.push(more(folded))
+    if (folded) parts.push(more([...gone].reduce((n, it) => n + it.tabs.length, 0)))
     box.hidden = !parts.length
     box.replaceChildren(...parts)
   }
@@ -593,7 +613,7 @@ const tip = $('buoy-tip')
 let tipTimer
 
 const tipIdle = () => !state?.settings.hideEars || open || closing || pill.classList.contains('morphing') || press?.moved || sizing
-const tabIcon = (el) => el.closest?.('.buoy-tab[data-tab-id], #buoy-back, #buoy-downloads')
+const tabIcon = (el) => el.closest?.('.buoy-tab:is([data-tab-id], .buoy-agent), #buoy-back, #buoy-downloads')
 
 function hideTip() {
   clearTimeout(tipTimer)
@@ -629,7 +649,7 @@ function checkTip() {
   if (!tip.classList.contains('on')) return
   if (tipIdle()) return hideTip()
   clearTimeout(tipTimer)
-  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab[data-tab-id]:hover, #buoy-back:hover, #buoy-downloads:hover')) hideTip() }, 200)
+  tipTimer = setTimeout(() => { if (!document.querySelector('.buoy-tab:is([data-tab-id], .buoy-agent):hover, #buoy-back:hover, #buoy-downloads:hover')) hideTip() }, 200)
 }
 
 function settleAsking(el) {
@@ -984,7 +1004,7 @@ addEventListener('blur', () => {
 
 skiff.on('buoy-state', (data) => {
   list = data?.list || null
-  listFolder = data?.folder || null
+  listOf = data?.of || null
   renderPill()
 })
 skiff.on('buoy-notice', (data) => { if (data?.text) notice(String(data.text)) })
