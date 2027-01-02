@@ -110,10 +110,10 @@ const closeButton = (tab) => h('button', { class: 'icon-btn reveal', title: 'Clo
 function agentEnd(tab) {
   const name = agentNameOf(tab) || tab.chat?.agent
   if (!name) return null
-  const state = tab.agentRequest ? 'asking' : tab.agentState || { progress: 'working', unread: 'done', done: 'done' }[tab.bucket] || 'idle'
-  const dot = tab.agentState || tab.agentRequest ? agentDot(tab) : h('span', { class: 'agent-dot', 'data-state': state })
+  const state = agentAsking(tab) ? 'asking' : tab.agentState || { progress: 'working', unread: 'done', done: 'done' }[tab.bucket] || 'idle'
+  const dot = tab.agentState || agentAsking(tab) ? agentDot(tab) : h('span', { class: 'agent-dot', 'data-state': state })
   dot.setAttribute('aria-hidden', 'true')
-  const word = tab.agentRequest ? 'asks' : AGENT_STATES[state] || state
+  const word = agentAsking(tab) ? 'asks' : AGENT_STATES[state] || state
   return h('span', { class: 'who' }, dot, h('span', { class: 'when' }, `${name} ${word}`))
 }
 
@@ -1771,16 +1771,16 @@ function toggleDownloads(forceOpen) {
   }
 }
 
-// data.section 'agents' opens Settings (never closes it) at the Agents group.
+// data.section 'agents' opens Settings (never closes it) at the Agents group; data.page opens it at that page.
 function toggleSettings(data) {
   if (importer || confirmation) return
   const agents = data?.section === 'agents'
   const opening = !ui.settings
-  ui.settings = agents || !ui.settings
+  ui.settings = agents || Boolean(data?.page) || !ui.settings
   ui.archive = false
   ui.downloads = false
   ui.renaming = false
-  if (ui.settings && opening) Object.assign(ui, { page: activeSpace().incognito ? 'browsing' : 'space', expanded: '' })
+  if (ui.settings && (opening || data?.page)) Object.assign(ui, { page: data?.page || (activeSpace().incognito ? 'browsing' : 'space'), expanded: '' })
   if (ui.settings && agents) showAgents()
   else renderPanel()
   if (!ui.settings) return

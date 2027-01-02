@@ -667,3 +667,145 @@ test('pause, resume, remove, openFolder and snapshot summary manage downloads en
   assert.equal((await f.call('downloads.list')).entries.length, 1)
   assert.equal(fs.existsSync(item.getSavePath()), true)
 })
+
+function savingFixture(t, overrides = {}) {
+  const prompts = []
+  const f = fixture(t, { dialog: { showMessageBox: async () => ({ response: 0 }), showSaveDialog: async (options) => new Promise((resolve) => prompts.push({ options, resolve })) }, ...overrides })
+  f.state.settings.downloadDirectory = path.join(f.dir, 'Downloads')
+  const session = new FakeSession()
+  f.manager.attachSession(session, 'persist:main')
+  const agentTab = tab('agent-tab', 'persist:main', { agent: 'Claude', agentState: 'working', agentControl: 'agent' })
+  f.state.tabs.push(agentTab)
+  const wc = new FakeContents()
+  f.manager.applyZoom(wc, agentTab)
+  const start = (name = 'statement.pdf', from = wc) => {
+    const item = new FakeDownload(`https://bank.test/${name}`, name, 10)
+    session.emit('will-download', {}, item, from)
+    return item
+  }
+  const finish = (item, body) => { fs.writeFileSync(item.getSavePath(), body); item.complete() }
+  const requests = () => f.manager.snapshot().saveRequests
+  return { ...f, prompts, session, wc, agentTab, start, finish, requests }
+}
+
+test("an agent's download asks in its tab, and downloads.save puts it in the folder before or after the bytes are in", async (t) => {
+  const f = savingFixture(t), folder = f.state.settings.downloadDirectory
+  const early = f.start(), late = f.start()
+  await turn()
+  assert.equal(f.prompts.length, 0)
+  assert.equal(f.manager.snapshot().downloads.awaitingSave, 2)
+  const [first, second] = f.requests()
+  assert.deepEqual(first, { id: first.id, tabId: 'agent-tab', agent: 'Claude', folder: 'Downloads', private: false, filename: 'statement.pdf' })
+  assert.deepEqual(f.manager.askingTabs(), ['agent-tab', 'agent-tab'])
+
+  // Answered while still streaming: the same name twice must not land on one path.
+  await f.call('downloads.save', { id: first.id })
+  await f.call('downloads.save', { id: second.id })
+  assert.deepEqual(f.requests(), [])
+  f.finish(late, 'second')
+  f.finish(early, 'first')
+  assert.equal(fs.readFileSync(path.join(folder, 'statement.pdf'), 'utf8'), 'first')
+  assert.equal(fs.readFileSync(path.join(folder, 'statement (1).pdf'), 'utf8'), 'second')
+
+  // Answered after the bytes are in.
+  const staged = f.start('staged.csv')
+  f.finish(staged, 'staged')
+  assert.equal(f.manager.snapshot().downloads.awaitingSave, 1)
+  const saved = await f.call('downloads.save', { id: f.requests()[0].id })
+  assert.equal(saved.state, 'completed')
+  assert.equal(fs.readFileSync(path.join(folder, 'staged.csv'), 'utf8'), 'staged')
+  assert.equal(fs.existsSync(staged.getSavePath()), false)
+  await assert.rejects(f.call('downloads.save', { id: saved.id }), { code: 'bad_params' })
+})
+
+test('a folder that cannot be used leaves the request up and reaches the caller', async (t) => {
+  const f = savingFixture(t)
+  f.start()
+  const [request] = f.requests()
+  f.state.settings.downloadDirectory = 'relative/folder'
+  await assert.rejects(f.call('downloads.save', { id: request.id }), { code: 'bad_params', message: /absolute path/ })
+  assert.equal(f.requests()[0].id, request.id)
+})
+
+test('choose opens the save window naming the agent; cancel and a failed transfer leave no request', async (t) => {
+  const f = savingFixture(t)
+  f.start('a.pdf')
+  f.start('b.pdf')
+  const broken = f.start('c.pdf')
+  const [a, b] = f.requests()
+  await f.call('downloads.save', { id: a.id, choose: true })
+  await turn()
+  assert.equal(f.prompts.length, 1)
+  assert.equal(f.prompts[0].options.message, `Claude wants to save this file. To stop being asked, turn off "Ask where to save downloads" in Skiff's Settings, under Browsing.`)
+  await assert.rejects(f.call('downloads.save', { id: a.id }), { code: 'bad_params' })
+  await f.call('downloads.cancel', { id: b.id })
+  broken.emit('done', {}, 'interrupted')
+  assert.deepEqual(f.requests(), [])
+  assert.deepEqual(f.manager.askingTabs(), [])
+})
+
+test("a user's download, and one in a tab the user took over or the agent finished, open the save window with no agent message", async (t) => {
+  const f = savingFixture(t)
+  for (const held of [{ agentControl: 'user' }, { agentControl: 'agent', agentState: 'done' }, { agent: undefined, agentState: 'working' }]) {
+    Object.assign(f.agentTab, held)
+    const before = f.prompts.length
+    f.start('mine.pdf')
+    await turn()
+    assert.deepEqual(f.requests(), [])
+    assert.equal(f.prompts.length, before + 1)
+    assert.equal('message' in f.prompts.at(-1).options, false)
+    f.prompts.at(-1).resolve({ canceled: true })
+    await turn(); await turn()
+  }
+})
+
+test('a private request carries no file name, and its save window no word about the setting', async (t) => {
+  const f = savingFixture(t), session = new FakeSession()
+  f.manager.attachSession(session, 'incognito-one')
+  f.state.settings.downloadAskWhere = false
+  session.emit('will-download', {}, new FakeDownload('https://bank.test/secret.pdf', 'secret.pdf', 10), f.wc)
+  const [request] = f.requests()
+  assert.equal(request.private, true)
+  assert.equal('filename' in request, false)
+  f.manager.askInWindow('agent-tab')
+  await turn()
+  assert.equal(f.prompts[0].options.message, 'Claude wants to save this file.')
+})
+
+test('a waiting download moves with its tab to the opener, and goes to the save window when asked to', async (t) => {
+  const f = savingFixture(t)
+  const item = f.start()
+  f.manager.moveDownloads('agent-tab', 'opener')
+  assert.equal(f.requests()[0].tabId, 'opener')
+  f.manager.askInWindow('agent-tab')
+  assert.equal(f.requests().length, 1)
+  f.manager.askInWindow('opener')
+  assert.deepEqual(f.requests(), [])
+  await turn()
+  const dest = path.join(f.dir, 'chosen.pdf')
+  f.prompts[0].resolve({ canceled: false, filePath: dest })
+  await turn(); await turn()
+  f.finish(item, 'bytes')
+  assert.equal(fs.readFileSync(dest, 'utf8'), 'bytes')
+})
+
+test('closing private browsing drops its waiting request', (t) => {
+  const f = savingFixture(t), session = new FakeSession()
+  f.manager.attachSession(session, 'incognito-one')
+  session.emit('will-download', {}, new FakeDownload(), f.wc)
+  f.manager.forgetPartition('incognito-one')
+  assert.deepEqual(f.requests(), [])
+})
+
+test("an agent's download restarted from the download manager is the user's: the save window, with no agent message", async (t) => {
+  const f = savingFixture(t)
+  f.start()
+  const [request] = f.requests()
+  await f.call('downloads.cancel', { id: request.id })
+  assert.equal(f.prompts.length, 0)
+  await f.call('downloads.retry', { id: request.id })
+  await turn()
+  assert.deepEqual(f.requests(), [])
+  assert.equal(f.prompts.length, 1)
+  assert.equal('message' in f.prompts[0].options, false)
+})

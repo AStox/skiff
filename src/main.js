@@ -111,8 +111,8 @@ let deskId = null
 const parked = new Map()
 // Sign-in popups a page opened with window.open; plain windows in the page's session.
 const popupWindows = new Set()
-// The web contents of tabs a page opened (window.open, a link to a new tab), which Chromium made and loads itself.
-const openedPages = new WeakSet()
+// The web contents of tabs a page opened (window.open, a link to a new tab), which Chromium made and loads itself, each with the opener's tab id.
+const openedPages = new WeakMap()
 // Set when the quit cleanup starts, whether by before-quit or an update install; Electron then destroys every page itself, which must not close their tabs.
 let quitting = false
 // Desk windows between their close and closed events; their pages may be destroyed with them, which must not close their tabs.
@@ -272,9 +272,17 @@ let borrowed = null // {tabId, app}: the tab a link from another app opened and 
 const naturalScroll = process.platform !== 'darwin' || (() => {
   try { return require('node:child_process').execFileSync('defaults', ['read', '-g', 'com.apple.swipescrolldirection'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() !== '0' } catch { return true }
 })()
+// The first download of a tab that waits on the user for a place; published only, never saved.
+function agentSave(requests, id) {
+  const [first, ...rest] = requests?.filter((r) => r.tabId === id) ?? []
+  if (!first) return null
+  const { tabId, ...request } = first
+  return { agentSave: { ...request, more: rest.length } }
+}
 const snapshot = () => {
   const rects = S.arrange(state, state.settings.tabLayout)
-  return { ...state, previousTabId: S.previousTabId(state, Date.now()), inFront: frontNow(), naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: browserData?.snapshot(), deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
+  const data = browserData?.snapshot()
+  return { ...state, previousTabId: S.previousTabId(state, Date.now()), inFront: frontNow(), naturalScroll, safeMode, splitBounds, update: updates.state() ?? undefined, browserData: data, deskOnly: desk.only, tabs: state.tabs.map((t) => ({ ...live(t), bucket: S.bucketOf(t), ...agentSave(data?.saveRequests, t.id), ...(rects[t.id] && { desk: { ...t.desk, ...rects[t.id] } }) })) }
 }
 const sseFrame = (snap) => `event: state\ndata: ${JSON.stringify(snap)}\n\n`
 
@@ -459,18 +467,25 @@ function createFrame(id) {
   return view
 }
 
-// The control layer: a transparent view over a page an agent holds. Until the user takes the tab over (and while the agent is not done) it veils the page, draws the agent's cursor and swallows the user's mouse (keys are dropped in the page's before-input-event); when the user has the tab, or an agent asks for it, it is only a strip across the top.
+// The control layer: a transparent view over a page an agent holds. Until the user takes the tab over (and while the agent is not done) it veils the page, draws the agent's cursor and swallows the user's mouse (keys are dropped in the page's before-input-event); when the user has the tab, or an agent asks for it, it is only a strip across the top; when only a download of the agent's waits for a place, it is only the card that asks.
 const STRIP = 44
+const CARD_WIDTH = 444
+// Each save card's height as its page measured it.
+const cardHeights = new Map()
+function cardBounds({ tab, bounds }) {
+  const width = Math.min(bounds.width, CARD_WIDTH)
+  return { x: bounds.x + Math.round((bounds.width - width) / 2), y: bounds.y, width, height: Math.min(bounds.height, cardHeights.get(tab.id) ?? 220) }
+}
 const picking = new Map()
 function controlMode(tab) {
   if (!tab) return null
   // While the user picks an element of the page for the conversation, the page is theirs.
   if (picking.has(tab.id)) return null
   if (tab.agentRequest) return 'request'
-  if (!tab.agent) return null
+  if (tab.agent && tab.agentControl !== 'user' && tab.agentState !== 'done') return 'lock'
+  if (browserData?.askingTabs().includes(tab.id)) return 'save'
   // In a desk window the frame's rail says who has the tab and offers Take over and Give back, so the page needs no strip of its own.
-  if (tab.agentControl === 'user') return frameSpec ? null : 'user'
-  return tab.agentState === 'done' ? null : 'lock'
+  return tab.agent && tab.agentControl === 'user' && !frameSpec ? 'user' : null
 }
 
 function createControl(id) {
@@ -496,6 +511,7 @@ function destroyControl(id) {
   const view = controls.get(id)
   if (!view) return
   controls.delete(id)
+  cardHeights.delete(id)
   unshow(view)
   if (!view.webContents.isDestroyed()) view.webContents.close()
 }
@@ -592,7 +608,6 @@ function createView(tab, opened) {
   const view = new WebContentsView(opened ? { webContents: opened } : { webPreferences: { ...pagePreferences, partition, ...(tab.agent && { backgroundThrottling: false }) } })
   if (tab.agent) adoptAgentView(view)
   const wc = view.webContents
-  if (opened) openedPages.add(wc)
   browserData?.applyZoom(wc, tab)
   views.set(id, view)
   pageFeatures?.attach(tab, view)
@@ -818,6 +833,7 @@ function createView(tab, opened) {
         const { spaceId, agent, agentThread } = opener
         const created = S.createTab(state, { url, opened: true, spaceId, ...(driven ? { agent, thread: agentThread } : { parentId: id, activate: false }) }, Date.now())
         created.sessionPartition = partition
+        openedPages.set(webContents, id)
         createView(created, webContents)
         if (driven) tabNotes.set(id, [tabNotes.get(id), `This page opened a new tab for you: ${created.id}.`].filter(Boolean).join(' '))
         else if (disposition !== 'background-tab' && S.activeTab(state) === opener) S.activateTab(state, { id: created.id }, Date.now())
@@ -978,6 +994,8 @@ function syncView() {
   }
   for (const id of [...views.keys()]) if (!S.findTab(state, id)) destroyView(id)
   for (const id of [...frames.keys()]) if (!S.findTab(state, id)) destroyFrame(id)
+  // A tab that left the state, however it did, cannot show its save card, so the save window asks instead.
+  for (const id of browserData?.askingTabs() ?? []) if (!S.findTab(state, id)) queueMicrotask(() => browserData.askInWindow(id))
   for (const [id] of [...controls]) if (controlMode(S.findTab(state, id)) === null) destroyControl(id)
   if (!win) return parkAgents()
   if (deskMode) {
@@ -1049,7 +1067,7 @@ function syncView() {
     return [
       ...(p.frame && !p.hideFrame ? [{ tab: p.tab, view: frames.get(p.tab.id) || createFrame(p.tab.id), bounds: p.frame }] : []),
       ...(!p.hidePage ? [{ tab: p.tab, view: views.get(p.tab.id) || createView(p.tab), bounds: p.bounds, radius: p.radius }] : []),
-      ...(mode && !p.hidePage ? [{ tab: p.tab, view: controls.get(p.tab.id) || createControl(p.tab.id), bounds: mode === 'lock' ? p.bounds : { ...p.bounds, height: Math.min(p.bounds.height, STRIP) }, radius: p.radius }] : [])
+      ...(mode && !p.hidePage ? [{ tab: p.tab, view: controls.get(p.tab.id) || createControl(p.tab.id), bounds: mode === 'lock' ? p.bounds : mode === 'save' ? cardBounds(p) : { ...p.bounds, height: Math.min(p.bounds.height, STRIP) }, radius: p.radius }] : [])
     ]
   })
   // Windows that share the area touch, so a run of them has its frames under all its pages: a frame's margin would otherwise cover its neighbour's page edge.
@@ -2573,13 +2591,31 @@ function answerRequest(id) {
 // The agent is done with a tab: archived (the setting, unless the user holds it), released to the user if it was theirs, else shown done. Returns what happened.
 function finishTab(p) {
   const id = S.getTab(state, p.tabId ?? p.id).id
-  const end = S.agentEnd(state, S.findTab(state, id))
-  S.agentFinish(state, p, Date.now(), looking(id))
+  let end = S.agentEnd(state, S.findTab(state, id))
+  // Agents click a download and finish at once; the tab stays until the user has said where it goes.
+  const waits = end === 'archive' && browserData.askingTabs().includes(id)
+  const tab = S.agentFinish(state, p, Date.now(), looking(id), waits)
+  if (waits) {
+    finishing.set(id, tab.agent)
+    end = 'done'
+  }
   agentBrowser.release(id)
   if (end === 'archive') closeTabNow({ id })
   if (end !== 'done') tabChat.delete(id)
   changed()
   return end
+}
+
+// Finished agent tabs still open for a save request, each with its agent.
+const finishing = new Map()
+function archiveAnswered() {
+  const asking = browserData.askingTabs()
+  for (const [id, agent] of finishing) {
+    if (asking.includes(id)) continue
+    finishing.delete(id)
+    const tab = S.findTab(state, id)
+    if (tab?.agent === agent && tab.agentState === 'done' && tab.agentControl !== 'user') closeTabNow({ id })
+  }
 }
 
 // What the user did to a tab, said to its agent: a Skiff chat gets it as a message (now, or as its next turn if one is running); another agent gets it on its next call on the tab.
@@ -2755,6 +2791,15 @@ command('tabs.handToAgent', 'Let an agent use a tab: from then on it may drive i
   const tab = mutate(S.handToAgent)(p)
   answerRequest(tab.id)
   return { tabId: tab.id, agent: tab.agent }
+})
+command('ui.setSaveCardHeight', "Shell only: the height in CSS pixels of the card over a tab that asks where to save a file, so its view covers no more of the page", { id: string, height: number }, ['id', 'height'], (p) => {
+  const view = controls.get(p.id)
+  if (!view) return null
+  const height = Math.ceil(p.height * view.webContents.getZoomFactor())
+  if (cardHeights.get(p.id) === height) return null
+  cardHeights.set(p.id, height)
+  syncView()
+  return null
 })
 command('agent.takeOver', 'The user takes control of a tab an agent holds (locked for the user until then): the control layer goes, and the agent\'s next call on it fails with user_has_control. A Skiff chat agent is told in the chat; an agent in a bb thread learns from that error', ids, ['id'], (p) => {
   const tab = mutate(S.takeOver)(p)
@@ -3061,6 +3106,7 @@ function openProfileTab({ url, spaceId, sessionPartition, activate = true }) {
 }
 
 function dataEvent(name, payload) {
+  if (finishing.size) queueMicrotask(archiveAnswered)
   const data = browserData?.snapshot()
   if (data && pageFeatures) for (const [id] of views) {
     pageFeatures.protect(id, 'downloads', data.activeDownloads.includes(id))
@@ -3365,7 +3411,12 @@ function getSession(partition) {
     if (url !== '' && url !== 'about:blank') return
     const id = tabOfContents(wc.id)
     if (url && !await wc.executeJavaScript('!document.body?.hasChildNodes()').catch(() => false)) return
-    setImmediate(() => { if (S.findTab(state, id) && closeTabNow({ id }).archived) mutate(S.removeArchived)({ id }) })
+    const opener = openedPages.get(wc)
+    setImmediate(() => {
+      if (!S.findTab(state, id)) return
+      if (S.findTab(state, opener)) browserData.moveDownloads(id, opener)
+      if (closeTabNow({ id }).archived) mutate(S.removeArchived)({ id })
+    })
   })
   devicePicker.attachSession(ses, partition)
   return ses

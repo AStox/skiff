@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const { test, expect } = require('./fixtures')
+const { test, expect, shellPage } = require('./fixtures')
 const { withStandaloneSkiff } = require('./standalone')
 
 test.use({ fixtureOptions: { bb: true } })
@@ -49,10 +49,6 @@ function fakeBb(skiff, { enrolled = false } = {}) {
   }
 }
 
-const shellPage = async (skiff, suffix) => {
-  await expect.poll(() => skiff.app.context().pages().some((page) => page.url().endsWith(suffix))).toBe(true)
-  return skiff.app.context().pages().find((page) => page.url().endsWith(suffix))
-}
 const pageBounds = (skiff, url) => skiff.app.evaluate(({ BrowserWindow }, url) => {
   const w = BrowserWindow.getAllWindows().find((x) => x.webContents.getURL().endsWith('/index.html'))
   return w.contentView.children.find((v) => v.webContents?.getURL() === url)?.getBounds() || null

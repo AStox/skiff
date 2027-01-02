@@ -7,7 +7,7 @@ body[data-mode="lock"] #veil { display: block; }
 body[data-mode="lock"] #rim { display: block; }
 #bar { position: fixed; top: 0; left: 0; right: 0; height: 36px; box-sizing: border-box; display: none; align-items: center; gap: 10px; padding: 0 12px; background: var(--agent); color: #fff; }
 body[data-mode] #bar { display: flex; }
-body[data-mode=""] #bar { display: none; }
+body[data-mode=""] #bar, body[data-mode="save"] #bar { display: none; }
 #dot { width: 8px; height: 8px; border-radius: 50%; background: #fff; flex: none; }
 body[data-mode="lock"] #dot { animation: pulse 1.6s infinite; }
 #text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
@@ -33,7 +33,23 @@ body.framed[data-mode="lock"] #bar, body.framed[data-mode="lock"] #rim { display
 #pill-take { appearance: none; border: 0; border-radius: 999px; padding: 5px 14px; font: inherit; font-weight: 700; font-size: 12px; background: #fff; color: var(--agent); cursor: pointer; }
 #pill-take:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 body:not([data-mode="lock"]) #pill { display: none; }
+#save-live { position: fixed; top: 0; left: 0; right: 0; display: flex; justify-content: center; padding: 10px 12px 18px; pointer-events: none; }
+body[data-mode="lock"]:not(.framed) #save-live { top: 36px; }
+#save { box-sizing: border-box; width: 100%; max-width: 420px; padding: 14px 16px; border-radius: 12px; background: light-dark(#fff, #26252b); color: light-dark(#1d1c22, #f2f1f6); box-shadow: 0 6px 16px rgba(0, 0, 0, .24), 0 0 0 1px light-dark(rgba(0, 0, 0, .1), rgba(255, 255, 255, .14)); cursor: default; pointer-events: auto; animation: save-in .2s ease-out; }
+#save[hidden], #save [hidden] { display: none; }
+#save p { margin: 0; }
+#save-title { font-weight: 700; }
+#save-file { margin-top: 4px !important; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#save-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+#save-actions button { appearance: none; border: 0; border-radius: 999px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 6px 14px; font: inherit; font-weight: 600; font-size: 12px; background: light-dark(#eeecf4, #3a3842); color: inherit; cursor: pointer; }
+#save-actions #save-here { background: var(--agent); color: #fff; }
+#save button:focus-visible { outline: 2px solid light-dark(#5b3fd6, #b9a8ff); outline-offset: 2px; }
+#save-error { margin-top: 8px !important; color: light-dark(#b3261e, #ff9a92); overflow-wrap: anywhere; }
+#save-error:empty { display: none; }
+#save-hint { margin-top: 10px !important; font-size: 12px; line-height: 1.4; color: light-dark(#5b5866, #bab7c6); }
+#save-settings { appearance: none; border: 0; padding: 0; background: none; font: inherit; color: light-dark(#5b3fd6, #b9a8ff); text-decoration: underline; cursor: pointer; }
+@keyframes save-in { from { opacity: 0; transform: translateY(-8px); } }
 @keyframes bump { 40% { transform: translateX(-50%) scale(1.05); } }
 @keyframes pulse { 50% { box-shadow: 0 0 0 5px rgba(255, 255, 255, .3); } }
 @keyframes ripple { from { transform: scale(.4); opacity: .9; } to { transform: scale(1.5); opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { body[data-mode="lock"] #dot, #ripple.go { animation: none; } #cursor { transition: none !important; } #pill, #pill.show { transition: none; } #pill.bump { animation: none; } }
+@media (prefers-reduced-motion: reduce) { body[data-mode="lock"] #dot, #ripple.go, #save { animation: none; } #cursor { transition: none !important; } #pill, #pill.show { transition: none; } #pill.bump { animation: none; } }

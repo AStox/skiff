@@ -1,7 +1,7 @@
 'use strict'
 const fs = require('node:fs')
 const path = require('node:path')
-const { test, expect } = require('./fixtures')
+const { test, expect, shellPage } = require('./fixtures')
 
 test('multiple simultaneous downloads complete cleanly and appear in the Layer download manager', async ({ skiff }) => {
   const dir = path.join(skiff.root, 'downloads')
@@ -75,4 +75,122 @@ test('Downloads opens from the command bar and Settings Browsing exposes Ask whe
   await expect(askWhere).not.toBeChecked()
   await askWhere.click()
   await expect.poll(async () => (await skiff.state()).settings.downloadAskWhere).toBe(true)
+})
+
+const FILE = 'skiff-fixture.txt'
+const BODY = 'A real isolated fixture download.\n'
+const viewBounds = (skiff, suffix) => skiff.app.evaluate(({ BrowserWindow }, suffix) => {
+  for (const window of BrowserWindow.getAllWindows()) {
+    const view = window.contentView.children.find((v) => v.webContents?.getURL().endsWith(suffix))
+    if (view) return view.getBounds()
+  }
+  return null
+}, suffix)
+const tabOf = async (skiff, id) => (await skiff.state()).tabs.find((tab) => tab.id === id)
+const downloads = async (skiff) => (await skiff.rpc('downloads.list')).entries
+const saved = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+
+// Asking is on and the agent has its own tab in front; click(pattern) is the agent clicking what its snapshot lists.
+async function askingAgent(skiff, route = '/article?agent') {
+  const dir = path.join(skiff.root, 'downloads')
+  await skiff.rpc('settings.set', { downloadAskWhere: true, downloadDirectory: dir })
+  const { id } = await skiff.rpc('tabs.create', { url: `${skiff.origin}${route}`, agent: 'Claude' })
+  await skiff.rpc('tabs.activate', { id })
+  const click = async (pattern) => {
+    const { text } = await skiff.rpc('tabs.snapshot', { tabId: id, agent: 'Claude' })
+    const ref = text.split('\n').find((line) => pattern.test(line)).split(' ')[0]
+    await skiff.rpc('tabs.click', { tabId: id, agent: 'Claude', ref })
+  }
+  return { id, dir, click }
+}
+const DOWNLOAD = /link "Download fixture"/
+
+test("an agent's download asks in its tab, keeps the finished tab until answered, then archives it", async ({ skiff }) => {
+  const { id, dir, click } = await askingAgent(skiff)
+  await click(DOWNLOAD)
+
+  const control = await shellPage(skiff, `/control.html?tab=${id}`)
+  await expect(control.getByRole('dialog', { name: 'Claude wants to save a file' })).toBeVisible()
+  await expect(control.locator('#save-title')).toHaveText('Claude wants to save a file')
+  await expect(control.locator('#save-file')).toHaveText(FILE)
+  await expect(control.locator('#save-file')).toHaveAttribute('title', FILE)
+  await expect(control.locator('#save-here')).toHaveText('Save to downloads')
+  await expect(control.locator('#save-hint')).toHaveText('Don\'t want to be asked? Turn off "Ask where to save downloads" in Settings.')
+
+  const buoy = await skiff.bar()
+  const icon = buoy.locator(`.buoy-tab[data-tab-id="${id}"]`)
+  await expect(icon).toHaveAttribute('data-agent-state', 'asking')
+  await expect(icon.locator('.buoy-ask')).toHaveText('?')
+  await expect(icon).toHaveAttribute('data-tip', `Claude wants to save ${FILE}`)
+  await expect(icon).toHaveAttribute('aria-label', /Claude asks where to save a file/)
+
+  expect((await skiff.rpc('agent.finish', { tabId: id, agent: 'Claude' })).state).toBe('done')
+  expect(await tabOf(skiff, id)).toMatchObject({ agent: 'Claude', agentState: 'done', agentSave: { filename: FILE, more: 0 } })
+  await expect(icon).toHaveAttribute('data-agent-state', 'asking')
+  await expect(control.locator('#bar')).toBeHidden()
+
+  await control.locator('#save-here').click()
+  await expect.poll(() => saved(dir)).toEqual([FILE])
+  expect(fs.readFileSync(path.join(dir, FILE), 'utf8')).toBe(BODY)
+  await expect.poll(async () => (await downloads(skiff))[0].state).toBe('completed')
+  await expect.poll(() => tabOf(skiff, id)).toBeUndefined()
+  expect((await skiff.state()).archive.some((tab) => tab.id === id)).toBe(true)
+  await expect(icon).toHaveCount(0)
+  await expect.poll(() => viewBounds(skiff, `/control.html?tab=${id}`)).toBe(null)
+})
+
+test("the save card's Settings link turns the question off; Cancel leaves no file, and the next agent download saves at once", async ({ skiff }) => {
+  const { id, dir, click } = await askingAgent(skiff)
+  await click(DOWNLOAD)
+  const control = await shellPage(skiff, `/control.html?tab=${id}`)
+  await control.locator('#save-settings').click()
+
+  const askWhere = (await skiff.bar()).locator('#setting-downloadAskWhere')
+  await expect(askWhere).toBeVisible()
+  await askWhere.click()
+  await expect.poll(async () => (await skiff.state()).settings.downloadAskWhere).toBe(false)
+
+  await control.getByRole('button', { name: 'Cancel' }).click()
+  await expect(control.locator('#save')).toBeHidden()
+  await expect.poll(async () => (await downloads(skiff)).map((d) => d.state)).toEqual(['cancelled'])
+  expect(saved(dir)).toEqual([])
+
+  await click(DOWNLOAD)
+  await expect.poll(async () => (await downloads(skiff)).map((d) => d.state)).toEqual(['completed', 'cancelled'])
+  expect(fs.readFileSync(path.join(dir, FILE), 'utf8')).toBe(BODY)
+  expect((await tabOf(skiff, id)).agentSave).toBeUndefined()
+  await expect(control.locator('#save')).toBeHidden()
+})
+
+test('a tab the user takes over keeps the save card, over no more of the page than the card', async ({ skiff }) => {
+  const { id, click } = await askingAgent(skiff)
+  await click(DOWNLOAD)
+  const control = await shellPage(skiff, `/control.html?tab=${id}`)
+  await expect(control.locator('#save')).toBeVisible()
+
+  await skiff.rpc('agent.takeOver', { id })
+  await expect(control.locator('body')).toHaveAttribute('data-mode', 'save')
+  await expect(control.locator('#save')).toBeVisible()
+  await expect(control.locator('#bar')).toBeHidden()
+  // The view ends where the card's box does: a press below or beside it reaches the page.
+  await expect.poll(() => control.evaluate(() => innerHeight - document.getElementById('save-live').offsetHeight)).toBe(0)
+  const view = await viewBounds(skiff, `/control.html?tab=${id}`)
+  const page = await viewBounds(skiff, '/article?agent')
+  expect(view.width).toBeLessThanOrEqual(444)
+  expect(view.height).toBeLessThan(page.height)
+})
+
+test('a download a page opens a blank tab for asks on the agent tab that opened it', async ({ skiff }) => {
+  const { id, dir, click } = await askingAgent(skiff, '/bank')
+  const before = (await skiff.state()).tabs.length
+  await click(/button "Export"/)
+
+  await expect.poll(async () => (await tabOf(skiff, id)).agentSave?.filename).toBe(FILE)
+  await expect.poll(async () => (await skiff.state()).tabs.length).toBe(before)
+  await skiff.rpc('tabs.activate', { id })
+  const control = await shellPage(skiff, `/control.html?tab=${id}`)
+  await expect(control.locator('#save-file')).toHaveText(FILE)
+  await control.locator('#save-here').click()
+  await expect.poll(() => saved(dir)).toEqual([FILE])
+  expect(fs.readFileSync(path.join(dir, FILE), 'utf8')).toBe(BODY)
 })

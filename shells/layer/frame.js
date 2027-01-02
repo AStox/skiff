@@ -83,7 +83,7 @@ function render() {
   fitNest(tab.desk)
   const title = earTitle(tab)
   const host = earHost(tab)
-  const key = JSON.stringify([title, tab.favicon, tab.url, agentNameOf(tab), tab.agentState, Boolean(tab.agentRequest)])
+  const key = JSON.stringify([title, tab.favicon, tab.url, agentNameOf(tab), tab.agentState, Boolean(agentAsking(tab))])
   if (key !== painted) {
     painted = key
     $('ear').title = host ? tab.url : title

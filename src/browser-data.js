@@ -185,9 +185,10 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     for (let n = 1; fs.existsSync(destination) || data.downloads.some((r) => liveDownloads.has(r.id) && r.path === destination); n++) destination = path.join(directory, `${base} (${n})${ext}`)
     return destination
   }
+  const downloadDirectory = () => settings().downloadDirectory || getDownloadDirectory()
   // Where a file of this name goes in the download folder, never onto one already there.
   function downloadPath(filename) {
-    const directory = settings().downloadDirectory || getDownloadDirectory()
+    const directory = downloadDirectory()
     if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
     fs.mkdirSync(directory, { recursive: true })
     return uniquePath(directory, filename)
@@ -261,6 +262,36 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     dlog.info('download done', { id: row.id, state: 'cancelled', savePath: '', receivedBytes: row.receivedBytes, totalBytes: row.totalBytes, ms: Date.now() - row.startedAt })
     notifyDownload(true)
   }
+  // The place a waiting download was given, by the save window or by the answer in its tab.
+  function placeDownload(row, live, file) {
+    live.chosenPath = file
+    row.awaitingSave = false
+    row.filename = path.basename(file)
+    row.path = file
+    row.updatedAt = Date.now()
+    if (live.stagedReady) finalizeStaged(row, live)
+    else notifyDownload(true)
+  }
+  // The agent driving the tab; its download is asked about in the tab, not in a window over whatever the user is doing.
+  function driverOf(tabId, wc) {
+    const tab = getState()?.tabs?.find((t) => t.id === tabId) || contents.get(wc)?.tab
+    return tab?.agent && tab.agentControl !== 'user' && tab.agentState !== 'done' ? tab.agent : ''
+  }
+  const askingDownloads = () => [...liveDownloads.values()].filter((live) => live.asking)
+  function askNatively(live) {
+    live.asking = false
+    enqueueSavePrompt(live.row, live, downloadDirectory())
+  }
+  function askInWindow(tabId) {
+    const waiting = askingDownloads().filter((live) => live.row.tabId === tabId)
+    waiting.forEach(askNatively)
+    if (waiting.length) notifyDownload(true)
+  }
+  function moveDownloads(fromTabId, toTabId) {
+    const moved = [...liveDownloads.values()].filter((live) => live.row.tabId === fromTabId)
+    for (const { row } of moved) row.tabId = toTabId
+    if (moved.length) notifyDownload(true)
+  }
   // Serialize native save dialogs one at a time so concurrent downloads never collide on macOS NSSavePanel sheets.
   function enqueueSavePrompt(row, live, directory) {
     savePromptTail = savePromptTail.then(async () => {
@@ -270,7 +301,8 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       }
       const options = {
         title: row.private ? 'Save private download — saved files remain after closing private browsing' : 'Save download',
-        ...(directory && { defaultPath: path.join(directory, row.filename) })
+        ...(directory && { defaultPath: path.join(directory, row.filename) }),
+        ...(live.agent && { message: `${live.agent} wants to save this file.${row.private ? '' : ' To stop being asked, turn off "Ask where to save downloads" in Skiff\'s Settings, under Browsing.'}` })
       }
       const window = getWindow()
       let result
@@ -293,13 +325,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
         cancelStaged(row, live)
         return
       }
-      live.chosenPath = result.filePath
-      row.awaitingSave = false
-      row.filename = path.basename(result.filePath)
-      row.path = result.filePath
-      row.updatedAt = Date.now()
-      if (live.stagedReady) finalizeStaged(row, live)
-      else notifyDownload(true)
+      placeDownload(row, live, result.filePath)
     }).catch(() => {})
   }
   function onDownload(partition, event, item, wc, frame) {
@@ -317,7 +343,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       awaitingSave: false, startedAt: Date.now(), updatedAt: Date.now(), ...(retry && { retryOf: retry.id })
     }
     dlog.info('download start', { id: row.id, filename: row.filename, host: hostOf(url), totalBytes: row.totalBytes, partition, retry: Boolean(retry) })
-    const directory = settings().downloadDirectory || getDownloadDirectory()
+    const directory = downloadDirectory()
     const needsPrompt = Boolean(source.private || settings().downloadAskWhere)
     let stagingPath = ''
     try {
@@ -348,7 +374,9 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     if (!stagingPath) row.path = item.getSavePath() || row.path
     data.downloads.push(row)
     let step = 0
-    const live = { item, update: null, done: null, stagingPath, chosenPath: '', stagedReady: false, itemDone: false, cancelled: false, failed: false }
+    // A restart from the download manager is the user's own doing.
+    const agent = stagingPath && !retry ? driverOf(row.tabId, wc) : ''
+    const live = { row, item, update: null, done: null, stagingPath, chosenPath: '', stagedReady: false, itemDone: false, cancelled: false, failed: false, agent, asking: Boolean(agent) }
     const update = (_event, status) => {
       if (stopped || live.cancelled) return
       const prevState = row.state
@@ -414,7 +442,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     item.on('updated', update)
     item.once('done', done)
     notifyDownload(true)
-    if (stagingPath) enqueueSavePrompt(row, live, directory)
+    if (stagingPath && !agent) enqueueSavePrompt(row, live, directory)
   }
 
   function site(params) {
@@ -629,6 +657,9 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     const receivedBytes = activeRows.reduce((sum, r) => sum + (r.receivedBytes || 0), 0)
     const totalBytes = knownTotal ? activeRows.reduce((sum, r) => sum + (r.totalBytes || 0), 0) : 0
     const awaitingSave = activeRows.filter((r) => r.awaitingSave).length
+    const asking = askingDownloads()
+    const folder = asking.length ? path.basename(downloadDirectory()) : ''
+    const saveRequests = asking.map(({ row, agent }) => ({ id: row.id, tabId: row.tabId, agent, folder, private: row.private, ...(!row.private && { filename: row.filename }) }))
     const paused = activeRows.filter((r) => r.state === 'paused').length
     const now = Date.now()
     const recentCutoff = now - 60000
@@ -639,6 +670,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     return {
       historyCount: data.history.length, downloadCount: normalCount,
       activeDownloads: activeRows.map((r) => r.tabId).filter(Boolean),
+      saveRequests,
       downloads: { active: activeRows.length, awaitingSave, paused, receivedBytes, totalBytes, total: normalCount, privateCount: data.downloads.length - normalCount, completedAt, failedAt, recentCompleted },
       pendingPermissions: [...pending.values()].map(({ finish, ...row }) => clone(row))
     }
@@ -701,6 +733,20 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       notifyDownload(true)
       return clone(row)
     })
+    add('downloads.save', "The user's answer to an agent's download that waits for a place: save it in the download folder, or with choose ask in the save window.", { ...id, choose: { type: 'boolean' } }, ['id'], ({ id, choose }) => {
+      const row = download(id), live = liveDownloads.get(id)
+      if (!live?.asking) throw error('bad_params', 'Download is not waiting for a place')
+      if (choose) {
+        askNatively(live)
+        notifyDownload(true)
+      } else {
+        // Before the request is dropped: a folder that cannot be used leaves it up for another answer.
+        const file = downloadPath(row.filename)
+        live.asking = false
+        placeDownload(row, live, file)
+      }
+      return clone(row)
+    })
     add('downloads.open', 'Open a completed saved file with its default application.', id, ['id'], async ({ id }) => {
       const row = download(id)
       if (row.state !== 'completed' || !row.path || !fs.existsSync(row.path)) throw error('not_found', 'Completed file is not available')
@@ -717,7 +763,7 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
       return { ok: true }
     })
     add('downloads.openFolder', 'Open the default download directory in the file manager.', {}, [], async () => {
-      const directory = settings().downloadDirectory || getDownloadDirectory()
+      const directory = downloadDirectory()
       if (!directory || !path.isAbsolute(directory)) throw error('bad_params', 'Download directory must be an absolute path')
       fs.mkdirSync(directory, { recursive: true })
       if (!shell?.openPath) throw error('unavailable', 'File manager is unavailable')
@@ -783,7 +829,8 @@ function createBrowserData({ dir, state, changed = () => {}, emit = () => {}, op
     data.permissions = data.permissions.filter((r) => r.lifetime === 'remember' && !privatePartition(r.partition))
     data.zoom = data.zoom.filter((r) => !privatePartition(r.partition))
   }
-  return { register, recordVisit, attachSession, permissionState, applyZoom, rememberZoom, forgetPartition, downloadPath, snapshot, stop }
+  const askingTabs = () => askingDownloads().map((live) => live.row.tabId)
+  return { register, recordVisit, attachSession, permissionState, applyZoom, rememberZoom, forgetPartition, downloadPath, askingTabs, askInWindow, moveDownloads, snapshot, stop }
 }
 
 module.exports = { createBrowserData }

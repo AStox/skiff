@@ -437,4 +437,9 @@ async function dragTo(page, source, target, position) {
   await page.mouse.up()
 }
 
-module.exports = { test, expect, snapshot, openImport, next, wheel, settleGesture, dragStart, dragOver, dragTo, barReady, openInBar }
+const shellPage = async (skiff, suffix) => {
+  await expect.poll(() => skiff.app.context().pages().some((page) => page.url().endsWith(suffix))).toBe(true)
+  return skiff.app.context().pages().find((page) => page.url().endsWith(suffix))
+}
+
+module.exports = { test, expect, snapshot, openImport, next, wheel, settleGesture, dragStart, dragOver, dragTo, barReady, openInBar, shellPage }

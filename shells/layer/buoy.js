@@ -217,7 +217,7 @@ async function enter(id) {
 }
 
 const AGENT_WORDS = { working: 'working', idle: 'idle', done: 'done', asking: 'asks for this tab' }
-const agentStateOf = (tab) => (tab.agentRequest ? 'asking' : tab.agentState || 'idle')
+const agentStateOf = (tab) => (agentAsking(tab) ? 'asking' : tab.agentState || 'idle')
 
 // The one mark an icon carries: the speaker, else the unread dot (agent tabs show their state with their border alone, no dot).
 function dockMark(tab) {
@@ -228,7 +228,8 @@ function dockMark(tab) {
 function dockLabel(tab, by = tab) {
   const name = agentNameOf(by)
   const notice = siteNotice(tab)
-  return `${tab.title || tab.url}${name ? `, ${name} ${AGENT_WORDS[agentStateOf(by)]}` : ''}${notice ? `, ${notice} unread` : ''}`
+  const word = by.agentSave && !by.agentRequest ? 'asks where to save a file' : AGENT_WORDS[agentStateOf(by)]
+  return `${tab.title || tab.url}${name ? `, ${name} ${word}` : ''}${notice ? `, ${notice} unread` : ''}`
 }
 
 // Most urgent first: asking, working, idle, done and unseen, done.
@@ -260,7 +261,7 @@ function renderDock(box, spaces, extra) {
   })
   const waiting = box.id === 'buoy-dock' ? state.tabs.filter((t) => t.needsSpace) : []
   const folders = new Map(spaces.map((space) => [space, buoyFolders(state, space.id)]))
-  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), r.agentUnseen])]), active, state.previousTabId, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
+  const key = JSON.stringify([waiting.map((t) => [t.id, t.url]), [...folders].map(([space, fs]) => [space.id, fs.map((f) => [f.id, f.name])]), items.map(({ tab: t, space: s, group, riders }) => [group, s.id, s.name, s.color, t.id, t.title, t.url, t.favicon, isOpen(t), Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), agentStateOf(t), Boolean(t.agentRequest), t.agentSave?.id, t.agentUnseen, t.bucket === 'unread', siteNotice(t), riders.map((r) => [r.id, agentNameOf(r), agentStateOf(r), Boolean(r.agentRequest), r.agentSave?.id, r.agentUnseen])]), active, state.previousTabId, front, segmented, limit, extra, Boolean(state.settings.hideEars)])
   if (key === dockKeys.get(box)) return
   dockKeys.set(box, key)
   const quiet = (it) => !agentNameOf(it.tab) && it.tab.id !== active && it.tab.id !== state.previousTabId && !siteNotice(it.tab)
@@ -280,7 +281,7 @@ function renderDock(box, spaces, extra) {
     const agentUnseen = Boolean(agentTab && agentPhase === 'done' && agentTab.agentUnseen)
     const working = agentPhase === 'working'
     const asking = agentPhase === 'asking'
-    const tip = asking ? `${agentNameOf(agentTab)} wants this tab: ${tab.title || tab.url}${segmented ? `, in ${from.name}` : ''}` : null
+    const tip = !asking ? null : agentTab.agentSave && !agentTab.agentRequest ? `${agentNameOf(agentTab)} wants to save ${agentTab.agentSave.filename || 'a file'}` : `${agentNameOf(agentTab)} wants this tab: ${tab.title || tab.url}${segmented ? `, in ${from.name}` : ''}`
     const current = front && (tab.id === active || riders.some((r) => r.id === active))
     return h('button', {
       class: `buoy-tab${group === 0 ? ' buoy-fav' : ''}${group === 0 && !isOpen(tab) && !agentTab ? ' closed' : ''}${current ? ' current' : ''}${tab.id === state.previousTabId || rider?.id === state.previousTabId ? ' previous' : ''}${agentTab ? ' agent-tab' : ''}${working ? ' agent-working' : ''}${from ? '' : ' waiting'}`, type: 'button', 'data-tab-id': tab.id, 'data-agent-tab-id': rider?.id, 'data-agent-state': agentPhase || null, 'data-agent-unseen': agentUnseen ? '' : null, 'data-tip': tip, title: state.settings.hideEars ? null : (tip || label), 'aria-label': label, 'aria-current': current ? 'true' : null,
