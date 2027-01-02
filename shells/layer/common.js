@@ -118,12 +118,14 @@ function agentInsets(tab, width, side) {
   const panel = tab.agentThread && tab.agentPanel !== false ? agentPanelWidth(width) : AGENT_RAIL
   return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
-const agentMarked = (tab) => Boolean(tab.agentRequest || (tab.agent && (tab.agentControl === 'user' || tab.agentState !== 'done')))
-const agentNameOf = (tab) => (agentMarked(tab) ? tab.agentRequest?.agent || tab.agent : '')
+// An agent waiting on the user: for the tab, or for where to save a file.
+const agentAsking = (tab) => tab.agentRequest || tab.agentSave
+const agentMarked = (tab) => Boolean(agentAsking(tab) || (tab.agent && (tab.agentControl === 'user' || tab.agentState !== 'done')))
+const agentNameOf = (tab) => (agentMarked(tab) ? agentAsking(tab)?.agent || tab.agent : '')
 function agentDot(tab) {
   const name = agentNameOf(tab)
   if (!name) return null
-  const state = tab.agentRequest ? 'asking' : tab.agentState
+  const state = agentAsking(tab) ? 'asking' : tab.agentState
   const text = `${name}, ${AGENT_STATES[state] || state}`
   return h('span', { class: 'agent-dot', 'data-state': state, role: 'img', 'aria-label': text, title: text })
 }
@@ -139,7 +141,7 @@ const speaker = (tab) => (tab.protections?.audible || tab.muted
     onclick: (e) => { e.stopPropagation(); e.preventDefault(); skiff.call('tabs.mute', { id: tab.id }).catch(() => {}) }
   }, icon('volume'))
   : null)
-const agentBadge = (tab) => (agentNameOf(tab) ? h('span', { class: 'agent-badge' }, tab.agentRequest ? `${agentNameOf(tab)} asks` : tab.agent) : null)
+const agentBadge = (tab) => (agentNameOf(tab) ? h('span', { class: 'agent-badge' }, agentAsking(tab) ? `${agentNameOf(tab)} asks` : tab.agent) : null)
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 const readStore = (key) => { try { return JSON.parse(localStorage.getItem(`layer.${key}`)) } catch { return null } }

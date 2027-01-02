@@ -1257,12 +1257,12 @@ function agentInsets(tab, width, side) {
   return { top: AGENT_EDGE, bottom: AGENT_EDGE, left: side === 'right' ? AGENT_EDGE : panel, right: side === 'right' ? panel : AGENT_EDGE }
 }
 
-// The agent is done with a tab. watching: the user is looking at it, so there is nothing unseen.
-function agentFinish(s, p, now, watching = false) {
+// The agent is done with a tab. watching: the user is looking at it, so there is nothing unseen. keep: it shows as done for now, whatever the setting says.
+function agentFinish(s, p, now, watching = false, keep = false) {
   const tab = agentCall(s, p, now, { finishing: true })
   const summary = p.summary === undefined ? '' : typeof p.summary === 'string' ? p.summary.trim().slice(0, 200) : null
   if (summary === null) throw bad('summary must be a string')
-  const end = agentEnd(s, tab)
+  const end = keep ? 'done' : agentEnd(s, tab)
   if (end === 'release') return releaseAgent(tab)
   if (end === 'archive') return tab
   Object.assign(tab, { agentState: 'done', agentAt: now })

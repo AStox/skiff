@@ -1,5 +1,5 @@
 'use strict'
-// The control layer over one agent-driven page (see controlMode in src/main.js).
+// The control layer over one agent's page (see controlMode in src/main.js).
 const id = new URLSearchParams(location.search).get('tab')
 const $ = (name) => document.getElementById(name)
 let state = null
@@ -18,13 +18,41 @@ const button = (text, onclick, quiet) => {
 }
 const call = (method, params) => skiff.call(method, params).catch(() => {})
 
+// The download of the agent's that waits for the user to say where it goes.
+let save = null
+let saveKey = ''
+function renderSave(next) {
+  const key = JSON.stringify(next)
+  if (key === saveKey) return
+  if (next?.id !== save?.id) $('save-error').textContent = ''
+  save = next
+  saveKey = key
+  $('save').hidden = !next
+  if (!next) return
+  $('save-title').textContent = `${next.agent} wants to save a file${next.more ? ` (${next.more} more waiting)` : ''}`
+  $('save-file').hidden = !next.filename
+  $('save-file').textContent = next.filename || ''
+  $('save-file').title = next.filename || ''
+  $('save-here').textContent = `Save to ${next.folder}`
+  $('save-hint').hidden = next.private
+}
+function answerSave(event, method, params) {
+  // A double click must not answer the next request too.
+  if (event.detail > 1) return
+  $('save-error').textContent = ''
+  skiff.call(method, { id: save.id, ...params }).catch((error) => { $('save-error').textContent = error.message })
+}
+
 function render() {
   const tab = state?.tabs.find((t) => t.id === id)
-  if (!tab || !(tab.agent || tab.agentRequest)) return
+  if (!tab || !(tab.agent || tab.agentRequest || tab.agentSave)) return
   // In a desk window with frames the frame says who is driving; the layer keeps only the agent's cursor, its marks and the lock.
   document.body.classList.toggle('framed', Boolean(state.deskFramed))
-  const mode = tab.agentRequest ? 'request' : tab.agentControl === 'user' ? 'user' : 'lock'
-  const who = tab.agentRequest?.agent || tab.agent
+  const held = tab.agent && tab.agentControl !== 'user' && tab.agentState !== 'done'
+  const mode = tab.agentRequest ? 'request' : held ? 'lock' : tab.agentSave ? 'save' : tab.agentControl === 'user' ? 'user' : 'lock'
+  // A request for the tab is only a strip across the top, with no room for the card.
+  renderSave(mode === 'request' ? null : tab.agentSave ?? null)
+  const who = tab.agentRequest?.agent || tab.agent || tab.agentSave.agent
   if (document.body.dataset.mode === mode && $('text').dataset.who === who) return
   document.body.dataset.mode = mode
   $('label').textContent = who
@@ -95,7 +123,16 @@ function highlight(rect) {
 }
 
 $('pill-take').addEventListener('click', () => call('agent.takeOver', { id }))
-document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#pill, #bar')) blocked() })
+$('save-cancel').addEventListener('click', (e) => answerSave(e, 'downloads.cancel'))
+$('save-choose').addEventListener('click', (e) => answerSave(e, 'downloads.save', { choose: true }))
+$('save-here').addEventListener('click', (e) => answerSave(e, 'downloads.save'))
+$('save-settings').addEventListener('click', () => call('ui.emit', { name: 'toggle-settings', data: { page: 'browsing' } }))
+// In 'save' mode the view is only as large as the card.
+new ResizeObserver(() => {
+  const height = $('save-live').offsetHeight
+  if (!$('save').hidden) call('ui.setSaveCardHeight', { id, height })
+}).observe($('save'))
+document.addEventListener('pointerdown', (e) => { if (!e.target.closest('#pill, #bar, #save')) blocked() })
 skiff.on('agent-blocked', blocked)
 skiff.on('state', (s) => { state = s; render() })
 skiff.on('agent-cursor', moveCursor)

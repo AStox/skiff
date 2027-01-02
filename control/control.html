@@ -20,6 +20,19 @@
   <span id="text"></span>
   <span id="actions"></span>
 </div>
+<div id="save-live" aria-live="polite">
+  <div id="save" role="dialog" aria-labelledby="save-title" aria-describedby="save-file" hidden>
+    <p id="save-title"></p>
+    <p id="save-file"></p>
+    <div id="save-actions">
+      <button id="save-cancel" type="button">Cancel</button>
+      <button id="save-choose" type="button">Choose folder…</button>
+      <button id="save-here" type="button"></button>
+    </div>
+    <p id="save-error" role="alert"></p>
+    <p id="save-hint">Don't want to be asked? Turn off "Ask where to save downloads" in <button id="save-settings" type="button">Settings</button>.</p>
+  </div>
+</div>
 <div id="pill">
   <span id="pill-dot"></span>
   <span id="pill-text"></span>

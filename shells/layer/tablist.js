@@ -39,7 +39,7 @@ function row(tab, current, dim = true) {
 function renderFolder(folder, active) {
   const groups = folderGroups(state, folder)
   const total = groups.reduce((n, g) => n + g.tabs.length, 0)
-  const key = JSON.stringify(['folder', folder.id, groups.map(({ folder: f, depth, tabs }) => [f.id, f.name, depth, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(t.agentRequest)])]), active])
+  const key = JSON.stringify(['folder', folder.id, groups.map(({ folder: f, depth, tabs }) => [f.id, f.name, depth, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(agentAsking(t))])]), active])
   card.setAttribute('aria-label', folder.name)
   rows.setAttribute('aria-label', folder.name)
   if (key === drawn) return
@@ -80,7 +80,7 @@ function render() {
   // Headings by space where there are two or more, and by desktop within a space where there are two or more desktops.
   const named = buoySpaces(state).length > 1
   const desktops = state.desktops?.list.length > 1 ? state.desktops : null
-  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.folderId, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(t.agentRequest), isShown(state, t), desktops && t.desktopId])]), active, desktops])
+  const key = JSON.stringify([spaces.map(({ space, tabs }) => [space.id, space.name, space.color, tabs.map((t) => [t.id, t.title, t.url, t.favicon, t.parentId, t.trailCollapsed, t.favorite, t.folderId, t.lifecycle, Boolean(t.protections?.audible), Boolean(t.muted), agentNameOf(t), t.agentState, Boolean(agentAsking(t)), isShown(state, t), desktops && t.desktopId])]), active, desktops])
   if (key !== drawn) {
     drawn = key
     const focusId = rows.contains(document.activeElement) ? document.activeElement.id : ''
