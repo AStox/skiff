@@ -39,6 +39,53 @@ const PUNCT = { '-': [189, 'Minus'], '=': [187, 'Equal'], ',': [188, 'Comma'], '
 // Editing shortcuts need the native command; a synthetic key event alone does not run them.
 const COMMANDS = { a: 'selectAll', c: 'copy', x: 'cut', v: 'paste', z: 'undo', y: 'redo' }
 
+// A dropdown (a <select> that shows one line) is set, never opened: on a Mac its list is a native menu, which takes the keyboard from the app the user is in, and DevTools input cannot pick from it.
+const DROPDOWN = '(el) => { const select = el.closest("select"); return select && !select.multiple && select.size < 2 ? select : null }'
+// The dropdown at a point, or without one the dropdown that has the page's focus; an iframe of another process when the answer is in there; else null.
+const FIND = `((x, y) => {
+  const focused = x === undefined
+  for (let root = document; ;) {
+    const el = focused ? root.activeElement : root.elementFromPoint(x, y)
+    if (!el) return null
+    if (el.shadowRoot && el.shadowRoot !== root) root = el.shadowRoot
+    else if (el.localName === 'iframe' || el.localName === 'frame') {
+      if (!el.contentDocument) return el
+      const box = el.getBoundingClientRect()
+      if (!focused) { x -= box.left + el.clientLeft; y -= box.top + el.clientTop }
+      root = el.contentDocument
+    } else return (${DROPDOWN})(el)
+  }
+})`
+// Picks in a dropdown, as a person's pick does: one option, or the next usable one by 1 or -1, or the one a text names (its label, its value, or the only label holding the text).
+const PICK = `function ({ text, by }, option) {
+  const options = [...this.options]
+  const usable = (o) => !o.disabled && !o.parentElement.disabled
+  const clean = (s) => s.replace(/\\s+/g, ' ').trim()
+  const label = (o) => clean(o.label)
+  if (by) {
+    option = (by > 0 ? options.slice(this.selectedIndex + 1) : options.slice(0, Math.max(this.selectedIndex, 0)).reverse()).find(usable)
+    if (!option) return { selected: this.selectedIndex < 0 ? '' : label(options[this.selectedIndex]) }
+  } else if (!option) {
+    const want = clean(text)
+    const low = want.toLowerCase()
+    const holding = low ? options.filter((o) => label(o).toLowerCase().includes(low)) : []
+    option = options.find((o) => label(o) === want) || options.find((o) => o.value === text) || options.find((o) => label(o).toLowerCase() === low) || (holding.length === 1 ? holding[0] : null)
+  }
+  if (!option) return { options: options.map(label) }
+  if (this.matches(':disabled') || !usable(option)) return { disabled: label(option) }
+  if (!option.selected) {
+    option.selected = true
+    this.dispatchEvent(new Event('input', { bubbles: true, composed: true }))
+    this.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  return { selected: label(option) }
+}`
+// A page that fills its dropdown when it is pressed still hears the press; events a script makes never open the list.
+const PRESSED = `function () { for (const type of ['mousedown', 'mouseup', 'click']) this.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, composed: true, view: window })) }`
+// The keys that open a dropdown's list, and how far each moves the choice instead.
+const DROPDOWN_KEYS = new Map([['ArrowDown', 1], ['ArrowUp', -1], [' ', 0], ['Enter', 0], ['F4', 0]])
+const MAX_OPTIONS = 50
+
 const bad = (message) => S.err('bad_params', message)
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -403,12 +450,13 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     return at
   }
 
-  // Scrolls the element into view and returns where its centre is in the viewport.
-  async function locate(c, ref) {
-    const { session, id: backendNodeId } = node(c, ref)
+  // Scrolls the element (a ref's own, or the dropdown that stands for it) into view and returns where its centre is in the viewport.
+  async function locate(c, ref, drop) {
+    const { session, id } = drop || node(c, ref)
+    const target = drop ? { objectId: drop.objectId } : { backendNodeId: id }
     try {
-      await send(c, 'DOM.scrollIntoViewIfNeeded', { backendNodeId }, session)
-      const { quads } = await send(c, 'DOM.getContentQuads', { backendNodeId }, session)
+      await send(c, 'DOM.scrollIntoViewIfNeeded', target, session)
+      const { quads } = await send(c, 'DOM.getContentQuads', target, session)
       const at = await offsetOf(c, session)
       const best = (quads || []).map((quad) => quadCenter(quad.map((v, i) => v + (i % 2 ? at.y : at.x)))).filter((q) => q.area > 0).sort((a, b) => b.area - a.area)[0]
       if (!best) throw bad(`Ref ${ref} has no visible box`)
@@ -464,13 +512,63 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     return { ...result, ...(await see(id)) }
   }
 
+  // The dropdown a ref names, itself or by one of its options: {session, objectId, option?}, else null.
+  async function dropdownOf(c, ref) {
+    const { session, id: backendNodeId } = node(c, ref)
+    try {
+      const { node: el } = await send(c, 'DOM.describeNode', { backendNodeId }, session)
+      const option = el.localName === 'option'
+      if (!option && el.localName !== 'select') return null
+      const { object } = await send(c, 'DOM.resolveNode', { backendNodeId }, session)
+      const { result } = await send(c, 'Runtime.callFunctionOn', { objectId: object.objectId, functionDeclaration: `function () { return (${DROPDOWN})(this) }` }, session)
+      return result.objectId ? { session, objectId: result.objectId, ...(option && { option: object.objectId }) } : null
+    } catch { throw staleRef(ref) }
+  }
+
+  // The dropdown at a point of the viewport, or the one with the page's focus, in whatever frame it is. A frame that goes away meanwhile has none.
+  async function dropdownAt(c, point) {
+    try {
+      for (let session = ''; ;) {
+        const from = point && session ? await offsetOf(c, session) : { x: 0, y: 0 }
+        const { result } = await send(c, 'Runtime.evaluate', { expression: `${FIND}(${point ? `${point.x - from.x}, ${point.y - from.y}` : ''})` }, session)
+        if (!result.objectId) return null
+        const { node: el } = await send(c, 'DOM.describeNode', { objectId: result.objectId }, session)
+        if (el.localName === 'select') return { session, objectId: result.objectId }
+        const inside = [...c.frames].find(([, frame]) => frame.targetId === el.frameId)
+        if (!inside) return null
+        session = inside[0]
+      }
+    } catch { return null }
+  }
+
+  async function pick(c, { session, objectId, option }, want = {}) {
+    const { result } = await send(c, 'Runtime.callFunctionOn', { objectId, functionDeclaration: PICK, arguments: [{ value: want }, ...(option ? [{ objectId: option }] : [])], returnByValue: true }, session)
+    const { selected, disabled, options } = result.value
+    if (disabled !== undefined) throw bad(`${quote(disabled)} cannot be picked: it is disabled`)
+    if (options) throw bad(`The dropdown has no one option ${quote(want.text)}. Its options: ${options.slice(0, MAX_OPTIONS).map((o) => quote(o)).join(', ')}${options.length > MAX_OPTIONS ? ` and ${options.length - MAX_OPTIONS} more` : ''}`)
+    return { selected }
+  }
+
+  // A disabled dropdown takes no focus.
+  const focusDropdown = (c, { session, objectId }) => send(c, 'DOM.focus', { objectId }, session).catch(() => {})
+
   async function click(id, { ref, x, y, look }) {
     const c = await channel(id)
     let point
-    if (ref !== undefined) point = await locate(c, ref)
-    else if (Number.isFinite(x) && Number.isFinite(y)) point = { x, y }
+    let drop = null
+    if (ref !== undefined) {
+      drop = await dropdownOf(c, ref)
+      point = await locate(c, ref, drop)
+    } else if (Number.isFinite(x) && Number.isFinite(y)) point = { x, y }
     else throw bad('click needs a ref or x and y')
+    drop ??= await dropdownAt(c, point)
     await draw.glide(id, point)
+    if (drop) {
+      draw.ripple(id, point)
+      await focusDropdown(c, drop)
+      if (!drop.option) await send(c, 'Runtime.callFunctionOn', { objectId: drop.objectId, functionDeclaration: PRESSED }, drop.session)
+      return answer(id, { clicked: ref ?? { x: point.x, y: point.y }, ...(drop.option && await pick(c, drop)) }, look)
+    }
     const base = { x: point.x, y: point.y, button: 'left', clickCount: 1 }
     await input(id, c, 'Input.dispatchMouseEvent', { type: 'mouseMoved', ...base, button: 'none', clickCount: 0 })
     await input(id, c, 'Input.dispatchMouseEvent', { type: 'mousePressed', ...base, buttons: 1 })
@@ -489,9 +587,14 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
     if (typeof text !== 'string') throw bad('text must be a string')
     const c = await channel(id)
     if (ref !== undefined) {
-      const point = await locate(c, ref)
+      const drop = await dropdownOf(c, ref)
+      const point = await locate(c, ref, drop)
       await draw.glide(id, point)
       draw.highlight(id, { x: point.left, y: point.top, width: point.width, height: point.height })
+      if (drop) {
+        await focusDropdown(c, drop)
+        return answer(id, { typed: [...text].length, ...await pick(c, { ...drop, option: undefined }, { text }) }, look)
+      }
       const { session, id: backendNodeId } = node(c, ref)
       try { await send(c, 'DOM.focus', { backendNodeId }, session) } catch { throw staleRef(ref) }
     }
@@ -559,7 +662,14 @@ function createAgentBrowser({ contentsOf, awake = () => {}, visual = {} }) {
 
   async function press(id, { key, look }) {
     const c = await channel(id)
-    await chord(id, c, parseKey(key))
+    const parsed = parseKey(key)
+    // Cmd or Ctrl with Enter is the page's shortcut, not the dropdown's key.
+    const drop = DROPDOWN_KEYS.has(parsed.key) && !(parsed.key === 'Enter' && parsed.modifiers & 6) ? await dropdownAt(c) : null
+    if (drop) {
+      const by = DROPDOWN_KEYS.get(parsed.key)
+      return answer(id, { pressed: key, ...(by && await pick(c, drop, { by })) }, look)
+    }
+    await chord(id, c, parsed)
     return answer(id, { pressed: key }, look)
   }
 

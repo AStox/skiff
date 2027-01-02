@@ -63,6 +63,8 @@ You can drive only tabs you opened or were handed; any other tab fails with `for
 
 To keep a PDF a tab shows, call `skiff tabs.savePage '{"id":"<id>","agent":"<you>"}'`. It saves the document to the user's download folder and answers with its `path`; on any other page it saves the page as HTML.
 
+To choose in a dropdown (a `<select>`), `tabs.type` the text of the option into the dropdown's ref, or `tabs.click` the option's ref; the answer has `selected`. Its list never opens, so do not click it open first or step through it with arrow keys.
+
 To attach a file, use `tabs.upload` with the ref of the file input or of the button that opens the page's chooser (a hidden input is not in the outline, its button is) and absolute paths on the machine Skiff runs on. Never click through a native file dialog or load an extension for it: no native dialog opens, and several files need an input with `multiple`.
 
 ## Hand short tasks to Skiff

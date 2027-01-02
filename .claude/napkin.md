@@ -179,6 +179,9 @@
 12. **[2026-12-07] On the Mac the agent shell is sandboxed: Electron started from it loses its child processes (`bootstrap_look_up ... Permission denied`)**
    Do instead: for a headless check write a script with `show: false` windows, `app.dock.hide()`, its own `userData`, a `window-all-closed` listener (or the app quits when the first window is destroyed) and results written to a file, then start it with `open -g -n -a node_modules/electron/dist/Electron.app --args <script>`. Serve pages with `ses.protocol.handle('https', ...)`. The macOS screen picker (`useSystemPicker`) cannot be checked this way without appearing on Adam's screen.
 
+13. **[2027-01-02] A `<select>`'s list is a native menu on a Mac: opening it takes the keyboard from the app in front, and Skiff's own log shows nothing**
+   Do instead: never send an agent's press or ArrowDown/ArrowUp/Space/Enter to a dropdown; `click`, `type` and `press` in `src/agent-browser.js` set it (`PICK`), and a script-made mousedown opens no list. To find who took the keyboard, ask macOS, read only: `/usr/bin/log show --start ... --info --predicate 'process == "WindowServer" AND eventMessage CONTAINS "StealKeyFocus"'`, and match the times with `tabs.*` lines of `skiff.log` (an app can lose its keys this way while it stays in front). On Linux the list is an X window of its own: count the mapped children of the root (ctypes on `libX11.so.6`; this box has no `xwininfo`, so the chooser spec of `tabs.upload` fails here).
+
 ## User Directives
 1. **[2026-11-11] Keep it bare**
    Do instead: add a feature only when Adam asks for it; every UI action must also be a registry command.

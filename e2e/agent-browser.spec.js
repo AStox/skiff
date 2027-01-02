@@ -931,6 +931,82 @@ for (const [where, route] of [['on the first screen', FRAMES], ['far below it', 
   })
 }
 
+// A native dropdown, as a bank's "Select an account". A trusted press on it is what opens the system's own menu.
+const DROPDOWN = `(() => {
+  const label = document.createElement('label')
+  label.innerHTML = 'Account <select id="account" aria-label="Account"><option value="">Select an account</option><option value="c1">Chequing 0123 = $1,111.38</option><option value="c2" disabled>Closed 9999</option><option value="s1">Savings 4567 = $20.00</option></select>'
+  document.body.prepend(label)
+  window.seen = []
+  const select = label.querySelector('select')
+  for (const type of ['mousedown', 'keydown', 'input', 'change']) select.addEventListener(type, (e) => window.seen.push(type + (e.isTrusted ? ' trusted' : '') + ' ' + select.value))
+})()`
+const ACCOUNT = 'document.getElementById("account").value'
+const SEEN = 'JSON.stringify(window.seen.splice(0))'
+
+test('a dropdown is set by option ref, by text and by arrow keys, and never gets the press or key that opens its list', async ({ skiff }) => {
+  const tab = await formTab(skiff)
+  await inPage(skiff, FORM, DROPDOWN)
+  const { text } = await agent(skiff, 'tabs.snapshot', tab.id)
+  const ref = (pattern) => text.split('\n').find((l) => pattern.test(l))?.split(' ')[0]
+  const account = ref(/combobox "Account"/)
+  const savings = ref(/option "Savings/)
+  expect([account, savings], text).toEqual([expect.stringMatching(/^e\d+$/), expect.stringMatching(/^e\d+$/)])
+  const value = () => inPage(skiff, FORM, ACCOUNT)
+  const seen = async () => JSON.parse(await inPage(skiff, FORM, SEEN))
+
+  // A press focuses it and the page hears it, but not as a real one.
+  await agent(skiff, 'tabs.click', tab.id, { ref: account })
+  expect(await inPage(skiff, FORM, 'document.activeElement.id')).toBe('account')
+  expect(await seen()).toEqual(['mousedown '])
+
+  // Its focus stays, so arrows move the choice past a disabled option and stop at the end; Enter and Space open nothing.
+  expect(await agent(skiff, 'tabs.press', tab.id, { key: 'ArrowDown' })).toMatchObject({ pressed: 'ArrowDown', selected: 'Chequing 0123 = $1,111.38' })
+  expect(await agent(skiff, 'tabs.press', tab.id, { key: 'ArrowDown' })).toMatchObject({ selected: 'Savings 4567 = $20.00' })
+  expect(await agent(skiff, 'tabs.press', tab.id, { key: 'ArrowDown' })).toMatchObject({ selected: 'Savings 4567 = $20.00' })
+  await agent(skiff, 'tabs.press', tab.id, { key: 'Enter' })
+  await agent(skiff, 'tabs.press', tab.id, { key: 'Space' })
+  expect(await seen()).toEqual(['input c1', 'change c1', 'input s1', 'change s1'])
+
+  // By text: the whole label, or a part only one option has. The answer shows the page's new state.
+  const typed = await agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'Chequing 0123 = $1,111.38' })
+  expect(typed).toMatchObject({ selected: 'Chequing 0123 = $1,111.38' })
+  expect(typed.changed).toContain(`~ ${account} combobox "Account" value="Chequing 0123`)
+  expect(await agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'savings' })).toMatchObject({ selected: 'Savings 4567 = $20.00' })
+  expect(await value()).toBe('s1')
+  await agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'c1' })
+  expect(await agent(skiff, 'tabs.click', tab.id, { ref: savings })).toMatchObject({ clicked: savings, selected: 'Savings 4567 = $20.00' })
+  expect(await value()).toBe('s1')
+  await seen()
+
+  // What cannot be picked is refused and named, and nothing changes.
+  await expect(agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'Mortgage' })).rejects.toThrow(/bad_params.*Chequing 0123/)
+  await expect(agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'Closed 9999' })).rejects.toThrow(/bad_params.*disabled/)
+  expect([await value(), await seen()]).toEqual(['s1', []])
+
+  // A click by coordinates meets the same dropdown; a list that is always open still gets real presses.
+  const at = JSON.parse(await inPage(skiff, FORM, '(() => { const r = document.getElementById("account").getBoundingClientRect(); return JSON.stringify({ x: r.x + r.width / 2, y: r.y + r.height / 2 }) })()'))
+  await agent(skiff, 'tabs.click', tab.id, at)
+  expect(await seen()).toEqual(['mousedown s1'])
+  await inPage(skiff, FORM, 'document.getElementById("account").size = 4')
+  const list = await refOf(skiff, tab.id, /option "Chequing/)
+  await agent(skiff, 'tabs.click', tab.id, { ref: list })
+  expect(await value()).toBe('c1')
+  expect(await seen()).toContain('mousedown trusted s1')
+})
+
+test('a dropdown in any frame is set and its keys are caught there', async ({ skiff }) => {
+  const tab = await framesTab(skiff)
+  for (const frame of ['same', 'cross', 'leaf']) {
+    await inFrame(skiff, FRAMES, frame, DROPDOWN.replaceAll('Account"', `Account ${frame}"`))
+    const account = await refOf(skiff, tab.id, new RegExp(`combobox "Account ${frame}"`))
+    await agent(skiff, 'tabs.click', tab.id, { ref: account })
+    expect(await agent(skiff, 'tabs.press', tab.id, { key: 'ArrowDown' })).toMatchObject({ selected: 'Chequing 0123 = $1,111.38' })
+    expect(await agent(skiff, 'tabs.type', tab.id, { ref: account, text: 'Savings' })).toMatchObject({ selected: 'Savings 4567 = $20.00' })
+    expect(await inFrame(skiff, FRAMES, frame, ACCOUNT)).toBe('s1')
+    expect(JSON.parse(await inFrame(skiff, FRAMES, frame, SEEN))).toEqual(['mousedown ', 'input c1', 'change c1', 'input s1', 'change s1'])
+  }
+})
+
 test('a ref of a frame that navigated is stale, in the same process and in another, and a new snapshot has working refs', async ({ skiff }) => {
   const tab = await framesTab(skiff)
   const old = await refOf(skiff, tab.id, /textbox "Cross name"/)

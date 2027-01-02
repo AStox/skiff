@@ -23,6 +23,7 @@ You may end a list of actions with "done" in the same object, as {"actions": [..
 Actions:
 {"do": "click", "ref": "e12"}
 {"do": "type", "ref": "e3", "text": "...", "clear": true, "enter": true}   (clear replaces what is there; enter presses Enter after)
+   For a dropdown, type the text of the option you want into its ref, or click the option's ref. Its list never opens.
 {"do": "press", "key": "Enter"}   (or Escape, Tab, ArrowDown, Meta+a)
 {"do": "scroll", "dy": 600}   (negative scrolls up; add "ref" to scroll over a control)
 {"do": "navigate", "url": "https://..."}
